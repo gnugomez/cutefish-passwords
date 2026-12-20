@@ -66,3 +66,46 @@ TEST(PreferencesTest, NegativeValuesMeanNever)
     EXPECT_EQ(preferences.autoLockMinutes(), 0);
     EXPECT_EQ(preferences.clipboardClearSeconds(), 0);
 }
+
+TEST(PreferencesTest, HardwareKeysAreRememberedPerDatabase)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("passwords.conf");
+    {
+        Preferences preferences(file);
+        preferences.setHardwareKey("/home/me/Sync/Passwords.kdbx", passwords::hardware::KeySlot{12345678, 2});
+        preferences.setHardwareKey("/other/db.kdbx", passwords::hardware::KeySlot{0, 1});
+    }
+    Preferences preferences(file);
+    EXPECT_EQ(preferences.hardwareKey("/home/me/Sync/Passwords.kdbx"), (passwords::hardware::KeySlot{12345678, 2}));
+    EXPECT_EQ(preferences.hardwareKey("/other/db.kdbx"), (passwords::hardware::KeySlot{0, 1}));
+    EXPECT_FALSE(preferences.hardwareKey("/never/seen.kdbx"));
+    // Only the serial and slot are written.
+    EXPECT_NE(contents(file).find("12345678:2"), std::string::npos);
+
+    preferences.setHardwareKey("/other/db.kdbx", std::nullopt);
+    EXPECT_FALSE(Preferences(file).hardwareKey("/other/db.kdbx"));
+}
+
+TEST(PreferencesTest, FileHandlingDefaultsAndLimits)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("passwords.conf");
+    {
+        Preferences preferences(file);
+        EXPECT_FALSE(preferences.writeInPlace());
+        EXPECT_TRUE(preferences.backupsEnabled());
+        EXPECT_EQ(preferences.backupsToKeep(), 3);
+        EXPECT_EQ(preferences.backupDirectory(), "");
+        preferences.setWriteInPlace(true);
+        preferences.setBackupsEnabled(false);
+        preferences.setBackupsToKeep(0);
+        preferences.setBackupDirectory("/media/backups");
+    }
+    Preferences preferences(file);
+    EXPECT_TRUE(preferences.writeInPlace());
+    EXPECT_FALSE(preferences.backupsEnabled());
+    // Turning backups off is its own switch: the count stays at least one.
+    EXPECT_EQ(preferences.backupsToKeep(), 1);
+    EXPECT_EQ(preferences.backupDirectory(), "/media/backups");
+}

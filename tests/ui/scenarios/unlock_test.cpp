@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "scenarios/scenario.h"
+#include "ui/hardwarekeydialog.h"
 #include "ui/unlockview.h"
 
 #include "ui/keys.h"
@@ -148,4 +149,109 @@ TEST(UnlockScenario, OpenAnother)
     auto subscription = scenario.unlock().openOtherRequested.connect([&] { ++other; });
     scenario.driver.click("unlock:other");
     EXPECT_EQ(other, 1);
+}
+
+TEST(UnlockScenario, HardwareKeyLineAndChoice)
+{
+    UnlockScenario scenario;
+    int chosen = 0;
+    auto subscription = scenario.unlock().chooseHardwareKeyRequested.connect([&chosen] { ++chosen; });
+    // Without hardware keys in this build nothing is offered.
+    EXPECT_FALSE(scenario.driver.shows("unlock:hardwareKey"));
+    scenario.unlock().setHardwareKeysAvailable(true);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.click("unlock:hardwareKey"));
+    EXPECT_EQ(chosen, 1);
+
+    scenario.unlock().setHardwareKey(passwords::hardware::KeySlot{42, 2}, "Key 42, slot 2");
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("unlock:hardwareKey"));
+    EXPECT_EQ(scenario.driver.text("unlock:hardwareKeyName"), "Hardware key: Key 42, slot 2");
+    EXPECT_TRUE(scenario.driver.click("unlock:clearHardwareKey"));
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.unlock().hardwareKey());
+    EXPECT_TRUE(scenario.driver.shows("unlock:hardwareKey"));
+}
+
+TEST(UnlockScenario, ANoticeKeepsThePassword)
+{
+    UnlockScenario scenario;
+    scenario.driver.typeText("hunter2");
+    scenario.unlock().setBusy(true);
+    scenario.unlock().showNotice("Insert your hardware key.", "Unlocking goes on as soon as the key is plugged in.");
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.unlock().isBusy());
+    EXPECT_EQ(scenario.driver.text("unlock:error"), "Insert your hardware key.");
+    EXPECT_TRUE(scenario.driver.shows("unlock:hint"));
+    EXPECT_EQ(scenario.unlock().passwordField()->text(), "hunter2");
+    EXPECT_TRUE(scenario.driver.hasFocus("unlock:password"));
+
+    // A real error afterwards clears it as before.
+    scenario.unlock().showError("The password is not correct.");
+    scenario.driver.layout();
+    EXPECT_EQ(scenario.driver.text("unlock:error"), "The password is not correct.");
+    EXPECT_EQ(scenario.unlock().passwordField()->text(), "");
+}
+
+TEST(UnlockScenario, WaitingForATouchOffersCancel)
+{
+    UnlockScenario scenario;
+    int cancels = 0;
+    auto subscription = scenario.unlock().cancelTouchRequested.connect([&cancels] { ++cancels; });
+    scenario.driver.typeText("hunter2");
+    scenario.driver.typeKey(key::Return);
+    scenario.unlock().setBusy(true);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("unlock:busy"));
+    EXPECT_FALSE(scenario.driver.shows("unlock:cancelTouch"));
+
+    scenario.unlock().setWaitingForTouch(true);
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("unlock:busy"));
+    EXPECT_EQ(scenario.driver.text("unlock:error"), "Touch your hardware key.");
+    EXPECT_TRUE(scenario.driver.click("unlock:cancelTouch"));
+    EXPECT_EQ(cancels, 1);
+
+    scenario.unlock().setWaitingForTouch(false);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("unlock:busy"));
+    EXPECT_FALSE(scenario.driver.shows("unlock:error"));
+    scenario.unlock().setBusy(false);
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("unlock:cancelTouch"));
+}
+
+TEST(HardwareKeyDialogScenario, OffersTheKeysPluggedInAndSaysWhenThereAreNone)
+{
+    UnlockScenario scenario;
+    HardwareKeyDialog::Options options;
+    options.title = "Add a Hardware Key";
+    options.message = "Choose a key.";
+    options.confirmText = "Add Key";
+    options.warning = "Set up a second key.";
+    HardwareKeyDialog dialog(&scenario.window.window(), options);
+    std::vector<passwords::hardware::KeySlot> accepted;
+    auto subscription = dialog.accepted.connect([&accepted](passwords::hardware::KeySlot key) { accepted.push_back(key); });
+    dialog.setSearching(true);
+    dialog.show();
+    ASSERT_NE(dialog.window(), nullptr);
+    TestDriver keys(*dialog.window(), [](const std::string& message) { ADD_FAILURE() << message; });
+    keys.layout();
+    EXPECT_EQ(keys.text("hardwareKey:none"), "Looking for hardware keys…");
+    EXPECT_FALSE(keys.shows("hardwareKey:remove"));
+    EXPECT_TRUE(keys.shows("hardwareKey:warning"));
+
+    dialog.setChoices({});
+    keys.layout();
+    EXPECT_NE(keys.text("hardwareKey:none").find("management tool"), std::string::npos);
+    EXPECT_TRUE(keys.click("hardwareKey:confirm"));
+    EXPECT_TRUE(accepted.empty());
+
+    dialog.setChoices({{{1, 1}, "Key 1, slot 1"}, {{2, 2}, "Key 2, slot 2 (touch)"}});
+    keys.layout();
+    EXPECT_TRUE(keys.shows("hardwareKey:choice"));
+    EXPECT_FALSE(keys.shows("hardwareKey:none"));
+    EXPECT_TRUE(keys.click("hardwareKey:confirm"));
+    EXPECT_EQ(accepted, (std::vector<passwords::hardware::KeySlot>{{1, 1}}));
+    EXPECT_FALSE(dialog.isOpen());
 }

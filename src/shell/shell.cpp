@@ -137,6 +137,11 @@ void Shell::applyPreferences()
     session.setAutoLockMinutes(preferences.autoLockMinutes());
     session.setLockOnSystemEvents(preferences.lockOnScreenLock());
     m_services.clipboard.setClearAfterSeconds(preferences.clipboardClearSeconds());
+    app::FileOptions files;
+    files.writeInPlace = preferences.writeInPlace();
+    files.backupsToKeep = preferences.backupsEnabled() ? preferences.backupsToKeep() : 0;
+    files.backupDirectory = preferences.backupDirectory();
+    session.setFileOptions(std::move(files));
     if (m_browser)
         m_browser->apply();
 

@@ -4,8 +4,11 @@
 #pragma once
 
 #include "base/settings.h"
+#include "hardware/keys.h"
+
 #include "base/signal.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -65,10 +68,28 @@ public:
     std::vector<std::string> browserManifests() const;
     void setBrowserManifests(std::vector<std::string> browsers);
 
+    // Saves write over the database file instead of replacing it.
+    bool writeInPlace() const;
+    void setWriteInPlace(bool enabled);
+    // Previous versions kept by each save; on by default.
+    bool backupsEnabled() const;
+    void setBackupsEnabled(bool enabled);
+    // How many, at least 1.
+    int backupsToKeep() const;
+    void setBackupsToKeep(int count);
+    // Where they go; empty for the application's state directory.
+    std::string backupDirectory() const;
+    void setBackupDirectory(const std::string& directory);
+
     // The key file last used with the database at `databasePath`; empty
     // for none. An empty `keyFilePath` forgets it.
     std::string keyFilePath(const std::string& databasePath) const;
     void setKeyFilePath(const std::string& databasePath, const std::string& keyFilePath);
+    // The hardware key and slot last used with the database at
+    // `databasePath`: its serial and slot only, nothing secret. nullopt
+    // forgets it.
+    std::optional<hardware::KeySlot> hardwareKey(const std::string& databasePath) const;
+    void setHardwareKey(const std::string& databasePath, std::optional<hardware::KeySlot> key);
 
     // After any setter changed a value; the file is written by then.
     cutefish::base::Signal<> changed;

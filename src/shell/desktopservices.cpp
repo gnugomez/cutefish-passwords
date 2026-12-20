@@ -64,6 +64,11 @@ void PortalFileDialogs::choose(const Request& request, std::function<void(std::o
         chooser.setAcceptLabel(tr("Save"));
         chooser.setCurrentFile(request.suggestedName);
         break;
+    case Purpose::BackupFolder:
+        chooser.setMode(FileChooser::Mode::OpenFolder);
+        chooser.setTitle(tr("Choose Backup Folder"));
+        chooser.setAcceptLabel(tr("Choose"));
+        break;
     }
     auto shared = std::make_shared<std::function<void(std::optional<std::string>)>>(std::move(done));
     chooser.onAccepted = [shared](const std::vector<std::string>& paths, const std::string&) {

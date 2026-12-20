@@ -7,6 +7,7 @@
 #include "model/model.h"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -121,6 +122,20 @@ struct SaveOptions
     // synced folder would carry the backup to every device); created 0700
     // when missing. It may be on another file system. See backupPath().
     std::string backupDirectory;
+    // How many previous versions are kept: the newest at backupPath(), the
+    // older ones with ".1", ".2"… after it, the oldest dropped first. 0
+    // keeps none.
+    int backupsToKeep = 1;
+    // Writes over the file itself instead of replacing it (see
+    // saveDatabase()), for folders where a new file cannot take the old
+    // one's place.
+    bool writeInPlace = false;
+    // Writes in place by itself when the folder refuses the new file or
+    // the replacement.
+    bool fallBackToInPlace = true;
+    // Runs after the bytes are written in place, before they are read
+    // back: lets a test damage them.
+    std::function<void(const std::string& target)> afterWriteInPlace;
 };
 
 struct SaveResult
@@ -134,6 +149,9 @@ struct SaveResult
     std::string path;
     // Of what was written, for the next conditional save.
     FileIdentity identity;
+    // Written over the file itself, asked for or because replacing it was
+    // refused.
+    bool wroteInPlace = false;
 };
 
 // Serializes the database with kdbx::write() and puts it on disk:
@@ -141,18 +159,30 @@ struct SaveResult
 // 1. A symbolic link is followed to the file it leads to (through every
 //    hop), which is what gets replaced; the link stays.
 // 2. A new file is created exclusively beside it, mode 0600, under an
-//    unpredictable name ".<name>.<random>.tmp", written and fsync()ed, then
+//    unpredictable name ".~<name>.<random>.tmp" (a hidden name the common
+//    file-sync clients skip as a temporary file), written and fsync()ed, then
 //    read back from the disk and decrypted with `key`; unless that gives the
 //    database meant, the save fails as Unverifiable. When it replaces a file
 //    it takes that file's permission bits.
 // 3. The condition is checked, the new file takes the old one's name, the
-//    previous version becomes the backup at backupPath() (mode 0600, one
-//    backup, replaced by each save), and the directory is fsync()ed. A
-//    backup failure does not fail the save.
+//    previous version becomes the backup at backupPath() (mode 0600; the
+//    older backups move down, see SaveOptions::backupsToKeep), and the
+//    directory is fsync()ed. A backup failure does not fail the save.
 //
 // On any failure the original is untouched and the new file removed.
-// Temporary files left by a crash are never touched: their names cannot
-// collide with a later save's, and one may hold the only copy of something.
+// Temporary files left by a crash are not touched here: their names cannot
+// collide with a later save's. See cleanStaleTemporaryFiles().
+//
+// Written in place (SaveOptions::writeInPlace, or when the folder refuses
+// a new file or the rename, as some network and FUSE mounts do), the file
+// keeps its inode, owner and permissions: the condition is checked, the
+// current content is copied to the backup (or, with backups off, to a
+// temporary safety copy in the backup directory or beside the file), the
+// new bytes are written over it, truncated, fsync()ed, read back through a
+// new descriptor and decrypted. If anything fails after the first byte is
+// written, the safety copy is written back. A reader may see the file half
+// written meanwhile, and a crash in that window leaves the backup as the
+// only whole copy.
 //
 // The check and the replacement in step 3: where the file system has
 // renameat2(RENAME_EXCHANGE) (ext4, btrfs, XFS, tmpfs and others) the new
@@ -173,6 +203,16 @@ SaveResult saveDatabase(const std::string& path, const model::Database& database
 // but without the read-back decryption.
 SaveResult saveEncrypted(const std::string& path, std::string_view bytes, const SaveCondition& condition = {},
                          const SaveOptions& options = {});
+
+// Temporary files of an earlier save of the database at `path` that never
+// finished (a crash): only names this code gives (".~<name>.<16 hex
+// digits>.tmp"), regular files owned by this user, starting with the KDBX
+// signature and untouched for `minimumAge`. One holding the same bytes as
+// the database or its backup is removed; any other moves into the backup
+// directory as "<backup name>.unfinished-<hex>.kdbx" (left in place
+// without one). Returns how many were handled.
+int cleanStaleTemporaryFiles(const std::string& path, const std::string& backupDirectory,
+                             std::chrono::seconds minimumAge = std::chrono::hours(1));
 
 // For the file a symbolic link at `path` leads to: "<name>.bak" beside it,
 // or with a backup directory "<dir>/<name>.<hash>.bak", the hash being 12

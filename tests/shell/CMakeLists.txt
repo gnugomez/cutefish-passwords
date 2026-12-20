@@ -14,7 +14,9 @@ add_executable(passwords-shell-scenario-tests
     browser_bridge_test.cpp
     edit_test.cpp
     fixture.cpp
+    files_test.cpp
     flows_test.cpp
+    hardware_test.cpp
     lifecycle_test.cpp
     logic_test.cpp
 )

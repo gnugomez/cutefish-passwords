@@ -7,6 +7,7 @@
 #include "app/environment.h"
 #include "app/session.h"
 #include "app/system_events.h"
+#include "hardware/software_keys.h"
 #include "kdbx/kdbx.h"
 #include "vault/editing.h"
 #include "vault/storage.h"
@@ -152,6 +153,42 @@ private:
     Handle* m_live = nullptr;
 };
 
+// Device directories that change when a test says so.
+class FakeDirectoryWatches
+{
+public:
+    DirectoryWatchFactory factory()
+    {
+        return [this](const std::vector<std::string>& directories, std::function<void()> changed) -> std::unique_ptr<Watch> {
+            watched = directories;
+            m_changed = std::move(changed);
+            return std::make_unique<Handle>(this);
+        };
+    }
+
+    // A device came or went; false when nothing watches.
+    bool notify()
+    {
+        if (!m_live)
+            return false;
+        m_changed();
+        return true;
+    }
+
+    std::vector<std::string> watched;
+
+private:
+    struct Handle final : Watch
+    {
+        explicit Handle(FakeDirectoryWatches* owner) : owner(owner) { owner->m_live = true; }
+        ~Handle() override { owner->m_live = false; }
+        FakeDirectoryWatches* owner;
+    };
+
+    std::function<void()> m_changed;
+    bool m_live = false;
+};
+
 class FakeClipboard final : public ClipboardAccess
 {
 public:
@@ -277,6 +314,7 @@ protected:
     FakeTimer& saveTimer() { return timers.at(0); }
     FakeTimer& reloadTimer() { return timers.at(1); }
     FakeTimer& idleTimer() { return timers.at(2); }
+    FakeTimer& deviceTimer() { return timers.at(3); }
 
     // Waits for everything the pool was given so far, and its results.
     void drainPool();
@@ -298,6 +336,10 @@ protected:
     std::string path;
     // What makeSession() gives the session; empty: none.
     std::string backupDirectory;
+    // What makeSession() gives the session; null: none.
+    std::shared_ptr<hardware::HardwareKeys> hardwareKeys;
+    FakeDirectoryWatches deviceWatches;
+    FakeDirectoryWatches folderWatches;
     std::unique_ptr<Session> session;
     std::vector<State> states;
     std::vector<UnlockError> unlockErrors;

@@ -82,6 +82,8 @@ TEST_F(SessionTest, AFailedSaveKeepsTheEditsAndRetries)
     if (::geteuid() == 0)
         GTEST_SKIP() << "Permissions do not bind the superuser";
     createUnlocked();
+    // Neither a new file nor a write over this one is allowed.
+    ASSERT_EQ(::chmod(path.c_str(), 0400), 0);
     ASSERT_EQ(::chmod(scratch.path().c_str(), 0500), 0);
     ASSERT_TRUE(session->addEntry(session->database().root.uuid, entryTitled("second")));
     saveNow();
@@ -96,6 +98,7 @@ TEST_F(SessionTest, AFailedSaveKeepsTheEditsAndRetries)
     EXPECT_EQ(session->saveState(), SaveState::Failed);
 
     ASSERT_EQ(::chmod(scratch.path().c_str(), 0700), 0);
+    ASSERT_EQ(::chmod(path.c_str(), 0600), 0);
     session->retrySave();
     ASSERT_TRUE(waitUntilIdle());
     EXPECT_EQ(session->saveState(), SaveState::Idle);

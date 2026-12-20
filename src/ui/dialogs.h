@@ -76,6 +76,12 @@ std::unique_ptr<cutefish::ui::ConfirmDialog> deleteGroupConfirmation(cutefish::u
 // The entry keeps its other fields; the site no longer accepts this sign-in.
 std::unique_ptr<cutefish::ui::ConfirmDialog> deletePasskeyConfirmation(cutefish::ui::Window* parent,
                                                                        const std::string& site);
+// Before the database is re-keyed with a hardware key: what losing it
+// means, and the advice to set up a second key with the same secret.
+std::unique_ptr<cutefish::ui::ConfirmDialog> addHardwareKeyConfirmation(cutefish::ui::Window* parent,
+                                                                        const std::string& keyName);
+// Before the hardware key is taken off: the password alone opens it then.
+std::unique_ptr<cutefish::ui::ConfirmDialog> removeHardwareKeyConfirmation(cutefish::ui::Window* parent);
 // Another program's connection to the browser is there: taking it over
 // leaves that program unreachable from the browser.
 std::unique_ptr<cutefish::ui::ConfirmDialog> replaceBrowserConnectionConfirmation(cutefish::ui::Window* parent,

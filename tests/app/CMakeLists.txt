@@ -13,13 +13,15 @@ add_executable(passwords-app-tests
     preferences_test.cpp
     service_test.cpp
     session_compat_test.cpp
+    session_files_test.cpp
+    session_hardware_test.cpp
     session_save_test.cpp
     session_test.cpp
     support.cpp
     system_events_test.cpp
     wipe_test.cpp
 )
-target_link_libraries(passwords-app-tests PRIVATE passwords-app GTest::gtest_main)
+target_link_libraries(passwords-app-tests PRIVATE passwords-app PkgConfig::Botan GTest::gtest_main)
 target_compile_options(passwords-app-tests PRIVATE -Wall -Wextra)
 set_target_properties(passwords-app-tests PROPERTIES TEST_LAUNCHER "${PASSWORDS_APP_TEST_LAUNCHER}")
 gtest_discover_tests(passwords-app-tests PROPERTIES LABELS logic)

@@ -248,3 +248,64 @@ TEST(KdfTest, TransformedKeyClearOverwrites)
     key.clear();
     EXPECT_EQ(key.key, (std::array<uint8_t, 32>{}));
 }
+
+// Known answers computed independently from the construction other
+// programs use: SHA-256 over the password's hash, the key file's key, and
+// the SHA-256 of the 20-byte HMAC-SHA1 a hardware key answers.
+static std::string unhex(std::string_view text)
+{
+    return decodeHex(text).value_or(std::string());
+}
+
+TEST(CompositeKeyTest, ChallengeResponseComesLast)
+{
+    const std::string response = unhex("5a71d850c064878342ede85ae4bdd1c5d8d9edf6");
+    CompositeKey key;
+    key.setPassword("correct horse");
+    key.setChallengeResponse(response);
+    EXPECT_TRUE(key.hasChallengeResponse());
+    EXPECT_EQ(asString(key.hash()),
+              unhex("adb9d97cd4b15d1130eb7532081cb1a92dc512e8e5d0d758fae07cb830a2b6f9"));
+
+    std::string raw;
+    for (int i = 0; i < 32; ++i)
+        raw.push_back(char(i));
+    ASSERT_TRUE(key.setKeyFile(raw));
+    EXPECT_EQ(asString(key.hash()),
+              unhex("e288b127bd351a15b970cfa1d14587eedb5197bf3cd8b06c3caea9519e7e9b96"));
+
+    CompositeKey alone;
+    alone.setChallengeResponse(response);
+    EXPECT_FALSE(alone.isEmpty());
+    EXPECT_EQ(asString(alone.hash()),
+              unhex("f537d7d526ddc54bdb897434daff379139a7a79bdf4228ac45e91e45bc46e84d"));
+}
+
+TEST(CompositeKeyTest, ResponseEqualsAKeyFileOfItsHash)
+{
+    // What lets another program open such a file with a key file standing
+    // in for the hardware key, in the interoperability tests.
+    const std::string response(20, '\x42');
+    CompositeKey hardware;
+    hardware.setPassword("pw");
+    hardware.setChallengeResponse(response);
+    CompositeKey stand;
+    stand.setPassword("pw");
+    ASSERT_TRUE(stand.setKeyFile(asString(sha256(response))));
+    EXPECT_EQ(hardware.hash(), stand.hash());
+
+    hardware.clearChallengeResponse();
+    EXPECT_FALSE(hardware.hasChallengeResponse());
+    EXPECT_EQ(hardware.hash(), sha256(asString(sha256("pw"))));
+}
+
+TEST(KdfParametersTest, NewSeedKeepsTheRest)
+{
+    KdfParameters parameters = KdfParameters::createDefault();
+    parameters.iterations = 3;
+    const KdfParameters renewed = parameters.withNewSeed();
+    EXPECT_NE(renewed.seed, parameters.seed);
+    EXPECT_EQ(renewed.seed.size(), 32u);
+    EXPECT_EQ(renewed.iterations, 3u);
+    EXPECT_EQ(&hardwareChallenge(renewed), &renewed.seed);
+}

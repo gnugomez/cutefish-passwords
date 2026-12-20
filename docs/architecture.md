@@ -30,7 +30,8 @@ Each layer is a static library in `src/<layer>` with tests in
 | `model` | `passwords-model` | the standard library | The database in memory, plain data, headers only |
 | `kdbx` | `passwords-kdbx` | model, Botan, Expat, zlib | Bytes to a database and back |
 | `vault` | `passwords-vault` | model, kdbx, Botan | Rules over a database: one-time codes, password generation, search, editing, merging, and the file on disk |
-| `app` | `passwords-app` | vault, toolkit base | The running session: lock state, background work, timers, clipboard, preferences, the D-Bus service |
+| `hardware` | `passwords-hardware` | Botan, libusb (optional) | Hardware keys' HMAC-SHA1 challenge-response: listing keys and asking one, behind an interface a test fills with software keys |
+| `app` | `passwords-app` | vault, hardware, toolkit base | The running session: lock state, background work, timers, clipboard, preferences, the D-Bus service |
 | `browser` | `passwords-browser` | app, Botan | The browser extension's protocol over the session, its socket server, and the native messaging host it starts |
 | `ui` | `passwords-ui` | app, toolkit | Views and windows |
 | `shell` | `passwords-shell` | ui, browser | The running application: controllers between the views, the session and the browser server |
@@ -62,6 +63,12 @@ warn above.
 A database that other devices also protect with a hardware key's
 challenge-response looks exactly like one opened with the wrong password:
 nothing in the file tells them apart.
+
+`kdbx` knows nothing of devices. `CompositeKey::setChallengeResponse()`
+takes the key's 20-byte answer and adds its SHA-256 after the password and
+key file, as other programs do; the challenge is the KDF seed
+(`hardwareChallenge()`), and `KdfParameters::withNewSeed()` gives the one a
+save writes.
 
 Supported: KDBX 4.0 and 4.1; AES-256-CBC, ChaCha20 and Twofish-CBC;
 Argon2d, Argon2id and AES-KDF; gzip or none; password and key file in the
@@ -101,8 +108,31 @@ Elements the model has no field for are kept as XML and written back.
   file in the same directory, syncing it, keeping the previous version as a
   backup and renaming over the original. The backup goes beside the file,
   or into a backup directory outside the synced folder when one is given
-  (`SessionEnvironment::backupDirectory`). Conflict copies always go beside
-  the file, named `<name>.unmerged-<time>.kdbx`.
+  (`SessionEnvironment::backupDirectory`, or the folder chosen in Settings),
+  as many as asked for (`<backup>`, `.1`, `.2`…, oldest dropped first).
+  The temporary file is `.~<name>.<random>.tmp`, a name sync clients skip;
+  ones a crash left are tidied at unlock (`cleanStaleTemporaryFiles()`:
+  removed when they repeat the file, otherwise moved to the backups).
+  Where the folder refuses a new file or the rename (some network and FUSE
+  mounts), or when Settings asks for it, the file is written in place
+  instead: backup first, then write, truncate, fsync, read back and decrypt,
+  and the backup written back on failure. A symbolic link is followed and
+  kept either way. Conflict copies always go beside the file, named
+  `<name>.unmerged-<time>.kdbx`.
+
+### Synced folders
+
+- The watcher follows the database's directory, so a file replaced by a
+  rename or written in place is seen when its writer closes it; the same
+  folder is watched for conflict copies, which are offered as they appear.
+- A file that changed and reads as cut short or not a database yet is
+  another program's write in progress: it is read again after 1, 2, 4, 8
+  and 16 seconds, and a save that meets it waits the same way, keeping the
+  edits, before either counts as a failure.
+- Saves are conditional on the bytes last read: a change in between is
+  read, merged and saved again. Nothing is written when nothing changed.
+- Reloading on outside changes and saving after every change are not
+  settings: turning either off would only let two versions drift apart.
 
 ## app
 
@@ -123,6 +153,32 @@ Elements the model has no field for are kept as XML and written back.
   saves; the key is then derived again, off the event loop.
 - **Lock** drops the database and the key. It happens on request, after
   inactivity, and when the session locks or the machine goes to sleep.
+
+### Hardware keys
+
+`hardware::HardwareKeys` lists keys and asks one for its HMAC-SHA1
+answer, off the event loop. The system implementation speaks the keys'
+OTP frames (`hardware/otp_protocol.h`) over libusb control transfers on
+interface 0, so it needs no daemon: the device node is the seat user's
+when the key's smart card interface is on, as it is out of the box. A
+build without libusb gets `UnsupportedKeys`, and nothing offers a key.
+Nothing is ever written to a key.
+
+The session never keeps an answer. Because the seed is the challenge and
+every save takes a new seed, as other programs do, a save first runs a
+`Prepare` job (new seed, ask the key, derive) and only then takes its
+snapshot, so edits made while a touch is awaited go into the same save.
+The key asked is the one that unlocked, by serial; another key with the
+same secret (a backup) is accepted after it answers the current seed
+correctly, and any other key is refused before anything is written. A
+key that needs no touch is asked twice and the answers compared. Without
+the key a save fails with the edits kept and `KeyWait::Save`; the
+`/dev/bus/usb` directories are watched (creation and removal only, then
+a second's settling) and the save retried when a key comes. A change on
+disk under a new seed waits the same way (`KeyWait::Changes`). The last
+save at lock never waits for a touch: it goes to a copy beside the file
+under the seed it already has. Preferences keep only the serial and slot
+per database.
 
 `app::CopyMerger` finds the copies beside the database that may hold edits
 it lacks (the unmerged copies a save writes, and the conflict files of sync
@@ -236,7 +292,8 @@ again until the next gesture. Locking withdraws every waiting question.
   carries no address.
 - Passkeys while locked: the extension does not ask to unlock for them, and
   the page falls back to its other sign-in.
-- Unlocking with a fingerprint or a hardware key.
+- Unlocking with a fingerprint.
+- Hardware keys over a smart card reader daemon or NFC.
 
 ## Tests
 

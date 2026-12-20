@@ -23,8 +23,9 @@ struct Services;
 // of the same kind as the browser's other questions, with the password
 // field only. A wrong password is told of in the prompt, which stays; the
 // right one closes it, and the browser, told that the database unlocked,
-// carries on with what it was doing. The key file remembered for the
-// database is used with the password, as the unlock view does.
+// carries on with what it was doing. The key file and hardware key
+// remembered for the database are used with the password, as the unlock
+// view does; while the key waits for a touch the prompt says so.
 class BrowserUnlock
 {
 public:

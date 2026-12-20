@@ -19,6 +19,12 @@ const std::vector<int>& clearClipboardChoices()
     return choices;
 }
 
+const std::vector<int>& backupCountChoices()
+{
+    static const std::vector<int> choices = {1, 3, 5, 10, 20};
+    return choices;
+}
+
 size_t choiceIndex(const std::vector<int>& choices, int seconds)
 {
     size_t best = 0;

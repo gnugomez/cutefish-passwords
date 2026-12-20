@@ -5,20 +5,35 @@
 
 #include "app/session.h"
 #include "app/session_work.h"
+#include "hardware/keys.h"
+#include "ui/hardwarekeydialog.h"
 #include "vault/storage.h"
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The sentences the controllers show, translated.
 namespace passwords::shell {
 
-std::string unlockErrorText(app::UnlockError error);
+// `hardwareKey`: a hardware key was part of the attempt.
+std::string unlockErrorText(app::UnlockError error, bool hardwareKey = false);
 // A quieter second line under the message; empty when there is none.
-std::string unlockErrorHint(app::UnlockError error);
+// `hardwareKeysSupported`: this build can use hardware keys.
+std::string unlockErrorHint(app::UnlockError error, bool hardwareKey = false, bool hardwareKeysSupported = true);
 std::string createFailureText(const app::CreateFailure& failure);
 // Why a save failed, for the toast that offers to retry.
 std::string saveFailureText(vault::StorageError error);
+std::string saveFailureText(const app::SaveFailure& failure);
+// While work waits for a touch of the hardware key.
+std::string touchKeyText();
+// What waits for the hardware key to be plugged in.
+std::string keyWaitText(app::KeyWait wait);
+// "Key 12345678, slot 2", or "Any key, slot 2" without a serial number.
+std::string hardwareKeyName(const hardware::KeySlot& key);
+// Each slot set up for challenge-response, in the order listed; a slot that
+// needs a touch says so.
+std::vector<ui::KeyChoice> hardwareKeyChoices(const std::vector<hardware::KeyInfo>& keys);
 
 // "Password copied." and, when it will be, when it is cleared again.
 std::string copiedText(std::string_view fieldKey, bool secret, int clearAfterSeconds);

@@ -17,19 +17,31 @@ static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
 static constexpr const char* kBrowserIntegration = "Browser/enabled";
 static constexpr const char* kBrowserManifests = "Browser/manifests";
+static constexpr const char* kWriteInPlace = "Files/writeInPlace";
+static constexpr const char* kBackupsEnabled = "Files/backups";
+static constexpr const char* kBackupsToKeep = "Files/backupsToKeep";
+static constexpr const char* kBackupDirectory = "Files/backupDirectory";
+static constexpr int kDefaultBackupsToKeep = 3;
+static constexpr int kMaxBackupsToKeep = 100;
 static constexpr const char* kKeyFilesGroup = "KeyFiles/";
+static constexpr const char* kHardwareKeysGroup = "HardwareKeys/";
 
 // Database paths hold slashes, which the settings file reads as groups:
 // the key is the path's bytes in hexadecimal.
-static std::string keyFileKey(const std::string& databasePath)
+static std::string databaseKey(const char* group, const std::string& databasePath)
 {
     static constexpr char digits[] = "0123456789abcdef";
-    std::string key = kKeyFilesGroup;
+    std::string key = group;
     for (const char byte : databasePath) {
         key.push_back(digits[uint8_t(byte) >> 4]);
         key.push_back(digits[uint8_t(byte) & 0x0F]);
     }
     return key;
+}
+
+static std::string keyFileKey(const std::string& databasePath)
+{
+    return databaseKey(kKeyFilesGroup, databasePath);
 }
 
 Preferences::Preferences(std::string path)
@@ -177,6 +189,46 @@ void Preferences::setBrowserManifests(std::vector<std::string> browsers)
     changed.emit();
 }
 
+bool Preferences::writeInPlace() const
+{
+    return m_settings.boolValue(kWriteInPlace, false);
+}
+
+void Preferences::setWriteInPlace(bool enabled)
+{
+    storeBool(kWriteInPlace, enabled);
+}
+
+bool Preferences::backupsEnabled() const
+{
+    return m_settings.boolValue(kBackupsEnabled, true);
+}
+
+void Preferences::setBackupsEnabled(bool enabled)
+{
+    storeBool(kBackupsEnabled, enabled);
+}
+
+int Preferences::backupsToKeep() const
+{
+    return int(std::clamp<int64_t>(m_settings.intValue(kBackupsToKeep, kDefaultBackupsToKeep), 1, kMaxBackupsToKeep));
+}
+
+void Preferences::setBackupsToKeep(int count)
+{
+    storeInt(kBackupsToKeep, std::clamp(count, 1, kMaxBackupsToKeep));
+}
+
+std::string Preferences::backupDirectory() const
+{
+    return m_settings.stringValue(kBackupDirectory);
+}
+
+void Preferences::setBackupDirectory(const std::string& directory)
+{
+    store(kBackupDirectory, directory);
+}
+
 std::string Preferences::keyFilePath(const std::string& databasePath) const
 {
     return m_settings.stringValue(keyFileKey(databasePath));
@@ -187,6 +239,25 @@ void Preferences::setKeyFilePath(const std::string& databasePath, const std::str
     const std::string key = keyFileKey(databasePath);
     if (!keyFilePath.empty()) {
         store(key, keyFilePath);
+        return;
+    }
+    if (!m_settings.contains(key))
+        return;
+    m_settings.remove(key);
+    m_settings.sync();
+    changed.emit();
+}
+
+std::optional<hardware::KeySlot> Preferences::hardwareKey(const std::string& databasePath) const
+{
+    return hardware::keySlotFromText(m_settings.stringValue(databaseKey(kHardwareKeysGroup, databasePath)));
+}
+
+void Preferences::setHardwareKey(const std::string& databasePath, std::optional<hardware::KeySlot> slot)
+{
+    const std::string key = databaseKey(kHardwareKeysGroup, databasePath);
+    if (slot) {
+        store(key, hardware::toText(*slot));
         return;
     }
     if (!m_settings.contains(key))

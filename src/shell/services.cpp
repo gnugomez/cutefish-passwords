@@ -3,7 +3,9 @@
 
 #include "shell/services.h"
 
+#include "app/preferences.h"
 #include "app/service.h"
+#include "app/session.h"
 
 #include <algorithm>
 #include <cctype>
@@ -74,6 +76,18 @@ std::optional<std::string> websiteAddress(const std::string& url)
     if (trimmed.size() == colon + 3)
         return std::nullopt;
     return trimmed;
+}
+
+app::Credentials rememberedCredentials(const Services& services, std::string password)
+{
+    const std::string& database = services.session.databasePath();
+    const std::string keyFile = services.preferences.keyFilePath(database);
+    std::optional<std::string> given;
+    if (!password.empty() || keyFile.empty())
+        given = std::move(password);
+    app::Credentials credentials(std::move(given), keyFile);
+    credentials.hardwareKey = services.preferences.hardwareKey(database);
+    return credentials;
 }
 
 } // namespace passwords::shell

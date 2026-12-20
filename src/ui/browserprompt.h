@@ -92,6 +92,9 @@ public:
     // With a password: the error under the field, the field emptied and
     // ready again.
     void showError(const std::string& text);
+    // A line in the error's place that is not one, as what the hardware
+    // key needs: the password and the busy state stay. Empty clears it.
+    void showNotice(const std::string& text);
     // With a password: the field and the buttons wait while it is checked.
     void setBusy(bool busy);
     bool isBusy() const { return m_busy; }
@@ -115,6 +118,7 @@ private:
     bool m_answered = false;
     bool m_busy = false;
     std::string m_error;
+    bool m_notice = false;
 };
 
 } // namespace passwords::ui

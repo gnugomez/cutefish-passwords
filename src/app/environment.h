@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 // What the session takes from the world, behind small interfaces so that a
 // test gives it a clock, timers and file notifications it controls.
@@ -56,5 +57,14 @@ using WatchFactory = std::function<std::unique_ptr<Watch>(const std::string& pat
 // Through inotify on the calling thread's loop: the file's directory is
 // watched, so replacements by rename are followed without re-arming.
 WatchFactory inotifyWatches();
+
+// Calls `changed` on the loop when an entry of any of the directories is
+// created or removed, as device nodes are when a device is plugged in or
+// pulled out. May return null when none can be followed.
+using DirectoryWatchFactory =
+    std::function<std::unique_ptr<Watch>(const std::vector<std::string>& directories, std::function<void()> changed)>;
+
+// Through inotify on the calling thread's loop.
+DirectoryWatchFactory inotifyDirectoryWatches();
 
 } // namespace passwords::app

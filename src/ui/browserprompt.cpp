@@ -197,6 +197,7 @@ public:
     TextField* name;
     TextField* password;
     Label* error;
+    bool isNotice = false;
     passwords::ui::Card* choices;
     ButtonGroup group;
     std::vector<ChoiceRow*> rows;
@@ -235,8 +236,9 @@ public:
         updateConfirm();
     }
 
-    void setError(const std::string& text)
+    void setError(const std::string& text, bool notice = false)
     {
+        isNotice = notice;
         error->setText(text);
         error->setVisible(!text.empty());
         requestLayout();
@@ -252,7 +254,7 @@ protected:
         host->setColor(ColorId::DisabledText);
         client->setColor(ColorId::DisabledText);
         message->setColor(ColorId::Text);
-        error->setColor(ColorRecipe(accent::red));
+        error->setColor(isNotice ? ColorRecipe(ColorId::Text) : ColorRecipe(accent::red));
         place(geometry().width, true);
     }
 
@@ -387,7 +389,7 @@ void PromptDialog::show()
     m_window->addShortcut(NoModifier, key::Return, [this] { finish(true); });
     // A prompt is never lost: whatever closes it answers no.
     m_window->onCloseRequested = [this] { finish(false); };
-    m_view->setError(m_error);
+    m_view->setError(m_error, m_notice);
     m_view->setBusy(m_busy);
     m_window->resize({kWidth, 0});
     m_window->setFitsContentHeight(true);
@@ -425,9 +427,18 @@ void PromptDialog::finish(bool accept)
     answered.emit(std::move(answer));
 }
 
+void PromptDialog::showNotice(const std::string& text)
+{
+    m_error = text;
+    m_notice = true;
+    if (m_view)
+        m_view->setError(text, true);
+}
+
 void PromptDialog::showError(const std::string& text)
 {
     m_error = text;
+    m_notice = false;
     m_busy = false;
     if (!m_view)
         return;

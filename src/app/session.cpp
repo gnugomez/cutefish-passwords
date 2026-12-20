@@ -46,6 +46,13 @@ Session::Session(SessionEnvironment environment)
     m_reloadTimer->onTimeout = [this] { startReload(); };
     m_idleTimer = m_environment.timers();
     m_idleTimer->onTimeout = [this] { lock(); };
+    m_deviceTimer = m_environment.timers();
+    m_deviceTimer->onTimeout = [this] { devicesChanged(); };
+    if (m_environment.hardwareKeys && m_environment.hardwareKeys->isSupported() && m_environment.deviceWatches) {
+        m_deviceWatch = m_environment.deviceWatches(m_environment.hardwareKeys->deviceDirectories(), [this] {
+            m_deviceTimer->start(m_environment.deviceSettleDelay);
+        });
+    }
     if (SystemEvents* events = m_environment.systemEvents) {
         const auto lockIfWanted = [this] {
             if (m_lockOnSystemEvents)
@@ -71,8 +78,11 @@ Session::~Session()
             work::saveUnwritten(path, bytes, now);
         });
     }
+    if (m_cancel)
+        m_cancel->store(true);
     m_job.cancel();
     m_copiesJob.cancel();
+    m_listJob.cancel();
     dropDatabase();
 }
 
@@ -109,6 +119,8 @@ bool Session::setDatabasePath(const std::string& path)
 {
     if (m_state == State::Unlocked || m_state == State::Unlocking)
         lock();
+    if (path != m_path)
+        m_toldReplacementRefused = false;
     m_path = path;
     const bool exists = fileExists(path);
     setState(exists ? State::Locked : State::NoDatabase);
@@ -126,8 +138,11 @@ bool Session::createDatabase(const std::string& path, std::string name, Credenti
     setState(State::Unlocking);
     m_jobKind = Job::Create;
     m_job = m_environment.pool->run(
-        [path, database = std::move(database), credentials = std::move(credentials), parameters]() mutable {
-            return work::create(path, std::move(database), credentials, parameters);
+        [path, database = std::move(database), credentials = std::move(credentials), parameters,
+         access = keyAccess(true)]() mutable {
+            work::CreateResult result = work::create(path, std::move(database), credentials, parameters, &access);
+            credentials = Credentials();
+            return result;
         },
         [this, before](work::CreateResult result) { createDone(std::move(result), before); });
     return true;
@@ -136,6 +151,7 @@ bool Session::createDatabase(const std::string& path, std::string name, Credenti
 void Session::createDone(work::CreateResult result, State before)
 {
     m_jobKind = Job::None;
+    setWaitingForTouch(false);
     if (!result.opened) {
         setState(before == State::Locked && fileExists(m_path) ? State::Locked : State::NoDatabase);
         createFailed.emit(CreateFailure{result.keyError.has_value(), result.storageError, result.detail});
@@ -165,8 +181,11 @@ void Session::startUnlock(Credentials credentials)
     setState(State::Unlocking);
     m_jobKind = Job::Unlock;
     m_job = m_environment.pool->run(
-        [path = m_path, credentials = std::move(credentials)]() mutable {
-            work::UnlockResult result = work::unlock(path, credentials);
+        [path = m_path, credentials = std::move(credentials), access = keyAccess(true),
+         backups = backupDirectory()]() mutable {
+            // What an earlier save left behind when it never finished.
+            vault::cleanStaleTemporaryFiles(path, backups);
+            work::UnlockResult result = work::unlock(path, credentials, &access);
             credentials = Credentials();
             return result;
         },
@@ -176,6 +195,7 @@ void Session::startUnlock(Credentials credentials)
 void Session::unlockDone(work::UnlockResult result)
 {
     m_jobKind = Job::None;
+    setWaitingForTouch(false);
     if (!result.opened) {
         setState(State::Locked);
         unlockFailed.emit(result.error.value_or(UnlockError::UnreadableFile));
@@ -190,6 +210,8 @@ void Session::becomeUnlocked(work::Opened& opened)
     m_database = std::make_unique<model::Database>(std::move(opened.database));
     m_key = opened.keys;
     m_previousKey.reset();
+    m_prepared.reset();
+    m_keyFresh = false;
     m_identity = opened.identity;
     m_editGeneration = 0;
     m_savedGeneration = 0;
@@ -198,6 +220,7 @@ void Session::becomeUnlocked(work::Opened& opened)
     m_reloadWanted = false;
     if (m_unwritten.empty())
         setSaveState(SaveState::Idle);
+    setKeyWait(KeyWait::None);
     watchFile();
     restartIdleTimer();
     setState(State::Unlocked);
@@ -213,11 +236,17 @@ void Session::dropDatabase()
     }
     m_key.reset();
     m_previousKey.reset();
+    m_prepared.reset();
 }
 
 void Session::lock()
 {
     m_deferredUnlock.reset();
+    // Whatever waits on the hardware key stops; a save keeps its edits for
+    // the last save below.
+    if (m_cancel)
+        m_cancel->store(true);
+    setWaitingForTouch(false);
     if (m_state == State::Unlocking) {
         if (m_jobKind == Job::Unlock || m_jobKind == Job::Create) {
             m_job.cancel();
@@ -234,11 +263,12 @@ void Session::lock()
     m_reloadTimer->stop();
     m_idleTimer->stop();
     m_watch.reset();
+    m_folderWatch.reset();
     m_saveWanted = false;
     m_reloadWanted = false;
     const bool credentialsDropped = m_jobKind == Job::Credentials || m_deferredCredentials;
     m_deferredCredentials.reset();
-    if (m_jobKind == Job::Reload || m_jobKind == Job::Credentials) {
+    if (m_jobKind == Job::Reload || m_jobKind == Job::Credentials || m_jobKind == Job::Prepare) {
         m_job.cancel();
         m_jobKind = Job::None;
     }
@@ -255,6 +285,7 @@ void Session::lock()
         }
     }
     dropDatabase();
+    setKeyWait(KeyWait::None);
     setState(State::Locked);
     if (credentialsDropped)
         credentialsChanged.emit(false);
@@ -319,6 +350,14 @@ void Session::watchFile()
     m_watch.reset();
     if (m_environment.watches)
         m_watch = m_environment.watches(resolved(m_path), [this] { fileChanged(); });
+    m_folderWatch.reset();
+    if (m_environment.folderWatches) {
+        const std::string folder = std::filesystem::path(resolved(m_path)).parent_path().string();
+        m_folderWatch = m_environment.folderWatches({folder.empty() ? std::string(".") : folder}, [this] {
+            if (isUnlocked())
+                folderChanged.emit();
+        });
+    }
 }
 
 // Reading -----------------------------------------------------------------
@@ -537,16 +576,28 @@ void Session::scheduleSave()
         m_saveTimer->start(m_environment.saveDelay);
 }
 
-work::SaveRequest Session::saveRequest(bool final) const
+bool Session::needsNewSeed() const
+{
+    return m_key && m_key->hardware && !m_keyFresh && !m_prepared;
+}
+
+work::SaveRequest Session::saveRequest(bool final)
 {
     work::SaveRequest request;
     request.path = m_path;
     request.snapshot = *m_database;
-    request.keys = *m_key;
+    request.keys = m_prepared ? *m_prepared : *m_key;
+    if (m_prepared)
+        request.currentKeys = *m_key;
+    request.rotate = needsNewSeed();
+    if (m_key->hardware || (m_previousKey && m_previousKey->hardware))
+        request.access = keyAccess(!final);
     request.previousKeys = m_previousKey;
     request.base = m_identity;
     request.now = m_environment.clock();
-    request.backupDirectory = m_environment.backupDirectory;
+    request.backupDirectory = backupDirectory();
+    request.backupsToKeep = m_fileOptions.backupsToKeep;
+    request.writeInPlace = m_fileOptions.writeInPlace;
     request.final = final;
     return request;
 }
@@ -562,6 +613,13 @@ void Session::startSave()
     m_saveWanted = false;
     if (m_editGeneration == m_savedGeneration && !m_previousKey)
         return;
+    // The key's answer comes first, in a job of its own, so that edits made
+    // while the key waits for a touch go into the same save.
+    if (needsNewSeed()) {
+        m_saveWanted = true;
+        startPrepare();
+        return;
+    }
     runSave(saveRequest(false), false);
 }
 
@@ -579,9 +637,26 @@ void Session::runSave(work::SaveRequest request, bool final)
                                     [this](work::SaveOutcome outcome) { saveDone(std::move(outcome)); });
 }
 
+// A file another program is still writing is read again after 1, 2, 4, 8
+// and 16 seconds before it counts as unreadable.
+static constexpr int kNotReadyAttempts = 5;
+static constexpr std::chrono::milliseconds kFirstNotReadyDelay{1000};
+
+bool Session::retryNotReady(Timer& timer)
+{
+    if (m_notReadyAttempts >= kNotReadyAttempts) {
+        m_notReadyAttempts = 0;
+        return false;
+    }
+    timer.start(kFirstNotReadyDelay * (1 << m_notReadyAttempts));
+    ++m_notReadyAttempts;
+    return true;
+}
+
 void Session::saveDone(work::SaveOutcome outcome)
 {
     m_jobKind = Job::None;
+    setWaitingForTouch(false);
     const bool final = m_runningFinal;
     if (!isUnlocked()) {
         finalSaveDone(outcome, final);
@@ -590,10 +665,24 @@ void Session::saveDone(work::SaveOutcome outcome)
 
     switch (outcome.kind) {
     case work::SaveOutcome::Kind::Saved:
+        m_notReadyAttempts = 0;
+        if (outcome.fellBackToInPlace && !std::exchange(m_toldReplacementRefused, true))
+            replacementRefused.emit();
         m_identity = outcome.identity;
         m_savedGeneration = std::max(m_savedGeneration, m_runningGeneration);
-        if (m_previousKey && m_runningKeyGeneration == m_keyGeneration)
+        if (m_runningKeyGeneration == m_keyGeneration) {
+            if (outcome.written) {
+                m_key = std::move(outcome.written);
+                m_prepared.reset();
+            }
+            m_keyFresh = false;
             m_previousKey.reset();
+        } else if (outcome.written) {
+            // New credentials came while it wrote: the file holds the old
+            // ones with the new seed until their save.
+            m_previousKey = std::move(outcome.written);
+        }
+        setKeyWait(KeyWait::None);
         setSaveState(SaveState::Idle);
         if (outcome.merged && vault::merge(*m_database, outcome.database).changed)
             databaseChanged.emit(DatabaseChange{DatabaseChange::Source::Merge, {}});
@@ -602,8 +691,15 @@ void Session::saveDone(work::SaveOutcome outcome)
         lockForKeyChange();
         return;
     case work::SaveOutcome::Kind::Failed:
-        m_saveFailure = SaveFailure{outcome.error, outcome.detail};
+        // Not a failure yet: the edits wait while the other program writes.
+        if (outcome.notReady && retryNotReady(*m_saveTimer))
+            break;
+        m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure};
+        if (m_saveState == SaveState::Failed && outcome.keyFailure)
+            saveStateChanged.emit(SaveState::Failed);
         setSaveState(SaveState::Failed);
+        if (outcome.keyFailure)
+            setKeyWait(KeyWait::Save);
         break;
     }
     runPending();
@@ -648,7 +744,7 @@ void Session::finalSaveDone(work::SaveOutcome& outcome, bool final)
         if (saved || !outcome.conflictCopy.empty()) {
             setSaveState(m_unwritten.empty() ? SaveState::Idle : SaveState::Failed);
         } else {
-            m_saveFailure = SaveFailure{outcome.error, outcome.detail};
+            m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure};
             setSaveState(SaveState::Failed);
         }
     } else if (saved) {
@@ -696,9 +792,9 @@ void Session::runPending()
     }
     if (isUnlocked()) {
         if (m_deferredCredentials) {
-            Credentials credentials = std::move(*m_deferredCredentials);
+            CredentialChange change = std::move(*m_deferredCredentials);
             m_deferredCredentials.reset();
-            startCredentials(std::move(credentials));
+            startCredentials(std::move(change));
             return;
         }
         if (m_saveWanted) {
@@ -733,15 +829,28 @@ void Session::startReload()
     }
     m_reloadWanted = false;
     m_jobKind = Job::Reload;
+    std::optional<work::KeyAccess> access;
+    if (m_key->hardware)
+        access = keyAccess(true);
     m_job = m_environment.pool->run(
-        [path = m_path, known = m_identity, keys = *m_key]() { return work::reload(path, known, keys); },
+        [path = m_path, known = m_identity, keys = *m_key, access = std::move(access)]() {
+            return work::reload(path, known, keys, access ? &*access : nullptr);
+        },
         [this](work::ReloadOutcome outcome) { reloadDone(std::move(outcome)); });
 }
 
 void Session::reloadDone(work::ReloadOutcome outcome)
 {
     m_jobKind = Job::None;
+    setWaitingForTouch(false);
+    if (outcome.kind != work::ReloadOutcome::Kind::KeyNeeded && m_keyWait == KeyWait::Changes)
+        setKeyWait(KeyWait::None);
+    if (outcome.kind != work::ReloadOutcome::Kind::NotReady)
+        m_notReadyAttempts = 0;
     switch (outcome.kind) {
+    case work::ReloadOutcome::Kind::NotReady:
+        retryNotReady(*m_reloadTimer);
+        break;
     case work::ReloadOutcome::Kind::Unchanged:
     case work::ReloadOutcome::Kind::Unreadable:
         break;
@@ -754,6 +863,9 @@ void Session::reloadDone(work::ReloadOutcome outcome)
     case work::ReloadOutcome::Kind::KeyChanged:
         lockForKeyChange();
         return;
+    case work::ReloadOutcome::Kind::KeyNeeded:
+        setKeyWait(KeyWait::Changes);
+        break;
     case work::ReloadOutcome::Kind::Loaded: {
         m_identity = outcome.identity;
         const vault::MergeReport report = vault::merge(*m_database, outcome.database);
@@ -768,126 +880,6 @@ void Session::reloadDone(work::ReloadOutcome outcome)
         break;
     }
     }
-    runPending();
-}
-
-// Unmerged copies ---------------------------------------------------------
-
-namespace {
-
-struct CopiesRead
-{
-    CopiesRead() = default;
-    CopiesRead(CopiesRead&&) = default;
-    CopiesRead& operator=(CopiesRead&&) = default;
-    ~CopiesRead()
-    {
-        for (model::Database& database : databases)
-            wipe(database);
-    }
-
-    std::vector<std::string> merged;
-    std::vector<model::Database> databases;
-    std::vector<std::string> unreadable;
-};
-
-} // namespace
-
-bool Session::mergeCopies(std::vector<std::string> paths,
-                          std::function<void(std::vector<std::string>, std::vector<std::string>)> done)
-{
-    if (!isUnlocked() || m_copiesJob.isPending())
-        return false;
-    std::vector<work::Keys> keys{*m_key};
-    if (m_previousKey)
-        keys.push_back(*m_previousKey);
-    auto result = std::make_shared<std::function<void(std::vector<std::string>, std::vector<std::string>)>>(
-        std::move(done));
-    m_copiesJob = m_environment.pool->run(
-        [paths = std::move(paths), keys = std::move(keys)]() {
-            CopiesRead read;
-            for (const std::string& path : paths) {
-                const vault::FileRead file = vault::readFile(path);
-                std::optional<model::Database> opened;
-                if (file.error == vault::StorageError::None) {
-                    for (const work::Keys& key : keys) {
-                        kdbx::Result<model::Database> database = work::decrypt(file.bytes, key);
-                        if (database) {
-                            opened = std::move(*database.value);
-                            break;
-                        }
-                    }
-                }
-                if (opened) {
-                    read.merged.push_back(path);
-                    read.databases.push_back(std::move(*opened));
-                } else {
-                    read.unreadable.push_back(path);
-                }
-            }
-            return read;
-        },
-        [this, result](CopiesRead read) {
-            if (!isUnlocked())
-                return;
-            bool changed = false;
-            for (const model::Database& copy : read.databases)
-                changed = vault::merge(*m_database, copy).changed || changed;
-            if (changed) {
-                databaseChanged.emit(DatabaseChange{DatabaseChange::Source::Merge, {}});
-                ++m_editGeneration;
-                scheduleSave();
-            }
-            (*result)(std::move(read.merged), std::move(read.unreadable));
-        });
-    return true;
-}
-
-// Credentials -------------------------------------------------------------
-
-bool Session::changeCredentials(Credentials credentials)
-{
-    if (!isUnlocked())
-        return false;
-    if (isBusy()) {
-        m_deferredCredentials = std::move(credentials);
-        return true;
-    }
-    startCredentials(std::move(credentials));
-    return true;
-}
-
-void Session::startCredentials(Credentials credentials)
-{
-    kdbx::KdfParameters parameters = m_key->transformed.kdf;
-    parameters.seed = m_environment.newKdfParameters().seed;
-    m_jobKind = Job::Credentials;
-    m_job = m_environment.pool->run(
-        [credentials = std::move(credentials), parameters]() mutable {
-            work::KeyResult result = work::deriveKey(credentials, parameters);
-            credentials = Credentials();
-            return result;
-        },
-        [this](work::KeyResult result) { credentialsDone(std::move(result)); });
-}
-
-void Session::credentialsDone(work::KeyResult result)
-{
-    m_jobKind = Job::None;
-    if (!result.keys) {
-        credentialsChanged.emit(false);
-        runPending();
-        return;
-    }
-    // The file stays encrypted with the oldest key until a save gets through.
-    if (!m_previousKey)
-        m_previousKey = m_key;
-    m_key = *result.keys;
-    ++m_keyGeneration;
-    m_database->meta.masterKeyChanged = m_environment.clock();
-    ++m_editGeneration;
-    credentialsChanged.emit(true);
-    m_saveWanted = true;
     runPending();
 }
 

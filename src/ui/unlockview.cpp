@@ -61,7 +61,7 @@ UnlockView::UnlockView()
     m_form = std::make_unique<UnlockForm>(*this, "unlock");
     m_form->onSubmit = [this](const std::string& password) { unlockRequested.emit(password, m_keyFile); };
     m_form->onStateChanged = [this] {
-        if (m_form->isBusy() || !m_form->error()->isVisible())
+        if ((m_form->isBusy() && !m_form->hasNotice()) || !m_form->error()->isVisible())
             m_hint->setVisible(false);
         requestLayout();
     };
@@ -85,6 +85,21 @@ UnlockView::UnlockView()
     m_clearKeyFile->setColor(ColorId::DisabledText);
     m_clearKeyFile->onClicked = [this] { setKeyFile({}); };
 
+    m_chooseHardwareKey = addChild<LinkLabel>();
+    m_chooseHardwareKey->setName("unlock:hardwareKey");
+    m_chooseHardwareKey->onClicked = [this] { chooseHardwareKeyRequested.emit(); };
+    m_hardwareKeyName = addChild<Label>();
+    m_hardwareKeyName->setName("unlock:hardwareKeyName");
+    m_hardwareKeyName->setElide(Label::Elide::Middle);
+    m_hardwareKeyName->setTextAlignment(Label::TextAlignment::Center);
+    m_clearHardwareKey = addChild<GlyphButton>("clear");
+    m_clearHardwareKey->setName("unlock:clearHardwareKey");
+    m_clearHardwareKey->setColor(ColorId::DisabledText);
+    m_clearHardwareKey->onClicked = [this] { setHardwareKey(std::nullopt); };
+    m_cancelTouch = addChild<LinkLabel>();
+    m_cancelTouch->setName("unlock:cancelTouch");
+    m_cancelTouch->onClicked = [this] { cancelTouchRequested.emit(); };
+
     m_other = addChild<LinkLabel>();
     m_other->setName("unlock:other");
     m_other->onClicked = [this] { openOtherRequested.emit(); };
@@ -107,9 +122,48 @@ void UnlockView::setKeyFile(std::string path)
     updateState();
 }
 
+void UnlockView::setHardwareKey(std::optional<hardware::KeySlot> key, std::string name)
+{
+    m_hardwareKey = key;
+    m_hardwareKeyLabel = key ? std::move(name) : std::string();
+    updateState();
+}
+
+void UnlockView::setHardwareKeysAvailable(bool available)
+{
+    m_hardwareKeysAvailable = available;
+    updateState();
+}
+
 void UnlockView::setBusy(bool busy)
 {
+    if (!busy)
+        setWaitingForTouch(false);
     m_form->setBusy(busy);
+    updateState();
+}
+
+void UnlockView::setWaitingForTouch(bool waiting)
+{
+    if (m_waitingForTouch == waiting)
+        return;
+    m_waitingForTouch = waiting;
+    m_hint->setVisible(false);
+    if (waiting)
+        m_form->showNotice(tr("Touch your hardware key."));
+    else
+        m_form->clearNotice();
+    updateState();
+}
+
+void UnlockView::showNotice(std::string message, std::string hint)
+{
+    m_waitingForTouch = false;
+    m_form->setBusy(false);
+    m_form->showNotice(std::move(message));
+    m_form->focus();
+    m_hint->setText(std::move(hint));
+    m_hint->setVisible(!m_hint->text().empty());
     updateState();
 }
 
@@ -133,6 +187,7 @@ void UnlockView::showError(std::string message, std::string hint)
 
 void UnlockView::reset()
 {
+    m_waitingForTouch = false;
     m_form->reset();
     m_hint->setVisible(false);
     updateState();
@@ -153,6 +208,9 @@ void UnlockView::retranslate()
     m_path->setToolTip(m_databasePath);
     m_chooseKeyFile->setText(tr("Use a Key File…"));
     m_clearKeyFile->setToolTip(tr("Remove Key File"));
+    m_chooseHardwareKey->setText(tr("Use a Hardware Key…"));
+    m_clearHardwareKey->setToolTip(tr("Don’t Use the Hardware Key"));
+    m_cancelTouch->setText(tr("Cancel"));
     m_other->setText(tr("Open Another Database…"));
     updateState();
 }
@@ -166,9 +224,20 @@ void UnlockView::updateState()
     m_clearKeyFile->setVisible(hasKeyFile);
     m_chooseKeyFile->setVisible(!hasKeyFile);
 
+    const bool hasHardwareKey = m_hardwareKey.has_value();
+    m_hardwareKeyName->setText(hasHardwareKey
+                                   ? format(tr("Hardware key: {name}"), {{"name", m_hardwareKeyLabel}})
+                                   : std::string());
+    m_hardwareKeyName->setVisible(hasHardwareKey);
+    m_clearHardwareKey->setVisible(hasHardwareKey);
+    m_chooseHardwareKey->setVisible(!hasHardwareKey && m_hardwareKeysAvailable);
+
     const bool busy = m_form->isBusy();
+    m_cancelTouch->setVisible(busy && m_waitingForTouch);
     m_chooseKeyFile->setEnabled(!busy);
     m_clearKeyFile->setEnabled(!busy);
+    m_chooseHardwareKey->setEnabled(!busy);
+    m_clearHardwareKey->setEnabled(!busy);
     m_other->setEnabled(!busy);
     m_form->setAllowsEmpty(hasKeyFile);
     requestLayout();
@@ -190,12 +259,14 @@ void UnlockView::layout()
     DialogButton* submit = m_form->submit();
     const double fieldHeight = std::ceil(password->sizeHint().height);
     const double keyHeight = std::ceil(std::max(m_chooseKeyFile->sizeHint().height, m_keyFileName->sizeHint().height));
+    const bool hardwareLine = m_hardwareKeyName->isVisible() || m_chooseHardwareKey->isVisible();
+    const double hardwareHeight = hardwareLine ? keyHeight + kPathGap : 0;
     const double buttonHeight = std::ceil(submit->sizeHint().height);
     const double otherHeight = std::ceil(m_other->sizeHint().height);
     const double hintHeight = m_hint->isVisible() ? std::ceil(m_hint->heightForWidth(wide)) : 0;
     const double total = kGlyph + kGlyphGap + nameHeight + kPathGap + pathHeight + kFormGap + fieldHeight + kLineGap
-                         + kStatusHeight + hintHeight + kLineGap + buttonHeight + kLineGap + keyHeight + kFormGap
-                         + otherHeight;
+                         + kStatusHeight + hintHeight + kLineGap + buttonHeight + kLineGap + keyHeight + hardwareHeight
+                         + kFormGap + otherHeight;
     const double room = std::max(0.0, geometry().height - metrics::headerHeight);
     double y = metrics::headerHeight + snap(std::max(0.0, (room - total) / 2 - metrics::headerHeight / 2), scale);
 
@@ -209,7 +280,19 @@ void UnlockView::layout()
     password->setGeometry({left, y, inner, fieldHeight});
     y = snap(y + fieldHeight + kLineGap, scale);
     const double errorHeight = std::ceil(error->sizeHint().height);
-    error->setGeometry({wideLeft, y + snap((kStatusHeight - errorHeight) / 2, scale), wide, errorHeight});
+    if (m_cancelTouch->isVisible()) {
+        // The notice and Cancel share the line, centred together.
+        const double noticeWidth = std::min(std::ceil(error->sizeHint().width), wide);
+        const SizeF cancel = m_cancelTouch->sizeHint();
+        const double both = noticeWidth + metrics::rowSpacing + std::ceil(cancel.width);
+        const double x = snap((width - both) / 2, scale);
+        error->setGeometry({x, y + snap((kStatusHeight - errorHeight) / 2, scale), noticeWidth, errorHeight});
+        m_cancelTouch->setGeometry({x + noticeWidth + metrics::rowSpacing,
+                                    y + snap((kStatusHeight - cancel.height) / 2, scale), std::ceil(cancel.width),
+                                    std::ceil(cancel.height)});
+    } else {
+        error->setGeometry({wideLeft, y + snap((kStatusHeight - errorHeight) / 2, scale), wide, errorHeight});
+    }
     m_form->busy()->setGeometry({snap((width - kBusySize) / 2, scale), y + snap((kStatusHeight - kBusySize) / 2, scale),
                                   kBusySize, kBusySize});
     y = snap(y + kStatusHeight, scale);
@@ -227,7 +310,22 @@ void UnlockView::layout()
     const double nameX = snap((width - nameWidth - clear) / 2, scale);
     m_keyFileName->setGeometry({nameX, y, nameWidth, keyHeight});
     m_clearKeyFile->setGeometry({nameX + nameWidth, y + snap((keyHeight - clear) / 2, scale), clear, clear});
-    y = snap(y + keyHeight + kFormGap, scale);
+    y = snap(y + keyHeight, scale);
+
+    if (hardwareLine) {
+        y = snap(y + kPathGap, scale);
+        const SizeF chooseKey = m_chooseHardwareKey->sizeHint();
+        m_chooseHardwareKey->setGeometry(
+            {snap((width - chooseKey.width) / 2, scale), y, std::ceil(chooseKey.width), keyHeight});
+        const double keyNameWidth =
+            std::min(std::ceil(m_hardwareKeyName->sizeHint().width), std::max(0.0, inner - clear));
+        const double keyNameX = snap((width - keyNameWidth - clear) / 2, scale);
+        m_hardwareKeyName->setGeometry({keyNameX, y, keyNameWidth, keyHeight});
+        m_clearHardwareKey->setGeometry(
+            {keyNameX + keyNameWidth, y + snap((keyHeight - clear) / 2, scale), clear, clear});
+        y = snap(y + keyHeight, scale);
+    }
+    y = snap(y + kFormGap, scale);
 
     const SizeF other = m_other->sizeHint();
     m_other->setGeometry({snap((width - other.width) / 2, scale), y, std::ceil(other.width), otherHeight});

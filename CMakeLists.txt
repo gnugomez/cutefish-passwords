@@ -14,7 +14,7 @@ include(CTest)
 # The layers, each a directory under src/ with a CMakeLists.txt of its own
 # and its tests under tests/<layer>. Naming fewer builds only those, which
 # is how one layer is worked on while another does not build yet.
-set(PASSWORDS_COMPONENTS "kdbx;vault;app;browser;ui;shell;main" CACHE STRING "The layers to build")
+set(PASSWORDS_COMPONENTS "kdbx;vault;hardware;app;browser;ui;shell;main" CACHE STRING "The layers to build")
 
 # The database in memory: headers only, shared by every layer.
 add_library(passwords-model INTERFACE)

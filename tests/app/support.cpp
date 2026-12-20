@@ -89,6 +89,9 @@ std::unique_ptr<Session> SessionTest::makeSession()
     environment.systemEvents = &systemEvents;
     environment.newKdfParameters = &fastKdf;
     environment.backupDirectory = backupDirectory;
+    environment.hardwareKeys = hardwareKeys;
+    environment.deviceWatches = deviceWatches.factory();
+    environment.folderWatches = folderWatches.factory();
     auto created = std::make_unique<Session>(std::move(environment));
     m_subscriptions.clear();
     m_subscriptions.push_back(created->stateChanged.connect([this](State state) { states.push_back(state); }));

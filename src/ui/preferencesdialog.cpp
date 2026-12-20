@@ -144,12 +144,52 @@ PreferencesView::PreferencesView()
         change();
     };
 
-    m_backupCard = addChild<Card>();
-    m_backups = m_backupCard->addChild<DatabaseRow>();
+    m_keyCard = addChild<Card>();
+    m_keyCard->setName("preferences:security");
+    m_hardwareKey = m_keyCard->addChild<DatabaseRow>();
+    m_hardwareKey->setName("preferences:hardwareKeyRow");
+    m_hardwareKey->path->setName("preferences:hardwareKey");
+    m_hardwareKey->change->setName("preferences:changeHardwareKey");
+    m_hardwareKey->change->onClicked = [this] { hardwareKeyRequested.emit(); };
+    m_keyNote = addChild<Footnote>();
+    m_keyNote->setName("preferences:hardwareKeyNote");
+
+    m_filesCard = addChild<Card>();
+    m_filesCard->setName("preferences:files");
+    auto* saveMethod = m_filesCard->addChild<SettingRow>(std::string());
+    m_saveMethod = saveMethod->setControl<RowComboBox>();
+    m_saveMethod->setName("preferences:saveMethod");
+    m_saveMethod->onActivated = [this](int index) {
+        m_data.writeInPlace = index == 1;
+        change();
+    };
+    auto* keepBackups = m_filesCard->addChild<SettingRow>(std::string());
+    m_keepBackups = keepBackups->setControl<Switch>();
+    m_keepBackups->setName("preferences:keepBackups");
+    m_keepBackups->onToggled = [this](bool on) {
+        m_data.backupsEnabled = on;
+        updateControls();
+        change();
+    };
+    auto* backupCount = m_filesCard->addChild<SettingRow>(std::string());
+    m_backupCount = backupCount->setControl<RowComboBox>();
+    m_backupCount->setName("preferences:backupCount");
+    m_backupCount->onActivated = [this](int index) {
+        m_data.backupsToKeep = backupCountChoices()[size_t(index)];
+        change();
+    };
+    m_backups = m_filesCard->addChild<DatabaseRow>();
     m_backups->setName("preferences:backupRow");
     m_backups->path->setName("preferences:backups");
-    m_backups->change->setName("preferences:revealBackups");
-    m_backups->change->onClicked = [this] { revealBackupsRequested.emit(); };
+    m_backups->change->setName("preferences:changeBackupFolder");
+    m_backups->change->onClicked = [this] { changeBackupFolderRequested.emit(); };
+    m_filesNote = addChild<Footnote>();
+    m_filesNote->setName("preferences:filesNote");
+    m_backupWarning = addChild<Footnote>();
+    m_backupWarning->setName("preferences:backupWarning");
+    m_revealBackups = addChild<LinkLabel>();
+    m_revealBackups->setName("preferences:revealBackups");
+    m_revealBackups->onClicked = [this] { revealBackupsRequested.emit(); };
 
     m_browserCard = addChild<Card>();
     m_browserCard->setName("preferences:browsers");
@@ -189,9 +229,40 @@ void PreferencesView::updateControls()
     m_lockWithScreen->setChecked(m_data.lockWithScreen);
     m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), m_data.clearClipboardSeconds)));
 
-    m_backupCard->setVisible(!m_data.backupDirectory.empty());
+    const bool keys = m_data.hardwareKeysAvailable && m_data.databaseUnlocked;
+    m_keyCard->setVisible(keys);
+    m_keyNote->setVisible(keys);
+    m_hardwareKey->path->setText(m_data.hardwareKey.empty() ? std::string(tr("None")) : m_data.hardwareKey);
+    m_hardwareKey->change->setText(m_data.hardwareKey.empty() ? tr("Add…") : tr("Change…"));
+    m_keyNote->setText(m_data.hardwareKey.empty()
+                           ? tr("A hardware key with HMAC-SHA1 challenge-response can protect the database "
+                                "together with the password, as other apps that open it do.")
+                           : tr("Each save asks the key for a new answer: a key set up to need a touch asks for "
+                                "one every time changes are saved."));
+
+    m_saveMethod->setCurrentIndex(m_data.writeInPlace ? 1 : 0);
+    const bool canBackUp = !m_data.backupDirectory.empty();
+    m_keepBackups->setChecked(m_data.backupsEnabled);
+    m_keepBackups->parent()->setVisible(canBackUp);
+    const bool backups = canBackUp && m_data.backupsEnabled;
+    m_backupCount->setCurrentIndex(int(choiceIndex(backupCountChoices(), m_data.backupsToKeep)));
+    m_backupCount->parent()->setVisible(backups);
+    m_backups->setVisible(backups);
     m_backups->path->setText(m_data.backupDirectory);
-    m_backups->change->setVisible(m_data.canRevealBackups);
+    static_cast<CardRow*>(m_saveMethod->parent())->setSeparatorVisible(canBackUp);
+    static_cast<CardRow*>(m_keepBackups->parent())->setSeparatorVisible(backups);
+    static_cast<CardRow*>(m_backupCount->parent())->setSeparatorVisible(backups);
+    const std::string note = m_data.writeInPlace
+                           ? std::string(tr("Writing directly suits folders that don’t let a new file replace the old "
+                                            "one; a copy is taken first and put back if the write fails."))
+                           : std::string(tr("A new file is written and checked before it takes the old one’s place. "
+                                            "Where the folder doesn’t allow that, the file is written directly."));
+    m_filesNote->setText(note);
+    m_backupWarning->setText(tr("This backup folder is inside the database’s folder: if that folder is synced, the "
+                                "backups go to every device too."));
+    m_backupWarning->setProblem(true);
+    m_backupWarning->setVisible(backups && m_data.backupsBesideDatabase);
+    m_revealBackups->setVisible(backups && m_data.canRevealBackups);
 
     const bool browsers = m_data.browsersAvailable;
     m_browserCard->setVisible(browsers);
@@ -221,6 +292,7 @@ void PreferencesView::updateControls()
     requestLayout();
     m_database->requestLayout();
     m_backups->requestLayout();
+    m_hardwareKey->requestLayout();
     m_browserCard->requestLayout();
 }
 
@@ -255,7 +327,8 @@ void PreferencesView::rebuildBrowsers()
 
 std::vector<View*> PreferencesView::blocks() const
 {
-    return {m_fileCard, m_lockCard, m_backupCard, m_browserCard, m_browserNote, m_browserStatus};
+    return {m_fileCard,  m_lockCard,      m_keyCard,     m_keyNote,     m_filesCard,
+            m_filesNote, m_backupWarning, m_revealBackups, m_browserCard, m_browserNote, m_browserStatus};
 }
 
 void PreferencesView::retranslate()
@@ -266,8 +339,20 @@ void PreferencesView::retranslate()
     static_cast<SettingRow*>(m_lockWithScreen->parent())->label()->setText(tr("Lock When the Screen Locks"));
     static_cast<SettingRow*>(m_clearClipboard->parent())->label()->setText(tr("Clear Copied Passwords"));
     static_cast<SettingRow*>(m_browserSwitch->parent())->label()->setText(tr("Browser Integration"));
-    m_backups->label->setText(tr("Backups"));
-    m_backups->change->setText(tr("Show in Files"));
+    m_hardwareKey->label->setText(tr("Hardware Key"));
+    static_cast<SettingRow*>(m_saveMethod->parent())->label()->setText(tr("Saving"));
+    m_saveMethod->setItems(std::vector<std::string>{tr("Replace the File Safely"), tr("Write Directly to the File")});
+    static_cast<SettingRow*>(m_keepBackups->parent())->label()->setText(tr("Keep Backups"));
+    static_cast<SettingRow*>(m_backupCount->parent())->label()->setText(tr("Backups to Keep"));
+    {
+        std::vector<std::string> counts;
+        for (const int count : backupCountChoices())
+            counts.push_back(std::to_string(count));
+        m_backupCount->setItems(counts);
+    }
+    m_backups->label->setText(tr("Backup Folder"));
+    m_backups->change->setText(tr("Change…"));
+    m_revealBackups->setText(tr("Show Backups in Files"));
     m_lockAfter->setItems(durationTexts(lockAfterChoices()));
     m_clearClipboard->setItems(durationTexts(clearClipboardChoices()));
     m_lockWithScreen->setToolTip(tr("Also when the computer goes to sleep."));
@@ -283,7 +368,8 @@ SizeF PreferencesView::sizeHint() const
 // A note sits close under the card it is about.
 static double gapBefore(const View* view)
 {
-    return dynamic_cast<const Footnote*>(view) ? kNoteSpacing : metrics::cardSpacing;
+    return dynamic_cast<const Footnote*>(view) || dynamic_cast<const LinkLabel*>(view) ? kNoteSpacing
+                                                                                      : metrics::cardSpacing;
 }
 
 double PreferencesView::heightForWidth(double width) const
@@ -310,7 +396,12 @@ void PreferencesView::layout()
         y += first ? 0 : gapBefore(block);
         first = false;
         const double height = std::ceil(block->heightForWidth(width));
-        block->setGeometry({0, y, width, height});
+        if (block == m_revealBackups) {
+            // Lined up with the notes' text, and only as wide as its own.
+            block->setGeometry({metrics::cardHorizontalPadding, y, std::ceil(block->sizeHint().width), height});
+        } else {
+            block->setGeometry({0, y, width, height});
+        }
         y += height;
     }
 }
@@ -325,7 +416,9 @@ PreferencesDialog::~PreferencesDialog()
     m_changed.reset();
     m_changeDatabase.reset();
     m_revealBackups.reset();
+    m_changeBackupFolder.reset();
     m_browserToggled.reset();
+    m_hardwareKeyRequested.reset();
     m_dialog.reset();
 }
 
@@ -351,16 +444,20 @@ void PreferencesDialog::show()
     });
     m_changeDatabase = m_view->changeDatabaseRequested.connect([this] { changeDatabaseRequested.emit(); });
     m_revealBackups = m_view->revealBackupsRequested.connect([this] { revealBackupsRequested.emit(); });
+    m_changeBackupFolder = m_view->changeBackupFolderRequested.connect([this] { changeBackupFolderRequested.emit(); });
     m_browserToggled = m_view->browserToggled.connect([this](std::string id, bool on) {
         browserToggled.emit(std::move(id), on);
     });
+    m_hardwareKeyRequested = m_view->hardwareKeyRequested.connect([this] { hardwareKeyRequested.emit(); });
     m_dialog->window()->setBackgroundColor(ColorId::Background);
     m_dialog->window()->addShortcut(NoModifier, key::Escape, [this] { close(); });
     m_dialog->onClosed = [this] {
         m_changed.reset();
         m_changeDatabase.reset();
         m_revealBackups.reset();
+        m_changeBackupFolder.reset();
         m_browserToggled.reset();
+        m_hardwareKeyRequested.reset();
         m_view = nullptr;
     };
     m_dialog->show();

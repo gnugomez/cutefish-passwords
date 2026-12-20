@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 using namespace passwords;
@@ -284,7 +285,7 @@ TEST_F(StorageTest, ABrokenLinkCreatesItsTarget)
     EXPECT_EQ(titleOn(file("db.kdbx")), "one");
 }
 
-TEST_F(StorageTest, AReadOnlyDirectoryFailsAndKeepsTheOriginal)
+TEST_F(StorageTest, AReadOnlyDirectoryWithNowhereForACopyFailsAndKeepsTheOriginal)
 {
     if (::geteuid() == 0)
         GTEST_SKIP() << "Permissions do not bind the superuser";
@@ -293,8 +294,10 @@ TEST_F(StorageTest, AReadOnlyDirectoryFailsAndKeepsTheOriginal)
     const std::string before = contents(path);
     ASSERT_EQ(::chmod(m_directory.c_str(), 0500), 0);
 
+    // Writing over the file would need a copy first, and the folder takes
+    // none.
     const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity));
-    EXPECT_EQ(result.error, StorageError::PermissionDenied);
+    EXPECT_FALSE(result);
     ::chmod(m_directory.c_str(), 0700);
     EXPECT_EQ(contents(path), before);
     EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"});
@@ -498,4 +501,207 @@ TEST_F(StorageTest, ABackupDirectoryOnAnotherFileSystem)
     EXPECT_EQ(titleOn(path), "elsewhere");
     EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"});
     fs::remove_all(other);
+}
+
+TEST_F(StorageTest, TheTemporaryFileHasANameSyncClientsSkip)
+{
+    const std::string path = file("db.kdbx");
+    const FileIdentity identity = saved(path, "one");
+    std::vector<std::string> during;
+    SaveOptions options;
+    options.beforeReplace = [&] { during = names(); };
+    ASSERT_TRUE(saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options));
+    ASSERT_EQ(during.size(), 2u);
+    // Hidden, ".~" first and ".tmp" last.
+    EXPECT_TRUE(during[0].starts_with(".~db.kdbx.")) << during[0];
+    EXPECT_TRUE(during[0].ends_with(".tmp"));
+    EXPECT_EQ(during[0].size(), std::string(".~db.kdbx.").size() + 16 + 4);
+    EXPECT_EQ(during[1], "db.kdbx");
+}
+
+TEST_F(StorageTest, BackupsAreKeptUpToTheCountOldestDroppedFirst)
+{
+    const std::string path = file("db.kdbx");
+    SaveOptions options;
+    options.backupDirectory = file("backups");
+    options.backupsToKeep = 3;
+    for (const char* title : {"one", "two", "three", "four", "five"})
+        saved(path, title, options);
+    const std::string backup = backupPath(path, options.backupDirectory);
+    EXPECT_EQ(titleOn(backup), "four");
+    EXPECT_EQ(titleOn(backup + ".1"), "three");
+    EXPECT_EQ(titleOn(backup + ".2"), "two");
+    EXPECT_FALSE(fs::exists(backup + ".3"));
+    EXPECT_EQ(mode(backup + ".2"), 0600u);
+
+    // Fewer afterwards: the ones past the count go as the next save moves
+    // the rest down.
+    options.backupsToKeep = 0;
+    saved(path, "six", options);
+    EXPECT_EQ(titleOn(backup), "four");
+    EXPECT_EQ(names(), (std::vector<std::string>{"backups", "db.kdbx"}));
+}
+
+TEST_F(StorageTest, BackupsBesideTheFileRotateToo)
+{
+    const std::string path = file("db.kdbx");
+    SaveOptions options;
+    options.backupsToKeep = 2;
+    for (const char* title : {"one", "two", "three"})
+        saved(path, title, options);
+    EXPECT_EQ(titleOn(path + ".bak"), "two");
+    EXPECT_EQ(titleOn(path + ".bak.1"), "one");
+    EXPECT_EQ(names(), (std::vector<std::string>{"db.kdbx", "db.kdbx.bak", "db.kdbx.bak.1"}));
+}
+
+TEST_F(StorageTest, WritingInPlaceKeepsTheFileAndTakesABackup)
+{
+    const std::string path = file("db.kdbx");
+    const FileIdentity identity = saved(path, "one");
+    ASSERT_EQ(::chmod(path.c_str(), 0640), 0);
+    struct stat before{};
+    ::stat(path.c_str(), &before);
+    SaveOptions options;
+    options.writeInPlace = true;
+    options.backupDirectory = file("backups");
+    const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+    ASSERT_TRUE(result) << result.detail;
+    EXPECT_TRUE(result.wroteInPlace);
+    struct stat after{};
+    ::stat(path.c_str(), &after);
+    EXPECT_EQ(after.st_ino, before.st_ino);
+    EXPECT_EQ(mode(path), 0640u);
+    EXPECT_EQ(titleOn(path), "two");
+    EXPECT_EQ(titleOn(backupPath(path, options.backupDirectory)), "one");
+    EXPECT_TRUE(statMatches(path, result.identity));
+
+    // A smaller database leaves no tail of the larger one.
+    model::Database small = createDatabase("T", 1000);
+    ASSERT_TRUE(saveDatabase(path, small, m_key, SaveCondition::matching(result.identity), options));
+    EXPECT_TRUE(kdbx::read(contents(path), m_key));
+}
+
+TEST_F(StorageTest, WritingInPlaceStillHonoursTheCondition)
+{
+    const std::string path = file("db.kdbx");
+    const FileIdentity identity = saved(path, "one");
+    saved(path, "elsewhere");
+    SaveOptions options;
+    options.writeInPlace = true;
+    const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+    EXPECT_EQ(result.error, StorageError::Changed);
+    EXPECT_EQ(titleOn(path), "elsewhere");
+}
+
+TEST_F(StorageTest, WritingInPlaceThatDoesNotReadBackIsUndone)
+{
+    const std::string path = file("db.kdbx");
+    const FileIdentity identity = saved(path, "one");
+    const std::string before = contents(path);
+    SaveOptions options;
+    options.writeInPlace = true;
+    options.backupsToKeep = 0;
+    options.afterWriteInPlace = [](const std::string& target) {
+        std::fstream stream(target, std::ios::binary | std::ios::in | std::ios::out);
+        stream.seekp(200);
+        stream.put('\x55');
+    };
+    const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+    EXPECT_EQ(result.error, StorageError::Unverifiable);
+    EXPECT_EQ(contents(path), before);
+    // With backups off the safety copy goes once the file is whole again.
+    EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"});
+}
+
+TEST_F(StorageTest, AFolderThatRefusesNewFilesIsWrittenInPlace)
+{
+    if (::geteuid() == 0)
+        GTEST_SKIP() << "Permissions do not bind the superuser";
+    const std::string path = file("data/db.kdbx");
+    fs::create_directory(file("data"));
+    const FileIdentity identity = saved(path, "one");
+    ASSERT_EQ(::chmod(file("data").c_str(), 0500), 0);
+    SaveOptions options;
+    options.backupDirectory = file("backups");
+    const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+    ::chmod(file("data").c_str(), 0700);
+    ASSERT_TRUE(result) << result.detail;
+    EXPECT_TRUE(result.wroteInPlace);
+    EXPECT_EQ(titleOn(path), "two");
+    EXPECT_EQ(titleOn(backupPath(path, options.backupDirectory)), "one");
+
+    // Not when asked not to.
+    ASSERT_EQ(::chmod(file("data").c_str(), 0500), 0);
+    options.fallBackToInPlace = false;
+    const SaveResult refused = saveDatabase(path, database("three"), m_key, SaveCondition::matching(result.identity), options);
+    ::chmod(file("data").c_str(), 0700);
+    EXPECT_EQ(refused.error, StorageError::PermissionDenied);
+    EXPECT_EQ(titleOn(path), "two");
+}
+
+TEST_F(StorageTest, ADatabaseThroughALinkIsWrittenInPlaceThroughIt)
+{
+    fs::create_directory(file("real"));
+    const std::string target = file("real/db.kdbx");
+    const FileIdentity identity = saved(target, "one");
+    const std::string link = file("db.kdbx");
+    fs::create_symlink(target, link);
+    SaveOptions options;
+    options.writeInPlace = true;
+    ASSERT_TRUE(saveDatabase(link, database("two"), m_key, SaveCondition::matching(identity), options));
+    EXPECT_TRUE(fs::is_symlink(link));
+    EXPECT_EQ(titleOn(target), "two");
+}
+
+TEST_F(StorageTest, StaleTemporaryFilesOfOursAreCleanedUp)
+{
+    const std::string path = file("db.kdbx");
+    saved(path, "one");
+    saved(path, "two");
+    const std::string backups = file("backups");
+    fs::create_directory(backups);
+    const std::string kdbx = contents(path);
+    const std::string old = contents(path + ".bak");
+    const auto age = [](const std::string& stale) {
+        const struct timespec times[2] = {{1000, 0}, {1000, 0}};
+        ::utimensat(AT_FDCWD, stale.c_str(), times, 0);
+    };
+    // The same bytes as the database: removed.
+    const std::string same = file(".~db.kdbx.0000000000000001.tmp");
+    writeRaw(same, kdbx);
+    age(same);
+    // A save's bytes that never made it: kept, out of the folder.
+    model::Database newer = database("three");
+    const std::string unfinished = file(".~db.kdbx.0000000000000002.tmp");
+    writeRaw(unfinished, *kdbx::write(newer, m_key).value);
+    age(unfinished);
+    // Not ours, by name, content or age: left alone.
+    const std::string notKdbx = file(".~db.kdbx.0000000000000003.tmp");
+    writeRaw(notKdbx, "half a file");
+    age(notKdbx);
+    const std::string otherName = file(".~db.kdbx.backup.tmp");
+    writeRaw(otherName, kdbx);
+    age(otherName);
+    const std::string fresh = file(".~db.kdbx.0000000000000004.tmp");
+    writeRaw(fresh, old);
+    const std::string older = file(".db.kdbx.0123456789abcdef.tmp");
+    writeRaw(older, kdbx);
+    age(older);
+
+    EXPECT_EQ(cleanStaleTemporaryFiles(path, backups), 2);
+    EXPECT_FALSE(fs::exists(same));
+    EXPECT_FALSE(fs::exists(unfinished));
+    const std::string kept = backupPath(path, backups) + ".unfinished-0000000000000002.kdbx";
+    EXPECT_EQ(titleOn(kept), "three");
+    for (const std::string& left : {notKdbx, otherName, fresh, older})
+        EXPECT_TRUE(fs::exists(left)) << left;
+
+    // Without a backup directory only what is provably redundant goes.
+    writeRaw(same, kdbx);
+    age(same);
+    writeRaw(unfinished, *kdbx::write(newer, m_key).value);
+    age(unfinished);
+    EXPECT_EQ(cleanStaleTemporaryFiles(path, {}), 1);
+    EXPECT_FALSE(fs::exists(same));
+    EXPECT_TRUE(fs::exists(unfinished));
 }
