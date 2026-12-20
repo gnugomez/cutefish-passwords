@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "model/model.h"
+
+// Reconciling two versions of one database.
+//
+// The result depends only on the two versions, not on which one is local,
+// except for what the local file keeps as its own: sibling order (local
+// order first, then remote order), the order of deleted-object records,
+// custom data and custom icons, Meta's generator, last selected and top
+// visible group and unknown XML, the unknown root children, and the
+// container settings (cipher, compression, version, public custom data).
+// Merging the result with either version again changes nothing.
+//
+// Rules:
+// - Entries and groups are matched by UUID anywhere in the tree. When both
+//   sides have one, the state with the later last modification wins; equal
+//   times fall to the larger digest of the state, so every device picks
+//   the same one. Last access and usage count take the larger value.
+// - A losing entry state goes into the history unless an equal state is
+//   there. Histories are unioned without duplicates, ordered by
+//   modification time, and trimmed to the merged Meta's limits.
+// - The parent comes from the side with the later locationChanged (ties:
+//   larger parent UUID, then previous parent UUID). Moves that would make a
+//   cycle put the group of the cycle with the oldest move at the root.
+// - deletedObjects are unioned, latest time per UUID. An object is removed
+//   when a record is later than both its last modification and its
+//   locationChanged (a change in the same second survives); an object in a
+//   removed group goes with it, with a record of its own, unless it changed
+//   at or after that group's removal. A removed group that still holds a
+//   surviving object is kept, and the records of every surviving object
+//   are dropped.
+// - Meta's name, description, default user name, recycle bin and entry
+//   templates group follow their own changed times (ties: larger value);
+//   masterKeyChanged takes the later time. Settings without a time of their
+//   own follow settingsChanged. Custom data items follow their last
+//   modification (ties: larger value); custom icons are unioned by UUID.
+// - An object that is an entry on one side and a group on the other keeps
+//   the local kind. When the root groups differ, the one with the smaller
+//   UUID is the root and the other becomes a group in it.
+namespace passwords::vault {
+
+struct MergeReport
+{
+    // Entries and groups the local side gained, lost, or holds with other
+    // content (an entry's history included) or in another group.
+    int added = 0;
+    int updated = 0;
+    int moved = 0;
+    int deleted = 0;
+    // Anything of the local database differs, counted above or not.
+    bool changed = false;
+};
+
+MergeReport merge(model::Database& local, const model::Database& remote);
+
+} // namespace passwords::vault
