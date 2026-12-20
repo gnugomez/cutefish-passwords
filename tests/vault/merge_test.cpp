@@ -331,6 +331,63 @@ TEST_F(MergeTest, GroupMovesNeverMakeACycle)
     EXPECT_TRUE(findEntry(merged, m_site));
 }
 
+// Seen in the property test with random UUIDs (once in some 60000 runs): a
+// group put at the root to break a cycle tied, at its old move's time, with
+// the other side's placement, which then won the next merge.
+TEST(MergeCycleTest, ABrokenCycleStaysBrokenWhenMergedAgain)
+{
+    using test::uuidOf;
+    const model::Uuid x = uuidOf(2);
+    const model::Uuid z = uuidOf(3);
+    const model::Uuid y = uuidOf(4);
+    const model::Uuid g = uuidOf(5);
+    model::Database base = createDatabase("Base", 1000);
+    base.root.uuid = uuidOf(1);
+    const auto group = [](const model::Uuid& uuid, model::Time moved, const model::Uuid& previous) {
+        model::Group made;
+        made.uuid = uuid;
+        made.name = "Group";
+        made.times.creation = made.times.lastModification = 1000;
+        made.times.locationChanged = moved;
+        made.previousParentGroup = previous;
+        return made;
+    };
+    const model::Uuid root = base.root.uuid;
+
+    // One side: G in Y, Y at the root.
+    model::Database a = base;
+    model::Group ay = group(y, 2003, {});
+    ay.groups.push_back(group(g, 2000, root));
+    a.root.groups.push_back(ay);
+    a.root.groups.push_back(group(x, 1000, {}));
+
+    // The other: G in X, Z in G, Y in Z; with Y's tie won by this side and
+    // G's by the first, Y, Z and G make a cycle.
+    model::Database b = base;
+    model::Group by = group(y, 2003, root);
+    model::Group bz = group(z, 2003, x);
+    bz.groups.push_back(by);
+    model::Group bg = group(g, 2000, root);
+    bg.groups.push_back(bz);
+    model::Group bx = group(x, 1000, {});
+    bx.groups.push_back(bg);
+    b.root.groups.push_back(bx);
+
+    model::Database ab = a;
+    merge(ab, b);
+    model::Database ba = b;
+    merge(ba, a);
+    ASSERT_EQ(test::canonical(ab), test::canonical(ba));
+    for (const model::Database* other : std::initializer_list<const model::Database*>{&a, &b, &ab, &ba}) {
+        model::Database again = ab;
+        EXPECT_FALSE(merge(again, *other).changed);
+        EXPECT_EQ(again, ab) << test::differences(again, ab);
+    }
+    // The oldest move of the cycle, G's, went to the root.
+    EXPECT_EQ(findGroup(ab, g).parent, &ab.root);
+    EXPECT_EQ(findGroup(ab, g).item->times.locationChanged, 2001);
+}
+
 TEST_F(MergeTest, DeletedGroupWithAnEntryAddedOnTheOtherSide)
 {
     model::Database deleted = m_base;

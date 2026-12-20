@@ -10,9 +10,7 @@
 // The result depends only on the two versions, not on which one is local,
 // except for what the local file keeps as its own: sibling order (local
 // order first, then remote order), the order of deleted-object records,
-// custom data and custom icons, the database custom data items another
-// program rewrites on every save (a time and random padding), Meta's
-// generator, last selected and top
+// custom data and custom icons, Meta's generator, last selected and top
 // visible group and unknown XML, the unknown root children, the container
 // settings (cipher, compression, version, public custom data), and the form
 // of an entry or group whose two versions are equal but for their form (see
@@ -36,7 +34,8 @@
 //   to the merged Meta's limits.
 // - The parent comes from the side with the later locationChanged (ties:
 //   larger parent UUID, then previous parent UUID). Moves that would make a
-//   cycle put the group of the cycle with the oldest move at the root.
+//   cycle put the group of the cycle with the oldest move at the root, with
+//   a location change one second after that move's.
 // - deletedObjects are unioned, latest time per UUID. An object is removed
 //   when a record is later than both its last modification and its
 //   locationChanged (a change in the same second survives); an object in a
@@ -52,6 +51,10 @@
 //   follows a strictly later settingsChanged, and at an equal one the side
 //   that sets more fields apart from the defaults. Custom data items follow their last
 //   modification (ties: larger value); custom icons are unioned by UUID.
+// - Other programs write some database custom data items anew on every save
+//   (the time of the save, random padding). A difference in the database's
+//   custom data alone is therefore no change: it leaves `changed` false, so
+//   it never causes a save, while the items still converge as above.
 // - An object that is an entry on one side and a group on the other keeps
 //   the local kind. When the root groups differ, the one with the smaller
 //   UUID is the root and the other becomes a group in it.
@@ -66,8 +69,9 @@ struct MergeReport
     int updated = 0;
     int moved = 0;
     int deleted = 0;
-    // Anything of the local database differs, counted above or not. False
-    // for a remote that is only a rewrite of what the local side holds.
+    // Anything of the local database differs, counted above or not, but
+    // for the database's custom data alone. False for a remote that is only
+    // a rewrite of what the local side holds.
     bool changed = false;
 };
 

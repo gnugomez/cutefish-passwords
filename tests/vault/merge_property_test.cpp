@@ -249,3 +249,6 @@ TEST_P(MergePropertyTest, ConvergesWithARewritingPeer)
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, MergePropertyTest, testing::Range(uint32_t(1), uint32_t(301)));
+// Seeds that once failed. The UUIDs are random, so a seed alone does not
+// replay a failure: merge_test.cpp's MergeCycleTest holds the case itself.
+INSTANTIATE_TEST_SUITE_P(Regressions, MergePropertyTest, testing::Values(uint32_t(1943), uint32_t(4726)));

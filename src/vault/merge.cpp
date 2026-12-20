@@ -139,19 +139,9 @@ static auto protectionKey(const model::Meta& meta)
                            protection.url, protection.notes);
 }
 
-// Database custom data items another program writes anew on every save:
-// the time of its save, and random padding. Taking them would make each of
-// its saves a change here; the local side keeps its own.
-static bool isRewrittenOnEverySave(std::string_view key)
-{
-    return key == "_LAST_MODIFIED" || key == "KPXC_RANDOM_SLUG";
-}
-
 static void mergeCustomData(std::vector<model::CustomDataItem>& items, const std::vector<model::CustomDataItem>& others)
 {
     for (const model::CustomDataItem& other : others) {
-        if (isRewrittenOnEverySave(other.key))
-            continue;
         const auto found = std::find_if(items.begin(), items.end(), [&](const model::CustomDataItem& item) {
             return item.key == other.key;
         });
@@ -351,8 +341,11 @@ static bool sameInformation(const model::Entry& a, const model::Entry& b)
 }
 
 // Moves that close a cycle put the group of the cycle whose move is oldest
-// at the root. Cycles are disjoint, so the outcome does not depend on the
-// order they are found in.
+// at the root, as a move of the merge's own one second after the latest
+// placement it had: merged again with either side, that placement wins over
+// the sides' own, where a tie with the root as parent would let another
+// side's placement in. Cycles are disjoint, so the outcome does not depend
+// on the order they are found in.
 static void breakCycles(UuidMap<Object>& objects, const Uuid& root)
 {
     enum State { Unknown, Visiting, Rooted };
@@ -375,7 +368,11 @@ static void breakCycles(UuidMap<Object>& objects, const Uuid& root)
                     if (std::tie(time, *member) < std::tie(oldestTime, oldest))
                         oldest = *member;
                 }
-                objects.at(oldest).placement.parent = root;
+                Object& broken = objects.at(oldest);
+                broken.placement.previous = broken.placement.parent;
+                broken.placement.parent = root;
+                broken.placement.changed += 1;
+                broken.changed = std::max(broken.changed, broken.placement.changed);
                 for (const Uuid& member : path)
                     states[member] = Unknown;
                 path.clear();
@@ -574,7 +571,12 @@ MergeReport merge(model::Database& local, const model::Database& remote)
                 ++report.updated;
         }
     }
-    report.changed = !(local.meta == meta) || !(local.deletedObjects == records) || !(local.root == mergedRoot);
+    // Other programs write items of the database's custom data anew on
+    // every save (the time of the save, random padding): a difference there
+    // alone is no change worth a save, and the items still converge.
+    model::Meta withoutCustomData = meta;
+    withoutCustomData.customData = local.meta.customData;
+    report.changed = !(local.meta == withoutCustomData) || !(local.deletedObjects == records) || !(local.root == mergedRoot);
 
     local.meta = meta;
     local.deletedObjects = std::move(records);
