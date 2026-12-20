@@ -55,9 +55,25 @@ struct BrowserScenario : Scenario
 TEST(BrowserScenario, SidebarShowsItsItems)
 {
     BrowserScenario scenario;
-    EXPECT_EQ(scenario.driver.text("sidebar:label:all"), "All Items");
-    EXPECT_EQ(scenario.driver.text("sidebar:label:otp"), "One-Time Codes");
-    EXPECT_EQ(scenario.driver.text("sidebar:label:deleted"), "Recently Deleted");
+    EXPECT_EQ(scenario.driver.text("sidebar:label:all"), "All");
+    EXPECT_EQ(scenario.driver.text("sidebar:label:otp"), "Codes");
+    EXPECT_EQ(scenario.driver.text("sidebar:label:security"), "Security");
+    EXPECT_EQ(scenario.driver.text("sidebar:label:deleted"), "Deleted");
+    EXPECT_FALSE(scenario.driver.shows("sidebar:passkeys"));
+    // Each place with its count.
+    EXPECT_EQ(scenario.driver.text("sidebar:count:all"), std::to_string(allEntries(scenario.database).size()));
+    EXPECT_EQ(scenario.driver.text("sidebar:count:deleted"), "1");
+    EXPECT_EQ(scenario.driver.text("sidebar:count:" + groupItemId(uuidOf(0x10005))), "10");
+    // The categories are tiles two to a row, over the groups.
+    const RectF all = scenario.driver.frame("sidebar:all");
+    const RectF codes = scenario.driver.frame("sidebar:otp");
+    const RectF security = scenario.driver.frame("sidebar:security");
+    EXPECT_EQ(all.y, codes.y);
+    EXPECT_LT(all.right(), codes.x);
+    EXPECT_EQ(security.x, all.x);
+    EXPECT_GT(security.y, all.bottom());
+    EXPECT_GT(scenario.driver.frame("sidebar:" + groupItemId(uuidOf(0x10001))).y,
+              scenario.driver.frame("sidebar:deleted").bottom());
     EXPECT_TRUE(scenario.driver.showsText("Groups"));
     EXPECT_TRUE(scenario.driver.showsText("Tags"));
     const std::string work = "sidebar:" + groupItemId(uuidOf(0x10005));
@@ -76,6 +92,8 @@ TEST(BrowserScenario, SidebarClickAndKeys)
     scenario.driver.click("sidebar:otp");
     EXPECT_EQ(ids, std::vector<std::string>{"otp"});
     EXPECT_EQ(scenario.window.sidebar().current(), "otp");
+    scenario.driver.typeKey(key::Down);
+    EXPECT_EQ(ids.back(), "security");
     scenario.driver.typeKey(key::Down);
     EXPECT_EQ(ids.back(), "deleted");
     // Section headings are passed over.
@@ -197,7 +215,16 @@ TEST(BrowserScenario, EmptyStates)
     scenario.list().setRows({});
     scenario.list().setEmpty(EntryList::Empty::NoEntries);
     scenario.driver.layout();
-    EXPECT_TRUE(scenario.driver.showsText("No Items"));
+    EXPECT_TRUE(scenario.driver.showsText("No Passwords"));
+    scenario.list().setEmpty(EntryList::Empty::NoCodes);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.showsText("No Verification Codes"));
+    scenario.list().setEmpty(EntryList::Empty::NoRecommendations);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.showsText("No Security Recommendations"));
+    scenario.list().setEmpty(EntryList::Empty::NothingDeleted);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.showsText("No Deleted Items"));
 
     filterRows(scenario.window, scenario.database, "");
     scenario.driver.layout();
@@ -208,8 +235,13 @@ TEST(BrowserScenario, ManyRowsReuseTheirViews)
 {
     BrowserScenario scenario;
     std::vector<EntryRow> rows;
-    for (uint32_t i = 0; i < 5000; ++i)
-        rows.push_back({uuidOf(100000 + i), "Entry " + std::to_string(i), "user" + std::to_string(i), 0});
+    for (uint32_t i = 0; i < 5000; ++i) {
+        EntryRow row;
+        row.uuid = uuidOf(100000 + i);
+        row.title = "Entry " + std::to_string(i);
+        row.subtitle = "user" + std::to_string(i);
+        rows.push_back(std::move(row));
+    }
     scenario.list().setRows(rows);
     scenario.driver.layout();
     // Only what shows has a view.
@@ -232,10 +264,12 @@ TEST(BrowserScenario, ColumnsResize)
     EXPECT_EQ(browser.listWidth(), 240);
     scenario.driver.layout();
     EXPECT_EQ(scenario.driver.frame("entries").x, 260);
-    // The search field follows the list.
-    const RectF search = scenario.driver.frame("header:search");
-    EXPECT_GE(search.x, 260);
-    EXPECT_LE(search.right(), 260 + 240);
+    // The list's heading and buttons follow the list; the search field
+    // stays over the entry.
+    const RectF title = scenario.driver.frame("header:listTitle");
+    EXPECT_GE(title.x, 260);
+    EXPECT_LE(scenario.driver.frame("header:add").right(), 260 + 240);
+    EXPECT_GE(scenario.driver.frame("header:search").x, 260 + 240);
 }
 
 TEST(BrowserScenario, FirstSelectionScrollsIntoView)

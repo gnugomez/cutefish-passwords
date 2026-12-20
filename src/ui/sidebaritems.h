@@ -12,13 +12,16 @@
 
 namespace passwords::ui {
 
-// One line of the sidebar, in the order shown. Section lines head the groups
-// and the tags and cannot be selected.
+// One place of the sidebar, in the order shown: the categories, which the
+// sidebar shows as tiles, then the groups and the tags as lines under
+// section headings, which cannot be selected.
 struct SidebarItem
 {
     enum class Kind {
         AllItems,
+        Passkeys,
         OneTimeCodes,
+        Security,
         RecentlyDeleted,
         Section,
         Group,
@@ -36,11 +39,18 @@ struct SidebarItem
     std::string icon;
     // A group's level below the database's root group, from 0.
     int depth = 0;
+    // The entries the place lists; none for a section.
+    std::optional<size_t> count;
 };
+
+// A category tile rather than a line.
+bool isCategory(SidebarItem::Kind kind);
 
 namespace sidebar_ids {
 inline constexpr std::string_view AllItems = "all";
+inline constexpr std::string_view Passkeys = "passkeys";
 inline constexpr std::string_view OneTimeCodes = "otp";
+inline constexpr std::string_view Security = "security";
 inline constexpr std::string_view RecentlyDeleted = "deleted";
 inline constexpr std::string_view GroupsSection = "section:groups";
 inline constexpr std::string_view TagsSection = "section:tags";
@@ -59,11 +69,26 @@ std::optional<model::Uuid> groupOfItemId(std::string_view id);
 // The tag a "tag:" id names; nothing for another id.
 std::optional<std::string> tagOfItemId(std::string_view id);
 
-// The fixed lines, then the groups below the root as a tree, depth first in
-// file order, without the recycle bin and what it holds, then the entries'
-// tags outside the recycle bin, sorted without regard to ASCII case. A
-// section shows only when it has something under it; Recently Deleted only
-// while the database keeps deleted entries, or still has a recycle bin.
-std::vector<SidebarItem> buildSidebarItems(const model::Database& database);
+// What the sidebar counts from outside the database's tree.
+struct SidebarCounts
+{
+    // Entries with a weak or reused password (vault::analyzeSecurity()).
+    size_t securityRecommendations = 0;
+    // The Passkeys category's entries, once something can tell them; the
+    // category shows only while this is set.
+    std::optional<size_t> passkeys;
+};
+
+// The categories: All, Passkeys while counted, Codes, Security and Deleted,
+// Deleted only while the database keeps deleted entries or still has a
+// recycle bin. Then the groups below the root as a tree, depth first in file
+// order, without the recycle bin and what it holds, then the entries' tags
+// outside the recycle bin, sorted without regard to ASCII case. A section
+// shows only when it has something under it.
+//
+// Counts: All and Codes count the entries outside the recycle bin, Deleted
+// those inside it, a group its entries and those of the groups within it,
+// a tag the entries outside the recycle bin that carry it.
+std::vector<SidebarItem> buildSidebarItems(const model::Database& database, const SidebarCounts& counts = {});
 
 } // namespace passwords::ui

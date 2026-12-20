@@ -8,6 +8,7 @@
 #include "base/signal.h"
 #include "ui/view.h"
 
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -15,6 +16,7 @@
 
 namespace cutefish::ui {
 class ColumnLayout;
+class Menu;
 class HeaderBackdrop;
 class ScrollView;
 }
@@ -25,12 +27,19 @@ class CodeRow;
 class EmptyState;
 class FieldRow;
 
-// The window's last column: the selected entry's title, a card of its fields,
-// its notes, its attachments and when it was made and changed, or a note that
-// nothing is selected. Names: "detail:title", "detail:field:<key>" with its
-// "detail:value:", "detail:copy:" and "detail:reveal:" parts, "detail:field:otp",
-// "detail:notes", "detail:attachment:<name>", "detail:edit", "detail:delete",
-// "detail:empty".
+// The window's last column: the selected entry's title and when it last
+// changed, a recommendation when its password is weak or reused, a card of
+// its fields and its group, its notes and its attachments, or a note that
+// nothing is selected. A protected value shows while the pointer is over its
+// row; a click on a field offers to copy it (and to show it, or open the
+// website), a click on the code copies it. An entry in Deleted offers
+// Recover and Delete Permanently in place of Edit.
+//
+// Names: "detail:title", "detail:subtitle", "detail:field:<key>" with its
+// "detail:label:" and "detail:value:" parts, "detail:field:otp",
+// "detail:info:group", "detail:recommendation", "detail:changePassword",
+// "detail:notes", "detail:attachment:<name>", "detail:edit",
+// "detail:recover", "detail:delete", "detail:empty".
 class EntryDetail : public cutefish::ui::View
 {
 public:
@@ -51,13 +60,18 @@ public:
     void retranslate();
 
     cutefish::ui::ScrollView* scrollView() const { return m_scroll; }
+    // A field's menu, while one was opened.
+    cutefish::ui::Menu* fieldMenu() const { return m_menu.get(); }
 
     // The entry's field name, as EntryDetailData::Field::key.
     cutefish::base::Signal<std::string> copyRequested;
     cutefish::base::Signal<> copyVerificationCodeRequested;
     cutefish::base::Signal<std::string> openUrlRequested;
     cutefish::base::Signal<std::string> saveAttachmentRequested;
+    // Edit, or the recommendation's Change Password.
     cutefish::base::Signal<> editRequested;
+    // An entry in Deleted: put back where it was, or deleted for good.
+    cutefish::base::Signal<> recoverRequested;
     cutefish::base::Signal<> deleteRequested;
 
 protected:
@@ -66,6 +80,7 @@ protected:
 
 private:
     void rebuild();
+    void openFieldMenu(const std::string& key, cutefish::ui::PointF position);
 
     std::optional<EntryDetailData> m_entry;
     std::set<std::string> m_revealed;
@@ -77,6 +92,7 @@ private:
     EmptyState* m_empty;
     std::vector<FieldRow*> m_fieldRows;
     CodeRow* m_codeRow = nullptr;
+    std::unique_ptr<cutefish::ui::Menu> m_menu;
 };
 
 } // namespace passwords::ui

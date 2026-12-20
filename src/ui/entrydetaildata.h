@@ -57,6 +57,15 @@ struct EntryDetailData
     std::vector<std::string> tags;
     model::Time created = 0;
     model::Time modified = 0;
+
+    // Set by the caller, which knows more than the entry does.
+    // The group the entry is in; empty in the root group.
+    std::string group;
+    // From vault::analyzeSecurity(): a recommendation to change the password.
+    bool weakPassword = false;
+    size_t reusedBy = 0;
+    // In the recycle bin: Recover and Delete in place of Edit.
+    bool inRecentlyDeleted = false;
 };
 
 EntryDetailData entryDetailData(const model::Entry& entry);

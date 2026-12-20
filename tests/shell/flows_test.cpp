@@ -87,7 +87,7 @@ TEST_F(ShellTest, OpenThenWrongThenRightPassword)
     EXPECT_EQ(files.requests.back().purpose, FileDialogs::Purpose::OpenDatabase);
     EXPECT_EQ(preferences->databasePath(), databasePath);
     EXPECT_EQ(window().content(), Content::Unlock);
-    EXPECT_EQ(driver().text("unlock:path"), databasePath);
+    EXPECT_EQ(unlockPath(), databasePath);
 
     unlockWith("wrong");
     EXPECT_EQ(session->state(), app::State::Locked);

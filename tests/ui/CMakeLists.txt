@@ -48,3 +48,14 @@ add_executable(passwords-ui-capture layout/capture.cpp layout/capture_views.cpp)
 target_link_libraries(passwords-ui-capture PRIVATE passwords-ui-fill)
 target_include_directories(passwords-ui-capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(passwords-ui-capture PRIVATE -Wall -Wextra)
+# Every view's states as pictures, at 1x and 2x, light and dark, when the
+# shell's capture directory is given (see tests/shell/CMakeLists.txt).
+if(PASSWORDS_CAPTURE_DIRECTORY)
+    foreach(scale 1 2)
+        add_test(NAME ui-capture-${scale} COMMAND passwords-ui-capture ${PASSWORDS_CAPTURE_DIRECTORY}/views ${scale})
+        add_test(NAME ui-capture-${scale}-dark
+                 COMMAND passwords-ui-capture ${PASSWORDS_CAPTURE_DIRECTORY}/views ${scale} dark)
+        set_tests_properties(ui-capture-${scale} ui-capture-${scale}-dark
+                             PROPERTIES LABELS capture RESOURCE_LOCK passwords-ui)
+    endforeach()
+endif()

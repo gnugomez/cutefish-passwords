@@ -53,6 +53,12 @@ inline constexpr double sidebarIndent = 16;
 inline constexpr double sidebarFontSize = 8 * 4.0 / 3;
 inline constexpr double headingHeight = 26;
 inline constexpr double headingSpace = 14;
+// The category tiles over the sidebar's lines, two to a row.
+inline constexpr double tileHeight = 58;
+inline constexpr double tileGap = 8;
+inline constexpr double tilePadding = 8;
+inline constexpr double tileBadge = 24;
+inline constexpr double tileGlyph = 16;
 
 inline constexpr double listWidth = 280;
 inline constexpr double listMinimumWidth = 240;
@@ -75,6 +81,9 @@ inline constexpr double sectionLabelSpacing = 8;
 inline constexpr double sectionSpacing = 24;
 inline constexpr double rowHeight = 44;
 inline constexpr double twoLineRowHeight = 56;
+// The list column's name and count over its rows.
+inline constexpr double listTitleSize = 11 * 4.0 / 3;
+inline constexpr double searchMaximumWidth = 240;
 // Between the row's text and the controls at its end.
 inline constexpr double rowSpacing = 12;
 inline constexpr double rowGlyph = 16;
@@ -116,6 +125,17 @@ enum class PasswordsColor : uint16_t {
     StrengthFair,
     StrengthGood,
     StrengthStrong,
+    // The sidebar's category tiles: the tile, and each category's badge,
+    // which also fills its tile while it is selected.
+    CategoryTile,
+    CategoryAll,
+    CategoryPasskeys,
+    CategoryCodes,
+    CategorySecurity,
+    CategorySecurityClear,
+    CategoryDeleted,
+    // A security recommendation's panel over the entry's fields.
+    RecommendationBackground,
 };
 
 void addPasswordsColors(cutefish::ui::ColorMixer& mixer, const cutefish::ui::Theme& theme);

@@ -16,6 +16,7 @@
 #include "ui/color_provider.h"
 #include "ui/header_backdrop.h"
 #include "ui/label.h"
+#include "ui/menu.h"
 #include "ui/painter.h"
 #include "ui/scroll_bar.h"
 #include "ui/scroll_view.h"
@@ -28,6 +29,7 @@
 using namespace cutefish::ui;
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
+using cutefish::i18n::trn;
 
 namespace passwords::ui {
 
@@ -46,14 +48,46 @@ static std::string fieldLabel(const EntryDetailData::Field& field)
     return field.key;
 }
 
-static std::string formattedTime(model::Time time)
+static std::string formattedDate(model::Time time)
 {
     using cutefish::base::DateTime;
     using cutefish::base::Locale;
-    return Locale::system().toString(DateTime::fromSecondsSinceEpoch(time), Locale::FormatType::Short);
+    return Locale::system().toString(DateTime::fromSecondsSinceEpoch(time).date, Locale::FormatType::Short);
 }
 
-// The entry's tile, its title and its website or user name, and Edit.
+static std::string copyText(const EntryDetailData::Field& field)
+{
+    switch (field.kind) {
+    case EntryDetailData::Field::Kind::UserName:
+        return tr("Copy User Name");
+    case EntryDetailData::Field::Kind::Password:
+        return tr("Copy Password");
+    case EntryDetailData::Field::Kind::Url:
+        return tr("Copy Website");
+    case EntryDetailData::Field::Kind::Custom:
+        return format(tr("Copy “{field}”"), {{"field", field.key}});
+    }
+    return tr("Copy");
+}
+
+// Why the password should be changed, after the heading.
+static std::string recommendationText(const EntryDetailData& entry)
+{
+    if (entry.weakPassword && entry.reusedBy > 0)
+        return trn("This password is easy to guess, and you use it for {n} other item too. Use a strong password "
+                   "of its own for each account.",
+                   "This password is easy to guess, and you use it for {n} other items too. Use a strong password "
+                   "of its own for each account.",
+                   uint64_t(entry.reusedBy));
+    if (entry.reusedBy > 0)
+        return trn("You use this password for {n} other item too. Use a password of its own for each account.",
+                   "You use this password for {n} other items too. Use a password of its own for each account.",
+                   uint64_t(entry.reusedBy));
+    return tr("This password is easy to guess. Passwords can generate a strong one when you change it.");
+}
+
+// The entry's tile, its title and when it was last changed, and Edit, or
+// Recover for an entry in Deleted.
 class TitleBlock : public View
 {
 public:
@@ -81,8 +115,8 @@ public:
         m_subtitle->setColor(ColorId::DisabledText);
         m_subtitle->setElide(Label::Elide::Right);
         m_subtitle->setVisible(!m_subtitle->text().empty());
-        m_edit = addChild<Button>(tr("Edit"));
-        m_edit->setName("detail:edit");
+        m_edit = addChild<Button>(entry.inRecentlyDeleted ? tr("Recover") : tr("Edit"));
+        m_edit->setName(entry.inRecentlyDeleted ? "detail:recover" : "detail:edit");
         m_edit->onClicked = std::move(edit);
     }
 
@@ -149,15 +183,9 @@ private:
 
     static std::string subtitleOf(const EntryDetailData& entry)
     {
-        for (const EntryDetailData::Field& field : entry.fields) {
-            if (field.kind == EntryDetailData::Field::Kind::Url)
-                return urlHost(field.value);
-        }
-        for (const EntryDetailData::Field& field : entry.fields) {
-            if (field.kind == EntryDetailData::Field::Kind::UserName)
-                return field.value;
-        }
-        return {};
+        if (entry.modified <= 0)
+            return {};
+        return format(tr("Last modified {date}"), {{"date", formattedDate(entry.modified)}});
     }
 
     LetterTile* m_tile;
@@ -167,30 +195,15 @@ private:
     Button* m_edit;
 };
 
-// When the entry was made and last changed, and its deletion, quietly under
-// the cards.
+// An entry in Deleted: deleting it for good, quietly under the cards.
 class DetailFooter : public View
 {
 public:
-    DetailFooter(const EntryDetailData& entry, std::function<void()> remove)
+    explicit DetailFooter(std::function<void()> remove)
     {
         setName("detail:footer");
         setLayoutHints(fillingWidth());
-        std::string text;
-        if (entry.created > 0)
-            text = format(tr("Created {date}"), {{"date", formattedTime(entry.created)}});
-        if (entry.modified > 0) {
-            if (!text.empty())
-                text += "\n";
-            text += format(tr("Modified {date}"), {{"date", formattedTime(entry.modified)}});
-        }
-        m_dates = addChild<Label>(std::move(text));
-        m_dates->setName("detail:dates");
-        m_dates->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
-        m_dates->setColor(ColorId::DisabledText);
-        m_dates->setWrap(true);
-        m_dates->setVisible(!m_dates->text().empty());
-        m_delete = addChild<LinkLabel>(tr("Delete Entry"));
+        m_delete = addChild<LinkLabel>(tr("Delete Permanently…"));
         m_delete->setName("detail:delete");
         m_delete->label()->setColor(ColorId::DestructiveAction);
         m_delete->onClicked = std::move(remove);
@@ -198,32 +211,18 @@ public:
 
     SizeF sizeHint() const override { return {0, heightForWidth(0)}; }
 
-    double heightForWidth(double width) const override
-    {
-        const double inner = std::max(1.0, width - 2 * metrics::cardHorizontalPadding);
-        double height = std::ceil(m_delete->sizeHint().height);
-        if (m_dates->isVisible())
-            height += std::ceil(m_dates->heightForWidth(inner)) + metrics::sectionLabelSpacing;
-        return height;
-    }
+    double heightForWidth(double) const override { return std::ceil(m_delete->sizeHint().height); }
 
 protected:
     void layout() override
     {
         const double inner = std::max(0.0, geometry().width - 2 * metrics::cardHorizontalPadding);
-        double y = 0;
-        if (m_dates->isVisible()) {
-            const double height = std::ceil(m_dates->heightForWidth(inner));
-            m_dates->setGeometry({metrics::cardHorizontalPadding, y, inner, height});
-            y += height + metrics::sectionLabelSpacing;
-        }
         const SizeF link = m_delete->sizeHint();
-        m_delete->setGeometry({metrics::cardHorizontalPadding, y, std::min(inner, std::ceil(link.width)),
+        m_delete->setGeometry({metrics::cardHorizontalPadding, 0, std::min(inner, std::ceil(link.width)),
                                std::ceil(link.height)});
     }
 
 private:
-    Label* m_dates;
     LinkLabel* m_delete;
 };
 
@@ -326,7 +325,18 @@ void EntryDetail::rebuild()
         return;
     }
     const EntryDetailData& entry = *m_entry;
-    m_column->addChild<TitleBlock>(entry, [this] { editRequested.emit(); });
+    m_column->addChild<TitleBlock>(entry, [this] {
+        if (m_entry && m_entry->inRecentlyDeleted)
+            recoverRequested.emit();
+        else
+            editRequested.emit();
+    });
+
+    if ((entry.weakPassword || entry.reusedBy > 0) && !entry.inRecentlyDeleted) {
+        auto* card = m_column->addChild<RecommendationCard>(tr("This password should be changed."),
+                                                            recommendationText(entry), tr("Change Password…"));
+        card->onAction = [this] { editRequested.emit(); };
+    }
 
     std::vector<CardRow*> rows;
     Card* fields = nullptr;
@@ -351,26 +361,23 @@ void EntryDetail::rebuild()
             addCode();
             codeAdded = true;
         }
-        FieldRow* row = card()->addChild<FieldRow>(field.key, fieldLabel(field), field.value, field.isProtected);
+        // A website shows its host; the whole address is in the tooltip, and
+        // the menu copies and opens it.
+        const bool url = field.kind == EntryDetailData::Field::Kind::Url;
+        FieldRow* row = card()->addChild<FieldRow>(field.key, fieldLabel(field), url ? urlHost(field.value) : field.value,
+                                                   field.isProtected);
+        if (url)
+            row->setToolTip(field.value);
         row->setRevealed(m_revealed.contains(field.key));
         const std::string key = field.key;
-        row->onCopy = [this, key] { copyRequested.emit(key); };
-        row->onRevealToggled = [this, key](bool revealed) {
-            if (revealed)
-                m_revealed.insert(key);
-            else
-                m_revealed.erase(key);
-        };
-        if (field.kind == EntryDetailData::Field::Kind::Url) {
-            row->setOpenable(true);
-            const std::string url = field.value;
-            row->onOpen = [this, url] { openUrlRequested.emit(url); };
-        }
+        row->onClicked = [this, key](PointF position) { openFieldMenu(key, position); };
         m_fieldRows.push_back(row);
         rows.push_back(row);
     }
     if (entry.hasVerificationCode && !codeAdded)
         addCode();
+    if (!entry.group.empty())
+        rows.push_back(card()->addChild<InfoRow>("group", tr("Group"), entry.group));
     if (!rows.empty())
         rows.back()->setSeparatorVisible(false);
 
@@ -393,9 +400,34 @@ void EntryDetail::rebuild()
         last->setSeparatorVisible(false);
     }
 
-    m_column->addChild<DetailFooter>(entry, [this] { deleteRequested.emit(); });
+    if (entry.inRecentlyDeleted)
+        m_column->addChild<DetailFooter>([this] { deleteRequested.emit(); });
     m_column->requestLayout();
     requestLayout();
+}
+
+void EntryDetail::openFieldMenu(const std::string& key, PointF position)
+{
+    if (!m_entry || !window())
+        return;
+    const auto field = std::find_if(m_entry->fields.begin(), m_entry->fields.end(),
+                                    [&key](const EntryDetailData::Field& item) { return item.key == key; });
+    if (field == m_entry->fields.end())
+        return;
+    m_menu = std::make_unique<Menu>();
+    m_menu->addItem(copyText(*field), [this, key] { copyRequested.emit(key); });
+    if (field->isProtected) {
+        const bool revealed = isRevealed(key);
+        const bool password = field->kind == EntryDetailData::Field::Kind::Password;
+        const std::string text = revealed ? (password ? tr("Hide Password") : tr("Hide"))
+                                          : (password ? tr("Show Password") : tr("Show"));
+        m_menu->addItem(text, [this, key, revealed] { setRevealed(key, !revealed); });
+    }
+    if (field->kind == EntryDetailData::Field::Kind::Url) {
+        const std::string url = field->value;
+        m_menu->addItem(tr("Open Website"), [this, url] { openUrlRequested.emit(url); });
+    }
+    m_menu->popupAt(window(), position);
 }
 
 void EntryDetail::layout()

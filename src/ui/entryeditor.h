@@ -45,7 +45,7 @@ class TextFormRow;
 // for their rows, "editor:reveal", "editor:generate", "editor:group",
 // "editor:input:tags", "editor:notes", "editor:custom:<n>" with ":key",
 // ":value", ":protect" and ":remove", "editor:addField", "editor:otpProblem",
-// "editor:fieldProblem".
+// "editor:fieldProblem", and for an entry that is not new "editor:delete".
 class EntryEditor : public cutefish::ui::View
 {
 public:
@@ -88,6 +88,8 @@ public:
     // The caller leaves the editor (BrowserView::endEditing()).
     cutefish::base::Signal<> cancelRequested;
     cutefish::base::Signal<> generateRequested;
+    // Delete Password, under the cards of an entry that is not new.
+    cutefish::base::Signal<> deleteRequested;
     // As the user edits it; the caller answers with setOtpValid().
     cutefish::base::Signal<std::string> otpTextChanged;
 
@@ -97,6 +99,7 @@ protected:
     bool keyPress(const cutefish::ui::KeyEvent& event) override;
 
 private:
+    class DeleteFooter;
     class GroupRow;
     class Heading;
     struct CustomState
@@ -143,6 +146,7 @@ private:
     FormCard* m_customCard = nullptr;
     std::vector<CustomFieldRow*> m_customRows;
     Footnote* m_fieldProblem = nullptr;
+    DeleteFooter* m_delete = nullptr;
 };
 
 } // namespace passwords::ui

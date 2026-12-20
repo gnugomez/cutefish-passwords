@@ -81,7 +81,7 @@ void UnlockForm::focus()
 
 void UnlockForm::retranslate()
 {
-    m_password->setPlaceholder(tr("Password"));
+    m_password->setPlaceholder(tr("Enter password"));
     update();
 }
 

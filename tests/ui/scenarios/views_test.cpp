@@ -269,9 +269,22 @@ TEST(DialogScenario, ConfirmationsAreDestructive)
     ASSERT_NE(scenario.driver.dialog(), nullptr);
     TestDriver second(*scenario.driver.dialog(), reportFailure);
     second.layout();
-    EXPECT_TRUE(second.showsText("Empty Recently Deleted?"));
-    EXPECT_TRUE(second.clickText("Empty"));
+    EXPECT_TRUE(second.showsText("Delete All Items Permanently?"));
+    EXPECT_TRUE(second.clickText("Delete All"));
     EXPECT_EQ(deleted, 1);
+    EXPECT_TRUE(TestDriver::waitFor([&] { return scenario.driver.dialog() == nullptr; }));
+
+    // Deleting from the editor says where the password goes.
+    auto password = deletePasswordConfirmation(&scenario.window.window(), "Old Forum", true);
+    password->onAccepted = [&] { ++deleted; };
+    password->show();
+    ASSERT_NE(scenario.driver.dialog(), nullptr);
+    TestDriver third(*scenario.driver.dialog(), reportFailure);
+    third.layout();
+    EXPECT_TRUE(third.showsText("Delete “Old Forum”?"));
+    EXPECT_TRUE(third.showsText("You can recover it from Deleted."));
+    EXPECT_TRUE(third.clickText("Delete Password"));
+    EXPECT_EQ(deleted, 2);
 }
 
 TEST(MenuScenario, EntryMenuOffersWhatTheEntryHas)
@@ -292,7 +305,7 @@ TEST(MenuScenario, EntryMenuOffersWhatTheEntryHas)
     menu->popupAt(&scenario.window.window(), {300, 100});
     EXPECT_TRUE(scenario.driver.choosePopupItem("Copy Password"));
     menu->popupAt(&scenario.window.window(), {300, 100});
-    EXPECT_TRUE(scenario.driver.choosePopupItem("Move to Recently Deleted"));
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Delete Password"));
     EXPECT_EQ(done, (std::vector<std::string>{"password", "delete"}));
     menu->close();
 
@@ -302,7 +315,7 @@ TEST(MenuScenario, EntryMenuOffersWhatTheEntryHas)
     bin.deletePermanently = [&] { done.push_back("gone"); };
     auto binMenu = entryContextMenu(bin);
     binMenu->popupAt(&scenario.window.window(), {300, 100});
-    EXPECT_TRUE(scenario.driver.choosePopupItem("Put Back"));
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Recover"));
     binMenu->popupAt(&scenario.window.window(), {300, 100});
     EXPECT_TRUE(scenario.driver.choosePopupItem("Delete Permanently…"));
     EXPECT_EQ(done, (std::vector<std::string>{"password", "delete", "back", "gone"}));

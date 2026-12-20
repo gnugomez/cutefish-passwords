@@ -39,6 +39,10 @@ public:
         NoEntries,
         // None of them match the search.
         NoResults,
+        // Codes, Security and Deleted, with nothing in them.
+        NoCodes,
+        NoRecommendations,
+        NothingDeleted,
     };
 
     EntryList();

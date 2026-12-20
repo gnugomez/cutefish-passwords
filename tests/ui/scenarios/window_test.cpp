@@ -189,7 +189,7 @@ TEST(WindowScenario, HeaderButtons)
     scenario.driver.choosePopupItem("Lock");
     EXPECT_EQ(lock, 1);
     scenario.driver.click("header:menu");
-    scenario.driver.choosePopupItem("New Entry");
+    scenario.driver.choosePopupItem("New Password");
     EXPECT_EQ(newEntry, 2);
     scenario.driver.click("header:menu");
     scenario.driver.choosePopupItem("Settings…");
@@ -209,7 +209,7 @@ TEST(WindowScenario, MainMenu)
     auto b = scenario.window.newEntryRequested.connect([&] { ++newEntry; });
     auto d = scenario.window.entryDetail().copyRequested.connect([&](std::string key) { copied.push_back(key); });
     auto e = scenario.window.entryDetail().copyVerificationCodeRequested.connect([&] { ++codes; });
-    EXPECT_TRUE(scenario.driver.chooseMenuItem("File", "New Entry"));
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("File", "New Password"));
     EXPECT_TRUE(scenario.driver.chooseMenuItem("File", "Lock"));
     EXPECT_TRUE(scenario.driver.chooseMenuItem("Edit", "Copy User Name"));
     EXPECT_TRUE(scenario.driver.chooseMenuItem("Edit", "Copy Password"));
@@ -220,4 +220,42 @@ TEST(WindowScenario, MainMenu)
     EXPECT_EQ(copied, (std::vector<std::string>{"UserName", "Password"}));
     EXPECT_EQ(codes, 1);
     EXPECT_TRUE(scenario.driver.hasFocus("header:search"));
+}
+
+TEST(WindowScenario, ListHeadingAndSortMenu)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database);
+    scenario.driver.layout();
+    EXPECT_EQ(scenario.driver.text("header:listTitle"), "All");
+    EXPECT_EQ(scenario.driver.text("header:listCount"), std::to_string(allEntries(database).size()) + " Items");
+    // The heading over the list, its buttons at the list's end.
+    const RectF list = scenario.driver.frame("entries");
+    EXPECT_GE(scenario.driver.frame("header:listTitle").x, list.x);
+    EXPECT_LE(scenario.driver.frame("header:add").right(), list.right());
+    EXPECT_LT(scenario.driver.frame("header:sort").right(), scenario.driver.frame("header:add").x + 1);
+
+    std::vector<SortOrder> orders;
+    auto subscription = scenario.window.sortOrderChanged.connect([&](SortOrder order) { orders.push_back(order); });
+    scenario.driver.click("header:sort");
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Date Edited"));
+    ASSERT_EQ(orders.size(), 1u);
+    EXPECT_EQ(orders[0].key, SortOrder::Key::DateEdited);
+    EXPECT_TRUE(orders[0].ascending);
+    scenario.driver.click("header:sort");
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Descending"));
+    EXPECT_EQ(scenario.window.sortOrder().key, SortOrder::Key::DateEdited);
+    EXPECT_FALSE(scenario.window.sortOrder().ascending);
+    // Choosing what is already chosen says nothing.
+    scenario.driver.click("header:sort");
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Descending"));
+    EXPECT_EQ(orders.size(), 2u);
+    // Set from outside: quiet.
+    scenario.window.setSortOrder({});
+    EXPECT_EQ(orders.size(), 2u);
+    EXPECT_EQ(scenario.window.sortOrder().key, SortOrder::Key::Title);
+
+    scenario.window.setSearchPlaceholder("Search Codes");
+    EXPECT_EQ(scenario.window.searchPlaceholder(), "Search Codes");
 }

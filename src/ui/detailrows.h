@@ -39,26 +39,23 @@ private:
     bool m_separatorVisible = true;
 };
 
-// A field of the entry: its name over its value, and its actions at the end.
-// A protected value shows as dots until revealed. The copy action shows
-// while the pointer is over the row, as Settings' row actions do; the reveal
-// and open actions always show.
+// A field of the entry: its name at the start and its value at the end. A
+// protected value shows as dots, revealed while the pointer is over the row
+// or once setRevealed() is; a click on the row asks for what it offers.
 class FieldRow : public CardRow
 {
 public:
     FieldRow(std::string name, std::string label, std::string value, bool isProtected);
 
     const std::string& key() const { return m_key; }
+    bool isProtected() const { return m_protected; }
     void setRevealed(bool revealed);
     bool isRevealed() const { return m_revealed; }
-    // An open action for a website.
-    void setOpenable(bool openable);
     // The value as the row shows it now.
     std::string shownValue() const;
 
-    std::function<void()> onCopy;
-    std::function<void()> onOpen;
-    std::function<void(bool revealed)> onRevealToggled;
+    // A left click, in window coordinates.
+    std::function<void(cutefish::ui::PointF position)> onClicked;
 
     cutefish::ui::SizeF sizeHint() const override;
     double heightForWidth(double width) const override;
@@ -66,7 +63,10 @@ public:
 
 protected:
     void layout() override;
+    void paint(cutefish::ui::Painter& painter) override;
     void hoverChanged() override;
+    void pointerPress(const cutefish::ui::PointerEvent& event) override;
+    void pointerRelease(const cutefish::ui::PointerEvent& event) override;
 
 private:
     void updateValue();
@@ -75,11 +75,26 @@ private:
     std::string m_value;
     bool m_protected;
     bool m_revealed = false;
+    bool m_pressed = false;
     cutefish::ui::Label* m_label;
     cutefish::ui::Label* m_valueLabel;
-    GlyphButton* m_reveal = nullptr;
-    GlyphButton* m_open = nullptr;
-    GlyphButton* m_copy;
+};
+
+// A fact about the entry that offers nothing, its name at the start and its
+// value at the end, as the group it is in.
+class InfoRow : public CardRow
+{
+public:
+    InfoRow(std::string name, std::string label, std::string value);
+
+    cutefish::ui::SizeF sizeHint() const override;
+
+protected:
+    void layout() override;
+
+private:
+    cutefish::ui::Label* m_label;
+    cutefish::ui::Label* m_value;
 };
 
 // How much of a one-time code's period is left: a ring that empties.
@@ -99,8 +114,8 @@ private:
     double m_fraction = 0;
 };
 
-// The current one-time code in groups of digits, the time it has left, and
-// its copy action.
+// The current one-time code in groups of digits at the end, with the time
+// it has left; a click copies it.
 class CodeRow : public CardRow
 {
 public:
@@ -117,13 +132,38 @@ public:
 
 protected:
     void layout() override;
-    void hoverChanged() override;
+    void paint(cutefish::ui::Painter& painter) override;
+    void pointerPress(const cutefish::ui::PointerEvent& event) override;
+    void pointerRelease(const cutefish::ui::PointerEvent& event) override;
 
 private:
     cutefish::ui::Label* m_label;
     cutefish::ui::Label* m_code;
     CountdownRing* m_ring;
-    GlyphButton* m_copy;
+    bool m_pressed = false;
+};
+
+// A security recommendation over the entry's fields: a glyph, a heading,
+// why, and the button that starts changing the password.
+class RecommendationCard : public cutefish::ui::View
+{
+public:
+    RecommendationCard(std::string heading, std::string text, std::string action);
+
+    std::function<void()> onAction;
+
+    cutefish::ui::SizeF sizeHint() const override;
+    double heightForWidth(double width) const override;
+
+protected:
+    void layout() override;
+    void paint(cutefish::ui::Painter& painter) override;
+
+private:
+    cutefish::ui::View* m_glyph;
+    cutefish::ui::Label* m_heading;
+    cutefish::ui::Label* m_text;
+    cutefish::ui::View* m_button;
 };
 
 // An attachment: its glyph, its name, its size, and the save action while

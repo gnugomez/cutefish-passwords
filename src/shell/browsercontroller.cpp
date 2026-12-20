@@ -6,6 +6,7 @@
 #include "shell/copying.h"
 #include "shell/privatefile.h"
 #include "shell/services.h"
+#include "shell/texts.h"
 
 #include "app/preferences.h"
 #include "ui/browserview.h"
@@ -56,6 +57,11 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
         m_search = std::move(text);
         refreshRows();
     }));
+    m_subscriptions.push_back(m_window.sortOrderChanged.connect([this](ui::SortOrder order) {
+        m_sort = order;
+        refreshRows();
+    }));
+    m_window.setSortOrder(m_sort);
     m_subscriptions.push_back(m_window.sidebar().selectionChanged.connect([this](std::string id) {
         m_services.preferences.setLastSidebarItem(id);
         refreshRows();
@@ -86,6 +92,7 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
             editRequested.emit(uuid);
     }));
     m_subscriptions.push_back(detail.deleteRequested.connect([this, shown] { removeEntry(shown()); }));
+    m_subscriptions.push_back(detail.recoverRequested.connect([this, shown] { recoverEntry(shown()); }));
 
     m_subscriptions.push_back(m_window.browserView().columnsResized.connect([this] { saveColumnWidths(); }));
     const std::vector<int> widths = m_services.preferences.columnWidths();
@@ -111,7 +118,8 @@ void BrowserController::unlocked()
 {
     m_search.clear();
     m_window.setSearchText({});
-    const std::vector<ui::SidebarItem> items = ui::buildSidebarItems(m_services.session.database());
+    m_security = vault::analyzeSecurity(m_services.session.database());
+    const std::vector<ui::SidebarItem> items = sidebarItems();
     const std::string last = m_services.preferences.lastSidebarItem();
     m_window.sidebar().setItems(items);
     m_window.sidebar().setCurrent(isSelectable(items, last) ? last : std::string(ids::AllItems));
@@ -128,7 +136,9 @@ void BrowserController::clear()
     m_confirmation.reset();
     m_groupDialog.reset();
     m_search.clear();
+    m_security = {};
     m_window.setSearchText({});
+    m_window.setListHeading({}, {});
     m_window.sidebar().setItems({});
     m_window.entryList().setRows({});
     m_window.entryList().setEmpty(ui::EntryList::Empty::NoEntries);
@@ -139,7 +149,8 @@ void BrowserController::refresh()
 {
     if (m_services.session.state() != app::State::Unlocked)
         return;
-    const std::vector<ui::SidebarItem> items = ui::buildSidebarItems(m_services.session.database());
+    m_security = vault::analyzeSecurity(m_services.session.database());
+    const std::vector<ui::SidebarItem> items = sidebarItems();
     std::string current = m_window.sidebar().current();
     if (!isSelectable(items, current))
         current = std::string(ids::AllItems);
@@ -147,6 +158,22 @@ void BrowserController::refresh()
         m_window.sidebar().setItems(items);
     m_window.sidebar().setCurrent(current);
     refreshRows();
+}
+
+std::vector<ui::SidebarItem> BrowserController::sidebarItems() const
+{
+    ui::SidebarCounts counts;
+    counts.securityRecommendations = m_security.issues.size();
+    counts.passkeys = m_passkeys;
+    return ui::buildSidebarItems(m_services.session.database(), counts);
+}
+
+void BrowserController::setPasskeyCount(std::optional<size_t> count)
+{
+    if (count == m_passkeys)
+        return;
+    m_passkeys = count;
+    refresh();
 }
 
 std::optional<vault::SearchOptions> BrowserController::searchOptions() const
@@ -173,24 +200,95 @@ void BrowserController::refreshRows()
 {
     if (m_services.session.state() != app::State::Unlocked)
         return;
+    const std::string& current = m_window.sidebar().current();
+    const bool security = current == ids::Security;
     std::vector<ui::EntryRow> rows;
     if (const std::optional<vault::SearchOptions> options = searchOptions()) {
-        for (const model::Entry* entry : m_services.session.search(m_search, *options))
-            rows.push_back(ui::entryRowFor(*entry));
+        for (const model::Entry* entry : m_services.session.search(m_search, *options)) {
+            if (!security) {
+                rows.push_back(ui::entryRowFor(*entry));
+                continue;
+            }
+            const vault::PasswordIssues* issues = m_security.find(entry->uuid);
+            if (!issues)
+                continue;
+            ui::EntryRow row = ui::entryRowFor(*entry);
+            row.subtitle = securityIssueText(issues->weak, issues->reusedBy);
+            row.subtitleIsWarning = true;
+            rows.push_back(std::move(row));
+        }
     }
+    // A search's results keep their ranking.
+    if (m_search.empty())
+        ui::sortRows(rows, m_sort);
+    updateHeading(rows.size());
     ui::EntryList& list = m_window.entryList();
     list.setRows(std::move(rows));
-    list.setEmpty(m_search.empty() ? ui::EntryList::Empty::NoEntries : ui::EntryList::Empty::NoResults, m_search);
+    using Empty = ui::EntryList::Empty;
+    Empty empty = Empty::NoEntries;
+    if (!m_search.empty())
+        empty = Empty::NoResults;
+    else if (current == ids::OneTimeCodes)
+        empty = Empty::NoCodes;
+    else if (security)
+        empty = Empty::NoRecommendations;
+    else if (current == ids::RecentlyDeleted)
+        empty = Empty::NothingDeleted;
+    list.setEmpty(empty, m_search);
     showSelected();
+}
+
+void BrowserController::updateHeading(size_t count)
+{
+    const std::string& current = m_window.sidebar().current();
+    std::string title;
+    for (const ui::SidebarItem& item : m_window.sidebar().items()) {
+        if (item.id != current)
+            continue;
+        switch (item.kind) {
+        case ui::SidebarItem::Kind::AllItems:
+            title = tr("All");
+            break;
+        case ui::SidebarItem::Kind::Passkeys:
+            title = tr("Passkeys");
+            break;
+        case ui::SidebarItem::Kind::OneTimeCodes:
+            title = tr("Codes");
+            break;
+        case ui::SidebarItem::Kind::Security:
+            title = tr("Security");
+            break;
+        case ui::SidebarItem::Kind::RecentlyDeleted:
+            title = tr("Deleted");
+            break;
+        default:
+            title = item.title;
+            break;
+        }
+    }
+    m_window.setListHeading(title, listCountText(count, current == ids::Security));
+    m_window.setSearchPlaceholder(current == ids::AllItems || title.empty()
+                                      ? std::string(tr("Search"))
+                                      : format(tr("Search {place}"), {{"place", title}}));
 }
 
 void BrowserController::showSelected()
 {
     const model::Uuid uuid = m_window.entryList().selected();
     const model::Entry* entry = uuid.isNull() ? nullptr : m_services.session.findEntry(uuid);
-    if (entry)
-        m_window.entryDetail().setEntry(ui::entryDetailData(*entry));
-    else
+    if (entry) {
+        ui::EntryDetailData data = ui::entryDetailData(*entry);
+        const model::Database& database = m_services.session.database();
+        const vault::ConstEntryLocation location = vault::findEntry(database, uuid);
+        if (location.parent && location.parent != &database.root)
+            data.group = location.parent->name;
+        data.inRecentlyDeleted = m_services.session.isInRecycleBin(uuid);
+        if (const vault::PasswordIssues* issues = m_security.find(uuid)) {
+            data.weakPassword = issues->weak;
+            data.reusedBy = issues->reusedBy;
+        }
+        m_window.entryDetail().setEntry(std::move(data));
+    } else
         m_window.entryDetail().setEntry(std::nullopt);
     updateTicker();
 }
@@ -302,7 +400,7 @@ void BrowserController::recycleEntry(const model::Uuid& uuid)
 {
     switch (m_services.session.recycleEntry(uuid)) {
     case vault::Removal::Recycled:
-        toast(tr("Moved to Recently Deleted."));
+        toast(tr("Moved to Deleted."));
         break;
     case vault::Removal::Deleted:
         toast(tr("Deleted."));
@@ -310,6 +408,26 @@ void BrowserController::recycleEntry(const model::Uuid& uuid)
     case vault::Removal::Refused:
         break;
     }
+}
+
+void BrowserController::recoverEntry(const model::Uuid& uuid)
+{
+    if (!uuid.isNull() && m_services.session.restoreEntry(uuid))
+        toast(tr("Recovered."));
+}
+
+void BrowserController::deleteFromEditor(const model::Uuid& uuid)
+{
+    const model::Entry* entry = m_services.session.findEntry(uuid);
+    if (!entry)
+        return;
+    const bool recoverable = m_services.session.database().meta.recycleBinEnabled;
+    showConfirmation(
+        ui::deletePasswordConfirmation(&m_window.window(), std::string(entry->value(model::fields::Title)), recoverable),
+        [this, uuid] {
+            m_window.browserView().endEditing();
+            recycleEntry(uuid);
+        });
 }
 
 void BrowserController::showConfirmation(std::unique_ptr<cutefish::ui::ConfirmDialog> dialog,
@@ -359,10 +477,7 @@ void BrowserController::entryMenu(const model::Uuid& uuid, PointF position)
     options.openWebsite = [this, uuid] { openWebsite(uuid); };
     options.edit = [this, uuid] { editRequested.emit(uuid); };
     options.moveToRecentlyDeleted = [this, uuid] { recycleEntry(uuid); };
-    options.putBack = [this, uuid] {
-        if (m_services.session.restoreEntry(uuid))
-            toast(tr("Put back."));
-    };
+    options.putBack = [this, uuid] { recoverEntry(uuid); };
     options.deletePermanently = [this, uuid] { deletePermanently(uuid); };
     m_menu = ui::entryContextMenu(std::move(options));
     m_menu->popupAt(&m_window.window(), position);

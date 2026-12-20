@@ -39,6 +39,14 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::StrengthFair] = accent::orange;
     mixer[PasswordsColor::StrengthGood] = withAlpha(accent::green, 0.75);
     mixer[PasswordsColor::StrengthStrong] = accent::green;
+    mixer[PasswordsColor::CategoryTile] = dark ? withAlpha(ColorId::Text, 0.08) : withAlpha(ColorId::SecondBackground, 0.8);
+    mixer[PasswordsColor::CategoryAll] = ColorId::Highlight;
+    mixer[PasswordsColor::CategoryPasskeys] = accent::green;
+    mixer[PasswordsColor::CategoryCodes] = accent::orange;
+    mixer[PasswordsColor::CategorySecurity] = ColorId::DestructiveAction;
+    mixer[PasswordsColor::CategorySecurityClear] = withAlpha(ColorId::Text, 0.4);
+    mixer[PasswordsColor::CategoryDeleted] = accent::grey;
+    mixer[PasswordsColor::RecommendationBackground] = ColorId::SecondBackground;
 }
 
 double scaleOf(const View* view)

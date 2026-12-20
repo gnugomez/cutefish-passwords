@@ -22,4 +22,9 @@ std::string saveFailureText(vault::StorageError error);
 std::string copiedText(std::string_view fieldKey, bool secret, int clearAfterSeconds);
 std::string codeCopiedText(int clearAfterSeconds);
 
+// What a row in Security says is wrong with its password.
+std::string securityIssueText(bool weak, size_t reusedBy);
+// Under the list's heading: "5 Items", or in Security "2 Recommendations".
+std::string listCountText(size_t count, bool recommendations);
+
 } // namespace passwords::shell

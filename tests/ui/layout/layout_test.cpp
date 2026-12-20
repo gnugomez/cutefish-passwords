@@ -11,6 +11,7 @@
 #include "ui/passwordswindow.h"
 #include "ui/preferencesdialog.h"
 #include "ui/quickaccess.h"
+#include "ui/sidebaritems.h"
 #include "ui/style.h"
 #include "ui/unlockview.h"
 
@@ -95,27 +96,41 @@ TEST(Layout, HeaderToolsShareTheButtonsLine)
         const double half = 0.5 / scale + 1e-6;
         EXPECT_NEAR(fixture.centreY("header:search"), centre, half) << scale;
         EXPECT_NEAR(fixture.centreY("header:add"), centre, half) << scale;
+        EXPECT_NEAR(fixture.centreY("header:sort"), centre, half) << scale;
         EXPECT_NEAR(fixture.centreY("header:menu"), centre, half) << scale;
 
-        // The menu's plate is as far from the end as from the top.
+        // The menu's plate is as far from the end as from the top; the
+        // search field keeps a plate's gap before it.
         const RectF menu = fixture.frame("header:menu");
-        const RectF add = fixture.frame("header:add");
+        const RectF search = fixture.frame("header:search");
         EXPECT_NEAR(metrics::windowWidth - menu.right(), menu.y, 1 / scale + 1e-6) << scale;
-        EXPECT_GE(menu.x - add.right(), metrics::plateGap - 1e-6) << scale;
-        for (const char* name : {"header:search", "header:add", "header:menu"})
+        EXPECT_GE(menu.x - search.right(), metrics::plateGap - 1e-6) << scale;
+        for (const char* name : {"header:search", "header:sort", "header:menu", "header:listTitle"})
             fixture.expectSnapped(name);
     }
 }
 
-TEST(Layout, SearchSpansTheListColumn)
+TEST(Layout, ListHeadingAndSearchHaveTheirColumns)
 {
     for (const double scale : kScales) {
         Fixture fixture(scale);
         fixture.browse();
         const RectF list = fixture.frame("entries");
+        const RectF detail = fixture.frame("detail");
+        const RectF title = fixture.frame("header:listTitle");
+        const RectF count = fixture.frame("header:listCount");
+        const RectF add = fixture.frame("header:add");
+        // In line with the rows' monograms.
+        EXPECT_NEAR(title.x, list.x + metrics::listMargin + metrics::listRowPadding, 1 / scale) << scale;
+        EXPECT_NEAR(count.x, title.x, 1 / scale);
+        EXPECT_GT(count.y, title.y);
+        EXPECT_LE(count.bottom(), metrics::headerHeight + 1e-6);
+        EXPECT_NEAR(add.right(), list.right() - metrics::listMargin, 1 / scale) << scale;
+        EXPECT_LE(title.right(), fixture.frame("header:sort").x + 1e-6);
+
         const RectF search = fixture.frame("header:search");
-        EXPECT_NEAR(search.x, list.x + metrics::listMargin, 1 / scale) << scale;
-        EXPECT_NEAR(search.right(), list.right() - metrics::listMargin, 1 / scale) << scale;
+        EXPECT_GE(search.x, detail.x);
+        EXPECT_LE(search.width, metrics::searchMaximumWidth + 1e-6);
         EXPECT_EQ(search.height, metrics::searchHeight);
     }
 }
@@ -163,21 +178,42 @@ TEST(Layout, ListRowsSitUnderTheHeader)
     }
 }
 
-TEST(Layout, SidebarRows)
+TEST(Layout, SidebarTilesAndRows)
 {
     for (const double scale : kScales) {
         Fixture fixture(scale);
         fixture.browse();
+        const RectF sidebar = fixture.frame("sidebar");
         const RectF all = fixture.frame("sidebar:all");
         const RectF otp = fixture.frame("sidebar:otp");
+        const RectF security = fixture.frame("sidebar:security");
         EXPECT_GE(all.y, metrics::headerHeight);
-        EXPECT_NEAR(all.height, metrics::sidebarRowHeight, 1 / scale);
-        EXPECT_NEAR(otp.y - all.bottom(), metrics::sidebarRowGap, 1 / scale);
+        EXPECT_NEAR(all.height, metrics::tileHeight, 1 / scale);
         EXPECT_NEAR(all.x, metrics::sidebarPadding, 1 / scale);
-        // The glyph sits on device pixels, centred in its row.
+        EXPECT_NEAR(otp.x - all.right(), metrics::tileGap, 1 / scale) << scale;
+        EXPECT_NEAR(otp.right(), sidebar.right() - metrics::sidebarPadding, 1 / scale) << scale;
+        EXPECT_NEAR(security.y - all.bottom(), metrics::tileGap, 1 / scale) << scale;
+        EXPECT_NEAR(all.width, otp.width, 1 / scale);
+
+        // The glyph centred in the badge, which keeps the tile's padding to
+        // its corner; the count ends at the padding on the other side.
         const RectF glyph = fixture.frame("sidebar:glyph:all");
-        EXPECT_NEAR(glyph.y + glyph.height / 2, all.y + all.height / 2, 0.5 / scale + 1e-6);
+        const double badgeMiddle = metrics::tilePadding + metrics::tileBadge / 2;
+        EXPECT_NEAR(glyph.x + glyph.width / 2 - all.x, badgeMiddle, 0.5 / scale + 1e-6);
+        EXPECT_NEAR(glyph.y + glyph.height / 2 - all.y, badgeMiddle, 0.5 / scale + 1e-6);
+        const RectF count = fixture.frame("sidebar:count:all");
+        EXPECT_NEAR(count.right(), all.right() - metrics::tilePadding, 1 / scale + 1e-6);
+        EXPECT_LT(count.y, all.y + badgeMiddle);
+        EXPECT_GT(count.bottom(), all.y + badgeMiddle);
+        EXPECT_LE(fixture.frame("sidebar:label:all").bottom(), all.bottom());
         fixture.expectSnapped("sidebar:glyph:all");
+
+        // Groups as rows under the tiles.
+        const RectF personal = fixture.frame("sidebar:" + groupItemId(uuidOf(0x10001)));
+        EXPECT_NEAR(personal.height, metrics::sidebarRowHeight, 1 / scale);
+        EXPECT_GT(personal.y, fixture.frame("sidebar:deleted").bottom());
+        const RectF rowGlyph = fixture.frame("sidebar:glyph:" + groupItemId(uuidOf(0x10001)));
+        EXPECT_NEAR(rowGlyph.y + rowGlyph.height / 2, personal.y + personal.height / 2, 0.5 / scale + 1e-6);
     }
 }
 
@@ -198,12 +234,15 @@ TEST(Layout, DetailCardsLineUp)
         }
         EXPECT_LT(fields.bottom(), notes.y);
         EXPECT_LT(notes.bottom(), attachments.y);
-        // Two-line rows.
-        EXPECT_NEAR(fixture.frame("detail:field:UserName").height, metrics::twoLineRowHeight, 1 / scale);
+        // One-line rows: the label at the card's padding, the value at its end.
+        EXPECT_NEAR(fixture.frame("detail:field:UserName").height, metrics::rowHeight, 1 / scale);
         EXPECT_NEAR(fixture.frame("detail:attachment:contract.pdf").height, metrics::rowHeight, 1 / scale);
-        // The label and value begin at the card's padding.
         EXPECT_NEAR(fixture.frame("detail:label:UserName").x, fields.x + metrics::cardHorizontalPadding, 1 / scale);
-        EXPECT_NEAR(fixture.frame("detail:value:UserName").x, fields.x + metrics::cardHorizontalPadding, 1 / scale);
+        EXPECT_NEAR(fixture.frame("detail:value:UserName").right(), fields.right() - metrics::cardHorizontalPadding,
+                    1 / scale);
+        const RectF label = fixture.frame("detail:label:UserName");
+        const RectF value = fixture.frame("detail:value:UserName");
+        EXPECT_NEAR(label.y + label.height / 2, value.y + value.height / 2, 1 / scale);
     }
 }
 
@@ -221,7 +260,9 @@ TEST(Layout, LongTextStaysInside)
         const RectF text = fixture.frame("detail:notes:text");
         EXPECT_GT(notes.height, 200);
         EXPECT_LE(text.bottom(), notes.bottom() - metrics::cardVerticalPadding + 1 / scale);
-        EXPECT_LE(fixture.frame("detail:value:URL").right(), fixture.frame("detail:open:URL").x + 1e-6);
+        // A long value stops short of its label.
+        EXPECT_GE(fixture.frame("detail:value:URL").x, fixture.frame("detail:label:URL").right());
+        EXPECT_LE(fixture.frame("detail:value:URL").right(), fixture.frame("detail:fields").right() + 1e-6);
     }
 }
 

@@ -112,6 +112,34 @@ protected:
     }
 };
 
+// Deleting the entry, under the last card, as the details' own links.
+class EntryEditor::DeleteFooter : public View
+{
+public:
+    explicit DeleteFooter(std::function<void()> remove)
+    {
+        setName("editor:deleteFooter");
+        setLayoutHints(fillingWidth());
+        link = addChild<LinkLabel>();
+        link->setName("editor:delete");
+        link->label()->setColor(ColorId::DestructiveAction);
+        link->onClicked = std::move(remove);
+    }
+
+    SizeF sizeHint() const override { return {0, std::ceil(link->sizeHint().height)}; }
+
+    LinkLabel* link;
+
+protected:
+    void layout() override
+    {
+        const double inner = std::max(0.0, geometry().width - 2 * metrics::cardHorizontalPadding);
+        const SizeF size = link->sizeHint();
+        link->setGeometry({metrics::cardHorizontalPadding, 0, std::min(inner, std::ceil(size.width)),
+                           std::ceil(size.height)});
+    }
+};
+
 // A section: its title, then its card, set tightly.
 static ColumnLayout* addSection(ColumnLayout* column, const std::string& title)
 {
@@ -255,6 +283,11 @@ void EntryEditor::rebuild()
     m_fieldProblem = custom->addChild<Footnote>();
     m_fieldProblem->setName("editor:fieldProblem");
     m_fieldProblem->setProblem(true);
+
+    m_delete = nullptr;
+    if (!m_isNew) {
+        m_delete = m_column->addChild<DeleteFooter>([this] { deleteRequested.emit(); });
+    }
 
     rebuildCustomFields();
     retranslate();
@@ -465,7 +498,7 @@ void EntryEditor::updateState()
     m_otpProblem->setVisible(otpProblem);
     m_otp->setProblem(otpProblem);
     m_heading->save->setEnabled(problems.empty());
-    const std::string title = current.title.empty() ? std::string(m_isNew ? tr("New Entry") : tr("Untitled"))
+    const std::string title = current.title.empty() ? std::string(m_isNew ? tr("New Password") : tr("Untitled"))
                                                     : current.title;
     if (title != m_heading->title->text()) {
         m_heading->title->setText(title);
@@ -480,6 +513,8 @@ void EntryEditor::retranslate()
         return;
     m_heading->cancel->setText(tr("Cancel"));
     m_heading->save->setText(tr("Save"));
+    if (m_delete)
+        m_delete->link->setText(tr("Delete Password"));
     m_title->field()->setPlaceholder(tr("Required"));
     m_userName->field()->setPlaceholder(tr("Optional"));
     m_password->field()->setPlaceholder(tr("Optional"));

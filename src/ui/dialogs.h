@@ -64,9 +64,13 @@ private:
 // focused; the caller sets onAccepted and shows them.
 std::unique_ptr<cutefish::ui::ConfirmDialog> deleteEntryConfirmation(cutefish::ui::Window* parent,
                                                                      const std::string& title);
+// Delete Password in the editor: to Deleted when the database keeps deleted
+// entries, else for good.
+std::unique_ptr<cutefish::ui::ConfirmDialog> deletePasswordConfirmation(cutefish::ui::Window* parent,
+                                                                        const std::string& title, bool recoverable);
 std::unique_ptr<cutefish::ui::ConfirmDialog> emptyRecentlyDeletedConfirmation(cutefish::ui::Window* parent,
                                                                               size_t count);
-// A group's entries and groups go to Recently Deleted with it.
+// A group's entries and groups go to Deleted with it.
 std::unique_ptr<cutefish::ui::ConfirmDialog> deleteGroupConfirmation(cutefish::ui::Window* parent,
                                                                      const std::string& name);
 
@@ -78,8 +82,8 @@ struct EntryMenuOptions
     bool hasPassword = false;
     bool hasVerificationCode = false;
     bool hasUrl = false;
-    // In Recently Deleted: Put Back and Delete Permanently in place of Edit
-    // and Move to Recently Deleted.
+    // In Deleted: Recover and Delete Permanently in place of Edit and Delete
+    // Password, which moves it to Deleted.
     bool inRecentlyDeleted = false;
 
     std::function<void()> copyUserName;
@@ -108,7 +112,7 @@ struct GroupMenuOptions
 
 std::unique_ptr<cutefish::ui::Menu> groupContextMenu(GroupMenuOptions options);
 
-// Recently Deleted's line: Empty Recently Deleted, disabled while empty.
+// Deleted's tile: Delete All Permanently, disabled while empty.
 std::unique_ptr<cutefish::ui::Menu> recentlyDeletedContextMenu(bool isEmpty, std::function<void()> empty);
 
 } // namespace passwords::ui

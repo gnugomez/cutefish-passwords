@@ -87,3 +87,23 @@ std::string codeCopiedText(int clearAfterSeconds)
 }
 
 } // namespace passwords::shell
+
+namespace passwords::shell {
+
+std::string securityIssueText(bool weak, size_t reusedBy)
+{
+    if (weak && reusedBy > 0)
+        return tr("Easily guessed and reused password");
+    if (reusedBy > 0)
+        return tr("Reused password");
+    return tr("Easily guessed password");
+}
+
+std::string listCountText(size_t count, bool recommendations)
+{
+    if (recommendations)
+        return trn("{n} Recommendation", "{n} Recommendations", uint64_t(count));
+    return trn("{n} Item", "{n} Items", uint64_t(count));
+}
+
+} // namespace passwords::shell

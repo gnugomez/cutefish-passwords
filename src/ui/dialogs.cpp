@@ -179,19 +179,28 @@ std::unique_ptr<ConfirmDialog> deleteEntryConfirmation(Window* parent, const std
                        tr("You can’t undo this action."), tr("Delete"));
 }
 
+std::unique_ptr<ConfirmDialog> deletePasswordConfirmation(Window* parent, const std::string& title, bool recoverable)
+{
+    const std::string shown = title.empty() ? std::string(tr("Untitled")) : title;
+    return destructive(parent, format(tr("Delete “{title}”?"), {{"title", shown}}),
+                       recoverable ? std::string(tr("You can recover it from Deleted."))
+                                   : std::string(tr("You can’t undo this action.")),
+                       tr("Delete Password"));
+}
+
 std::unique_ptr<ConfirmDialog> emptyRecentlyDeletedConfirmation(Window* parent, size_t count)
 {
-    const std::string text = count == 1 ? std::string(tr("The entry in it will be deleted. You can’t undo this action."))
-                                        : format(tr("The {count} entries in it will be deleted. You can’t undo this "
-                                                    "action."),
+    const std::string text = count == 1 ? std::string(tr("The item in Deleted will be deleted. You can’t undo this action."))
+                                        : format(tr("The {count} items in Deleted will be deleted. You can’t undo "
+                                                    "this action."),
                                                  {{"count", std::to_string(count)}});
-    return destructive(parent, tr("Empty Recently Deleted?"), text, tr("Empty"));
+    return destructive(parent, tr("Delete All Items Permanently?"), text, tr("Delete All"));
 }
 
 std::unique_ptr<ConfirmDialog> deleteGroupConfirmation(Window* parent, const std::string& name)
 {
     auto dialog = std::make_unique<ConfirmDialog>(parent, format(tr("Delete “{group}”?"), {{"group", name}}),
-                                                  tr("Its entries and groups move to Recently Deleted."));
+                                                  tr("Its passwords and groups move to Deleted, where you can recover them."));
     dialog->setConfirmText(tr("Delete"));
     dialog->setDestructive(true);
     return dialog;
@@ -216,11 +225,11 @@ std::unique_ptr<Menu> entryContextMenu(EntryMenuOptions options)
     addAction(*menu, tr("Open Website"), options.openWebsite, options.hasUrl);
     menu->addSeparator();
     if (options.inRecentlyDeleted) {
-        addAction(*menu, tr("Put Back"), options.putBack);
+        addAction(*menu, tr("Recover"), options.putBack);
         addAction(*menu, tr("Delete Permanently…"), options.deletePermanently);
     } else {
         addAction(*menu, tr("Edit"), options.edit);
-        addAction(*menu, tr("Move to Recently Deleted"), options.moveToRecentlyDeleted);
+        addAction(*menu, tr("Delete Password"), options.moveToRecentlyDeleted);
     }
     return menu;
 }
@@ -238,7 +247,7 @@ std::unique_ptr<Menu> groupContextMenu(GroupMenuOptions options)
 std::unique_ptr<Menu> recentlyDeletedContextMenu(bool isEmpty, std::function<void()> empty)
 {
     auto menu = std::make_unique<Menu>();
-    addAction(*menu, tr("Empty Recently Deleted…"), empty, !isEmpty);
+    addAction(*menu, tr("Delete All Permanently…"), empty, !isEmpty);
     return menu;
 }
 

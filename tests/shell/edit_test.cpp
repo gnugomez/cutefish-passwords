@@ -184,24 +184,29 @@ TEST_F(EditTest, TheGeneratorFillsTheEditor)
     EXPECT_EQ(window().entryEditor().data().password, password);
 }
 
-TEST_F(EditTest, RecycleThenPutBackThenDeletePermanently)
+TEST_F(EditTest, DeleteThenRecoverThenDeletePermanently)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:delete");
+    window().entryList().contextMenuRequested.emit(uuidOf("Chat"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Delete Password"));
     EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Bank", "Mail"}));
-    EXPECT_TRUE(driver().showsText("Moved to Recently Deleted."));
+    EXPECT_TRUE(driver().showsText("Moved to Deleted."));
 
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
     EXPECT_EQ(listedTitles(), std::vector<std::string>{"Chat"});
+    EXPECT_EQ(driver().text("header:listTitle"), "Deleted");
+    EXPECT_EQ(driver().text("header:listCount"), "1 Item");
     window().entryList().contextMenuRequested.emit(uuidOf("Chat"), {200, 200});
-    ASSERT_TRUE(driver().choosePopupItem("Put Back"));
+    ASSERT_TRUE(driver().choosePopupItem("Recover"));
     EXPECT_TRUE(listedTitles().empty());
+    EXPECT_TRUE(driver().showsText("No Deleted Items"));
 
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));
     EXPECT_EQ(listedTitles().size(), 3u);
     selectTitle("Mail");
-    driver().click("detail:delete");
+    window().entryList().contextMenuRequested.emit(uuidOf("Mail"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Delete Password"));
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
     selectTitle("Mail");
     driver().click("detail:delete");
@@ -219,16 +224,62 @@ TEST_F(EditTest, RecycleThenPutBackThenDeletePermanently)
     EXPECT_FALSE(vault::isInRecycleBin(*onDisk, entryTitled(*onDisk, "Chat")->uuid));
 }
 
-TEST_F(EditTest, EmptyingRecentlyDeletedAsksFirst)
+TEST_F(EditTest, RecoverFromTheDetail)
+{
+    startUnlocked();
+    window().entryList().contextMenuRequested.emit(uuidOf("Chat"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Delete Password"));
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
+    selectTitle("Chat");
+    EXPECT_FALSE(driver().shows("detail:edit"));
+    driver().click("detail:recover");
+    EXPECT_TRUE(listedTitles().empty());
+    EXPECT_TRUE(driver().showsText("Recovered."));
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));
+    EXPECT_EQ(listedTitles().size(), 3u);
+}
+
+TEST_F(EditTest, DeletingFromTheEditorAsksFirst)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:edit");
+    driver().layout();
+    // At the end of the form.
+    cutefish::ui::ScrollEvent toTheEnd;
+    toTheEnd.deltaY = 2000;
+    driver().scroll("editor:scroll", toTheEnd);
+    driver().layout();
+    ASSERT_TRUE(driver().shows("editor:delete"));
+    int asked = 0;
+    auto subscription = window().entryEditor().deleteRequested.connect([&] { ++asked; });
+    EXPECT_TRUE(driver().click("editor:delete"));
+    EXPECT_EQ(asked, 1);
+    answerAlert("Cancel");
+    EXPECT_TRUE(editing());
+    driver().click("editor:delete");
+    answerAlert("Delete Password");
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Bank", "Mail"}));
+    EXPECT_FALSE(editing());
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
+    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Chat"});
+
+    // A new password has nothing to delete.
+    driver().click("header:add");
+    driver().layout();
+    EXPECT_FALSE(driver().shows("editor:delete"));
+}
+
+TEST_F(EditTest, EmptyingDeletedAsksFirst)
 {
     startUnlocked();
     for (const char* title : {"Chat", "Bank"}) {
-        selectTitle(title);
-        driver().click("detail:delete");
+        window().entryList().contextMenuRequested.emit(uuidOf(title), {200, 200});
+        ASSERT_TRUE(driver().choosePopupItem("Delete Password"));
     }
     window().sidebar().contextMenuRequested.emit(std::string(ui::sidebar_ids::RecentlyDeleted), {40, 200});
-    ASSERT_TRUE(driver().choosePopupItem("Empty Recently Deleted…"));
-    answerAlert("Empty");
+    ASSERT_TRUE(driver().choosePopupItem("Delete All Permanently…"));
+    answerAlert("Delete All");
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
     EXPECT_TRUE(listedTitles().empty());
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));

@@ -180,6 +180,17 @@ bool ShellTest::clickInRow(const std::string& row, const std::string& action)
     return driver().click(action);
 }
 
+bool ShellTest::chooseForField(const std::string& key, const std::string& item)
+{
+    return driver().click("detail:field:" + key) && driver().choosePopupItem(item);
+}
+
+std::string ShellTest::unlockPath()
+{
+    const cutefish::ui::View* path = driver().find<cutefish::ui::View>("unlock:path");
+    return path ? path->toolTip() : std::string();
+}
+
 FakeTimer* ShellTest::ticker()
 {
     return uiTimers.size() ? &uiTimers.at(uiTimers.size() - 1) : nullptr;

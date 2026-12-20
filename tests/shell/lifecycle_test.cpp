@@ -5,7 +5,9 @@
 
 #include "app/clipboard_guard.h"
 #include "shell/settingscontroller.h"
+#include "ui/browserview.h"
 #include "ui/entrydetail.h"
+#include "ui/entryeditor.h"
 #include "ui/entrylist.h"
 #include "ui/preferencesdialog.h"
 #include "ui/quickaccess.h"
@@ -119,7 +121,7 @@ TEST_F(ShellTest, SettingsAreAppliedAtOnce)
     dialog->layout();
     EXPECT_EQ(dialog->text("preferences:path"), other);
     driver().layout();
-    EXPECT_EQ(driver().text("unlock:path"), other);
+    EXPECT_EQ(unlockPath(), other);
 
     // The preferences file holds what was chosen, and nothing secret.
     const std::string written = app::test::contents(preferencesPath);
@@ -150,10 +152,12 @@ TEST_F(ShellTest, QuickAccessSearchesTheWholeDatabase)
     ASSERT_TRUE(quick.isOpen());
     EXPECT_EQ(quick.view().state(), ui::QuickAccessView::State::Unlocked);
     EXPECT_EQ(quick.view().rows().size(), 3u);
+    EXPECT_EQ(quick.view().sectionTitle(), "Recently Created");
     std::unique_ptr<TestDriver> popup = popupDriver(quick);
     ASSERT_NE(popup, nullptr);
     popup->typeText("mai");
     ASSERT_EQ(quick.view().rows().size(), 1u);
+    EXPECT_EQ(quick.view().sectionTitle(), "");
     EXPECT_EQ(quick.view().rows()[0].title, "Mail");
     popup->typeKey(key::Return);
     EXPECT_EQ(clipboard.text, "mail secret");
@@ -169,6 +173,19 @@ TEST_F(ShellTest, QuickAccessSearchesTheWholeDatabase)
     popup->typeKey(key::letter('b'), cutefish::ui::ControlModifier);
     EXPECT_EQ(clipboard.text, "sam");
     EXPECT_FALSE(clipboard.secret);
+}
+
+TEST_F(ShellTest, QuickAccessAddsAPassword)
+{
+    startUnlocked();
+    ui::QuickAccess& quick = shell->quickAccess();
+    shell->showQuickAccess();
+    std::unique_ptr<TestDriver> popup = popupDriver(quick);
+    ASSERT_NE(popup, nullptr);
+    popup->click("quick:add");
+    EXPECT_FALSE(quick.isOpen());
+    EXPECT_TRUE(window().browserView().isEditing());
+    EXPECT_EQ(driver().text("editor:heading"), "New Password");
 }
 
 TEST_F(ShellTest, QuickAccessUnlocksAndShowsAnEntry)
@@ -243,7 +260,7 @@ TEST_F(ShellTest, QuitFromTheMenuGoesThroughTheSession)
 {
     startUnlocked();
     selectTitle("Mail");
-    clickInRow("detail:field:Password", "detail:copy:Password");
+    chooseForField("Password", "Copy Password");
     window().quitRequested.emit();
     EXPECT_TRUE(clipboard.text.empty());
     ASSERT_TRUE(TestDriver::waitFor([this] { return exits == 1; }));

@@ -51,6 +51,7 @@ public:
         m_title->setText(row.title.empty() ? std::string(tr("Untitled")) : row.title);
         m_subtitle->setText(row.subtitle);
         m_subtitle->setVisible(!row.subtitle.empty());
+        m_warning = row.subtitleIsWarning;
         if (selected != m_selected) {
             m_selected = selected;
             requestPaint();
@@ -74,7 +75,10 @@ protected:
         const double x = padding + tile + theme.largeSpacing - 2;
         const double width = std::max(0.0, geometry().width - x - padding);
         m_title->setColor(m_selected ? theme.highlightedText : theme.text);
-        m_subtitle->setColor(m_selected ? theme.highlightedText.withAlpha(0.8) : theme.disabledText);
+        if (m_selected)
+            m_subtitle->setColor(theme.highlightedText.withAlpha(0.8));
+        else
+            m_subtitle->setColor(m_warning ? ColorRecipe(ColorId::DestructiveAction) : ColorRecipe(ColorId::DisabledText));
         const double titleHeight = std::ceil(m_title->sizeHint().height);
         const double subtitleHeight = m_subtitle->isVisible() ? std::ceil(m_subtitle->sizeHint().height) : 0;
         const double top = snap((height - titleHeight - subtitleHeight) / 2, scale);
@@ -118,6 +122,7 @@ private:
     size_t m_index = 0;
     bool m_selected = false;
     bool m_pressed = false;
+    bool m_warning = false;
     LetterTile* m_tile;
     Label* m_title;
     Label* m_subtitle;
@@ -241,12 +246,26 @@ void EntryList::retranslate()
 
 void EntryList::updateEmpty()
 {
-    if (m_empty == Empty::NoResults) {
+    switch (m_empty) {
+    case Empty::NoResults:
         m_emptyState->setTexts(tr("No Results"),
                                m_query.empty() ? std::string()
                                                : format(tr("Nothing matches “{query}”."), {{"query", m_query}}));
-    } else {
-        m_emptyState->setTexts(tr("No Items"), tr("Entries you add show here."));
+        break;
+    case Empty::NoCodes:
+        m_emptyState->setTexts(tr("No Verification Codes"),
+                               tr("Set up a code in a password’s Edit to see it here."));
+        break;
+    case Empty::NoRecommendations:
+        m_emptyState->setTexts(tr("No Security Recommendations"),
+                               tr("None of your passwords are weak or used more than once."));
+        break;
+    case Empty::NothingDeleted:
+        m_emptyState->setTexts(tr("No Deleted Items"), tr("Passwords you delete stay here until you remove them."));
+        break;
+    case Empty::NoEntries:
+        m_emptyState->setTexts(tr("No Passwords"), tr("Passwords you add show here."));
+        break;
     }
     m_emptyState->setVisible(m_rows.empty());
 }
