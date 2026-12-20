@@ -58,7 +58,7 @@ void BrowserIntegration::apply()
     // back; another program's is left alone.
     for (const std::string& id : m_services.preferences.browserManifests()) {
         const std::optional<browser::BrowserLocation> place = location(id);
-        if (!place || !isDirectory(browser::browserConfigDirectory(*place)))
+        if (!place || !browser::isOffered(*place, isDirectory(browser::browserConfigDirectory(*place))))
             continue;
         const std::optional<std::string> owner = browser::manifestHostPath(place->directory);
         const bool ours = owner && owner->find("cutefish-passwords-browser-host") != std::string::npos;
@@ -116,7 +116,7 @@ std::vector<BrowserState> BrowserIntegration::browsers() const
     if (!m_options.available)
         return found;
     for (const browser::BrowserLocation& place : browser::defaultBrowserLocations(m_options.home)) {
-        if (!isDirectory(browser::browserConfigDirectory(place)))
+        if (!browser::isOffered(place, isDirectory(browser::browserConfigDirectory(place))))
             continue;
         BrowserState state;
         state.id = place.id;

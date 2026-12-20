@@ -418,7 +418,10 @@ TEST_F(BrowserBridgeTest, SettingsConnectsTheBrowsersFound)
     EXPECT_TRUE(settings->shows("preferences:browserIntegration"));
     EXPECT_TRUE(settings->shows("preferences:browser:vivaldi"));
     EXPECT_TRUE(settings->shows("preferences:browser:chromium"));
-    EXPECT_FALSE(settings->shows("preferences:browser:mozilla"));
+    // One family shares a manifest directory that need not exist yet; the
+    // others show only when their own directory does.
+    EXPECT_TRUE(settings->shows("preferences:browser:mozilla"));
+    EXPECT_FALSE(settings->shows("preferences:browser:brave"));
     EXPECT_NE(settings->text("preferences:browserNote").find(browser::extensionDisplayName()), std::string::npos);
 
     // Connecting writes the manifest naming the host, and remembers it.

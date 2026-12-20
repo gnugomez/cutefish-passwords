@@ -25,6 +25,10 @@ struct BrowserLocation
     BrowserFamily family;
     // The directory the browser reads manifests from.
     std::string directory;
+    // Every browser of the family reads this directory whatever it is
+    // called and wherever it keeps its own files, so the directory being
+    // absent says nothing about whether one is in use.
+    bool shared = false;
 };
 
 // Where the build installs the host program.
@@ -41,6 +45,9 @@ std::vector<BrowserLocation> defaultBrowserLocations(const std::string& home);
 // The directory whose presence shows the browser is used here: the one
 // holding the manifest directory.
 std::string browserConfigDirectory(const BrowserLocation& location);
+// Whether to offer the location: always when it is shared, otherwise when
+// `isDirectory` finds the browser's configuration directory.
+bool isOffered(const BrowserLocation& location, bool configDirectoryExists);
 // The browser's name as its users know it, for a location's identifier.
 std::string browserDisplayName(const std::string& id);
 // The browser extension the user installs for this, by the name it is found

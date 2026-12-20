@@ -59,7 +59,7 @@ std::vector<BrowserLocation> defaultBrowserLocations(const std::string& home)
 {
     const std::string config = home + "/.config";
     return {
-        {"mozilla", BrowserFamily::Gecko, home + "/.mozilla/native-messaging-hosts"},
+        {"mozilla", BrowserFamily::Gecko, home + "/.mozilla/native-messaging-hosts", true},
         {"torbrowser", BrowserFamily::Gecko,
          home + "/.local/share/torbrowser/tbb/x86_64/tor-browser/Browser/TorBrowser/Data/Browser/.mozilla/native-messaging-hosts"},
         {"chromium", BrowserFamily::Chromium, config + "/chromium/NativeMessagingHosts"},
@@ -77,10 +77,15 @@ std::string browserConfigDirectory(const BrowserLocation& location)
     return slash == std::string::npos ? std::string() : location.directory.substr(0, slash);
 }
 
+bool isOffered(const BrowserLocation& location, bool configDirectoryExists)
+{
+    return location.shared || configDirectoryExists;
+}
+
 std::string browserDisplayName(const std::string& id)
 {
     static constexpr std::pair<const char*, const char*> kNames[] = {
-        {"mozilla", "Firefox"},
+        {"mozilla", "Firefox and Related Browsers"},
         {"torbrowser", "Tor Browser"},
         {"chromium", "Chromium"},
         {"google-chrome", "Google Chrome"},
