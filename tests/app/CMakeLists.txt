@@ -11,6 +11,7 @@ add_executable(passwords-app-tests
     clipboard_guard_test.cpp
     preferences_test.cpp
     service_test.cpp
+    session_compat_test.cpp
     session_save_test.cpp
     session_test.cpp
     support.cpp

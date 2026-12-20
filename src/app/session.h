@@ -43,6 +43,10 @@ struct SessionEnvironment
     std::chrono::milliseconds saveDelay{500};
     // How long file notifications are gathered before the file is read.
     std::chrono::milliseconds reloadDelay{300};
+    // Where each save keeps the previous version of the file (see
+    // vault::SaveOptions::backupDirectory); empty: beside it. Conflict
+    // copies always go beside the file, where the user finds them.
+    std::string backupDirectory;
 };
 
 enum class State {
@@ -203,6 +207,12 @@ public:
     vault::Removal recycleGroup(const model::Uuid& uuid);
     bool restoreGroup(const model::Uuid& uuid);
     bool deleteGroupPermanently(const model::Uuid& uuid);
+    // The database's own custom data (Meta), and an entry's: sets the item,
+    // or removes it for nullopt, with the item's time at now. An entry's
+    // change makes no history item (vault::setEntryCustomData). False when
+    // nothing changed.
+    bool setCustomData(const std::string& key, std::optional<std::string> value);
+    bool setEntryCustomData(const model::Uuid& uuid, const std::string& key, std::optional<std::string> value);
 
     // New credentials with a new KDF seed, derived on the pool, then saved;
     // credentialsChanged tells the outcome. False when not unlocked.

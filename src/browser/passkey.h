@@ -74,10 +74,13 @@ struct CreationOptions
     std::string rpName;
     // As sent: unpadded base64url.
     std::string challenge;
+    // Unpadded base64url, whether the page padded it or not.
     std::string userId;
     std::string userName;
     std::string userDisplayName;
-    // Those this side supports, in the relying party's order of preference.
+    // Those this side supports: ES256 first when the relying party accepts
+    // it, since some devices that open the same file use no other kind;
+    // then in the relying party's order of preference.
     std::vector<Algorithm> algorithms;
     // Decoded credential IDs.
     std::vector<std::string> excludeCredentials;

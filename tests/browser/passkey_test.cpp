@@ -235,14 +235,60 @@ TEST_P(PasskeyAlgorithms, RegistersAndSignsVerifiably)
 
 INSTANTIATE_TEST_SUITE_P(All, PasskeyAlgorithms, testing::Values(-7, -8, -257));
 
-TEST(Passkey, ChoosesTheFirstSupportedAlgorithmInTheRelyingPartysOrder)
+// What other programs that read the same entries require of the stored form.
+TEST_P(PasskeyAlgorithms, StoresTheCredentialInTheFormOthersRead)
+{
+    Value options = creationOptions({GetParam()});
+    Value user = options["user"];
+    user.insert("id", std::string(kUserId) + "=");
+    options.insert("user", user);
+    const passkey::Parsed<passkey::CreationOptions> creation =
+            passkey::parseCreationOptions(options, "https://www.example.com", kRules);
+    ASSERT_TRUE(creation.value);
+    const std::optional<passkey::Registration> registration = passkey::createCredential(*creation.value);
+    ASSERT_TRUE(registration);
+    const passkey::Credential& credential = registration->credential;
+
+    EXPECT_EQ(credential.userHandle, kUserId);
+    for (const std::string& text : {credential.credentialId, credential.userHandle}) {
+        EXPECT_FALSE(text.empty());
+        EXPECT_EQ(text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"), std::string::npos)
+                << text;
+    }
+
+    // PKCS #8 PEM: the label, base 64 in lines of 64 columns, a final newline.
+    const std::string& pem = credential.privateKeyPem;
+    const std::string begin = "-----BEGIN PRIVATE KEY-----\n";
+    const std::string end = "-----END PRIVATE KEY-----\n";
+    ASSERT_TRUE(pem.starts_with(begin));
+    ASSERT_TRUE(pem.ends_with(end));
+    std::vector<std::string> lines;
+    for (size_t start = begin.size(); start < pem.size() - end.size();) {
+        const size_t newline = pem.find('\n', start);
+        ASSERT_NE(newline, std::string::npos);
+        lines.push_back(pem.substr(start, newline - start));
+        start = newline + 1;
+    }
+    ASSERT_FALSE(lines.empty());
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i + 1 < lines.size())
+            EXPECT_EQ(lines[i].size(), 64u) << i;
+        else
+            EXPECT_LE(lines[i].size(), 64u);
+        EXPECT_EQ(lines[i].find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="), std::string::npos);
+    }
+}
+
+TEST(Passkey, PrefersEs256ThenTheRelyingPartysOrder)
 {
     auto first = [](std::vector<int> algorithms) {
         const auto parsed = passkey::parseCreationOptions(creationOptions(algorithms), "https://example.com", kRules);
         return parsed.value ? int(parsed.value->algorithms.front()) : int(parsed.error);
     };
-    EXPECT_EQ(first({-8, -7}), -8);
-    EXPECT_EQ(first({-35, -257, -7}), -257);
+    EXPECT_EQ(first({-8, -7}), -7);
+    EXPECT_EQ(first({-35, -257, -7}), -7);
+    EXPECT_EQ(first({-8, -257}), -8);
+    EXPECT_EQ(first({-257, -8}), -257);
     EXPECT_EQ(first({}), -7);
     EXPECT_EQ(first({-35, -36}), int(protocol::Error::PasskeysNoSupportedAlgorithms));
 }
@@ -469,4 +515,41 @@ TEST(PasskeyEntry, StoresTheFieldsTheWayTheReferenceDoes)
     writePasskey(plain, credential);
     EXPECT_TRUE(readPasskey(plain));
     EXPECT_EQ(plain.value(model::fields::Password), "hunter2");
+}
+
+TEST(PasskeyEntry, WritesWhatAnotherProgramWouldAddOnItsNextSave)
+{
+    passkey::Credential credential;
+    credential.credentialId = "Y3JlZA";
+    credential.privateKeyPem = "-----BEGIN PRIVATE KEY-----\nAA\n-----END PRIVATE KEY-----\n";
+    credential.relyingParty = "example.com";
+    credential.userHandle = "dXNlcg";
+    credential.userName = "alice";
+
+    const model::Entry created = newPasskeyEntry(credential, "Example", "https://example.com");
+    const model::StringField* alternative = created.field(passkey_fields::AlternativeUserName);
+    ASSERT_TRUE(alternative);
+    EXPECT_EQ(alternative->value, "alice");
+    EXPECT_FALSE(alternative->isProtected);
+    EXPECT_EQ(created.value(model::fields::UserName), "alice");
+
+    // An entry without a user name takes the passkey's; a login keeps its own.
+    model::Entry empty;
+    empty.setValue(model::fields::UserName, "");
+    writePasskey(empty, credential);
+    EXPECT_EQ(empty.value(model::fields::UserName), "alice");
+    model::Entry login = test::login("Login", "https://example.com", "alice@example.com");
+    writePasskey(login, credential);
+    EXPECT_EQ(login.value(model::fields::UserName), "alice@example.com");
+    EXPECT_EQ(login.value(passkey_fields::AlternativeUserName), "alice");
+    EXPECT_EQ(passkeyUserName(login), "alice");
+
+    // A second write leaves one of each field.
+    credential.userName = "bob";
+    writePasskey(login, credential);
+    int count = 0;
+    for (const model::StringField& field : login.strings)
+        count += field.key == passkey_fields::AlternativeUserName;
+    EXPECT_EQ(count, 1);
+    EXPECT_EQ(passkeyUserName(login), "bob");
 }

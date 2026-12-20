@@ -31,6 +31,8 @@ inline constexpr std::string_view BackupState = "KPEX_PASSKEY_FLAG_BS";
 // Written by other programs in place of the two above: when present it is
 // the credential ID, and the user name.
 inline constexpr std::string_view GeneratedUserId = "KPEX_PASSKEY_GENERATED_USER_ID";
+// Unprotected. Also written here, with the user name, because a program
+// adds it to every passkey entry lacking it on each save.
 inline constexpr std::string_view AlternativeUserName = "KPXC_PASSKEY_USERNAME";
 } // namespace passkey_fields
 
@@ -49,7 +51,9 @@ std::string passkeyCredentialId(const model::Entry& entry);
 std::string passkeyUserName(const model::Entry& entry);
 
 // Writes every field of the passkey, replacing any passkey the entry had,
-// with the protection each field is stored with, and adds the tag.
+// with the protection each field is stored with, and adds the tag. An
+// entry without a user name takes the passkey's; one with another keeps
+// its own (it may be the login of a password).
 void writePasskey(model::Entry& entry, const passkey::Credential& credential);
 
 // A new entry for the passkey: "<RP name> (Passkey)", the user name, the

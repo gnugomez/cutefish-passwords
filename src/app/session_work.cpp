@@ -246,10 +246,12 @@ SaveOutcome save(SaveRequest& request)
 
     vault::SaveCondition condition = request.base ? vault::SaveCondition::matching(*request.base)
                                                   : vault::SaveCondition::absent();
+    vault::SaveOptions options;
+    options.backupDirectory = request.backupDirectory;
     bool merged = false;
     for (int attempt = 0; attempt < kMaxSaveAttempts; ++attempt) {
         const vault::SaveResult saved = vault::saveDatabase(request.path, request.snapshot, request.keys.transformed,
-                                                            condition);
+                                                            condition, options);
         if (saved) {
             SaveOutcome outcome;
             outcome.kind = SaveOutcome::Kind::Saved;

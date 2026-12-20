@@ -318,6 +318,16 @@ Match matchUrl(std::string_view entryUrl, std::string_view pageUrl, const Public
     return Match::Host;
 }
 
+bool isAdditionalUrlField(std::string_view key)
+{
+    if (key.starts_with(kAdditionalUrlPrefix))
+        return true;
+    if (!key.starts_with(kNumberedUrlPrefix) || key.size() == kNumberedUrlPrefix.size())
+        return false;
+    const std::string_view number = key.substr(kNumberedUrlPrefix.size());
+    return std::all_of(number.begin(), number.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
 Match matchEntry(const model::Entry& entry, std::string_view pageUrl, const PublicSuffixList* suffixes)
 {
     Match best = matchUrl(entry.value(model::fields::Url), pageUrl, suffixes);
@@ -325,7 +335,7 @@ Match matchEntry(const model::Entry& entry, std::string_view pageUrl, const Publ
         if (best == Match::Exact)
             break;
         Match match = Match::None;
-        if (field.key.starts_with(kAdditionalUrlPrefix))
+        if (isAdditionalUrlField(field.key))
             match = matchUrl(field.value, pageUrl, suffixes, true);
         else if (field.key == passkey_fields::RelyingParty)
             match = matchUrl(field.value, pageUrl, suffixes);

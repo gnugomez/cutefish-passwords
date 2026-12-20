@@ -75,15 +75,22 @@ private:
 
 enum class KdfType { Argon2d, Argon2id, AesKdf };
 
+// Argon2 memory above this is more than some devices that open the same
+// file can spend on deriving the key (a phone's autofill extension runs
+// with little memory): for a user interface to warn about.
+inline constexpr uint64_t kRecommendedMaxArgon2Memory = 64ull * 1024 * 1024;
+
 struct KdfParameters
 {
     KdfType type = KdfType::Argon2id;
     // 32 bytes for both kinds.
     std::string seed;
-    // Argon2: passes; AES-KDF: rounds.
-    uint64_t iterations = 10;
-    // Argon2 only.
-    uint64_t memoryBytes = 64ull * 1024 * 1024;
+    // Argon2: passes; AES-KDF: rounds. For the default memory, about half a
+    // second on a current desktop processor.
+    uint64_t iterations = 500;
+    // Argon2 only. Small, for those devices, with the passes making up the
+    // cost.
+    uint64_t memoryBytes = 16ull * 1024 * 1024;
     uint32_t parallelism = 2;
     uint32_t argon2Version = 0x13;
 

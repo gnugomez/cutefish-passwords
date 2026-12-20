@@ -173,6 +173,34 @@ TEST(UrlMatch, EntryTakesItsBestUrl)
     EXPECT_EQ(matchEntry(passkey, "http://example.com/", nullptr), Match::None);
 }
 
+TEST(UrlMatch, NumberedUrlFieldsAreAdditionalUrls)
+{
+    EXPECT_TRUE(isAdditionalUrlField("KP2A_URL"));
+    EXPECT_TRUE(isAdditionalUrlField("KP2A_URL_7"));
+    EXPECT_TRUE(isAdditionalUrlField("URL-2"));
+    EXPECT_TRUE(isAdditionalUrlField("URL-10"));
+    EXPECT_FALSE(isAdditionalUrlField("URL"));
+    EXPECT_FALSE(isAdditionalUrlField("URL-"));
+    EXPECT_FALSE(isAdditionalUrlField("URLs"));
+    EXPECT_FALSE(isAdditionalUrlField("URL-old"));
+    EXPECT_FALSE(isAdditionalUrlField("URL-2b"));
+    EXPECT_FALSE(isAdditionalUrlField("URL 2"));
+    EXPECT_FALSE(isAdditionalUrlField("url-2"));
+    EXPECT_FALSE(isAdditionalUrlField("Backup URL-2"));
+
+    passwords::model::Entry entry;
+    entry.setValue(passwords::model::fields::Url, "https://other.net");
+    entry.setValue("URL-2", "https://example.com/");
+    EXPECT_EQ(matchEntry(entry, "https://example.com/", nullptr), Match::Exact);
+
+    // Look-alike keys widen nothing.
+    passwords::model::Entry lookAlike;
+    lookAlike.setValue(passwords::model::fields::Url, "https://other.net");
+    for (const char* key : {"URLs", "URL-old", "URL 2", "url-2", "URL_2", "Old URL"})
+        lookAlike.setValue(key, "https://example.com/");
+    EXPECT_EQ(matchEntry(lookAlike, "https://example.com/", nullptr), Match::None);
+}
+
 TEST(UrlMatch, ParsesStrictly)
 {
     const std::optional<Url> url = parseUrl("HTTPS://Example.COM:8443/a/b?q=1#f");

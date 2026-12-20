@@ -4,6 +4,7 @@
 #include "browser/entry_access.h"
 #include "browser/passkey_entry.h"
 #include "browser/public_suffix.h"
+#include "vault/search.h"
 
 #include "browser_support.h"
 #include "psl_fixture.h"
@@ -89,6 +90,28 @@ TEST(EntryAccess, CandidatesComeBestFirst)
     for (const Candidate& candidate : hosts)
         titles.emplace_back(candidate.entry->value(model::fields::Title));
     EXPECT_EQ(titles, (std::vector<std::string>{"A host", "B host", "Subdomain"}));
+}
+
+TEST(EntryAccess, EntriesMarkedNotToSuggestAreNeverOffered)
+{
+    FakeStore store;
+    const model::Uuid shown = store.add(login("Shown", "https://example.com/"));
+    const model::Uuid hidden = store.add(login("Hidden", "https://example.com/"));
+    const model::Uuid lower = store.add(login("Lower", "https://example.com/"));
+    const model::Uuid other = store.add(login("Other value", "https://example.com/"));
+    vault::findEntry(store.data, hidden).item->customData.push_back({std::string(options::DoNotSuggest), "True", {}});
+    vault::findEntry(store.data, lower).item->customData.push_back({std::string(options::DoNotSuggest), "true", {}});
+    vault::findEntry(store.data, other).item->customData.push_back({std::string(options::DoNotSuggest), "False", {}});
+
+    Visibility visibility;
+    visibility.now = store.clock;
+    std::vector<model::Uuid> offered;
+    for (const Candidate& candidate : loginCandidates(store.data, "https://example.com/", false, nullptr, visibility))
+        offered.push_back(candidate.entry->uuid);
+    std::sort(offered.begin(), offered.end());
+    std::vector<model::Uuid> expected{shown, other};
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(offered, expected);
 }
 
 TEST(EntryAccess, PasskeyCandidatesNeedACompleteCredential)

@@ -303,7 +303,7 @@ TEST_F(ServerTest, AConversationWithARealSession)
     EXPECT_EQ(errorCode(*reply), int(Error::AssociationFailed));
 }
 
-TEST_F(ServerTest, AssociatingNeedsAWriterForTheDatabasesOwnData)
+TEST_F(ServerTest, AssociatingStoresTheKeyInTheDatabase)
 {
     std::unique_ptr<Peer> peer = connect();
     const std::optional<Value> keys = exchange(*peer, client.changePublicKeys());
@@ -313,7 +313,19 @@ TEST_F(ServerTest, AssociatingNeedsAWriterForTheDatabasesOwnData)
     inner.insert("key", envelope::toBase64(client.keys.publicKey));
     const std::optional<Value> reply = exchange(*peer, client.request(actions::Associate, inner));
     ASSERT_TRUE(reply);
-    EXPECT_EQ(errorCode(*reply), int(Error::ActionCancelledOrDenied));
+    EXPECT_EQ(errorCode(*reply), 0);
+    bool stored = false;
+    for (const model::CustomDataItem& item : session->database().meta.customData)
+        stored = stored || (item.key == "KPXC_BROWSER_Desktop" && item.value == envelope::toBase64(client.keys.publicKey));
+    EXPECT_TRUE(stored);
+    ASSERT_TRUE(saveTimer().fire());
+    ASSERT_TRUE(waitUntilIdle());
+    const std::optional<model::Database> disk = app::test::OtherProgram(path, "password").open();
+    ASSERT_TRUE(disk);
+    bool onDisk = false;
+    for (const model::CustomDataItem& item : disk->meta.customData)
+        onDisk = onDisk || item.key == "KPXC_BROWSER_Desktop";
+    EXPECT_TRUE(onDisk);
 }
 
 TEST_F(ServerTest, ClientsShareAConnectionButNotTheirKeys)

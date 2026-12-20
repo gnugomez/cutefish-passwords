@@ -85,6 +85,14 @@ Match matchUrl(std::string_view entryUrl, std::string_view pageUrl, const Public
 
 // The field prefix of an entry's additional URLs.
 inline constexpr std::string_view kAdditionalUrlPrefix = "KP2A_URL";
+// Another family of programs names them "URL-2", "URL-3" and so on.
+inline constexpr std::string_view kNumberedUrlPrefix = "URL-";
+
+// A field holding an additional URL: its key starts with
+// kAdditionalUrlPrefix, or is kNumberedUrlPrefix followed by digits only.
+// Other keys that start with "URL" ("URLs", "URL-old") are not taken: a
+// field the user named so is not a promise to log in there.
+bool isAdditionalUrlField(std::string_view key);
 
 // The best match among the entry's URL field, its additional URL fields
 // and the relying party of a passkey it holds.

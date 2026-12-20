@@ -42,9 +42,19 @@ temporary directory and cannot reach real data.
 ## kdbx
 
 `kdbx/kdbx.h` is the whole interface. Reading is `readKdfParameters()`,
-`deriveKey()` (slow by design, about a second) and `read()` with the
-transformed key; writing is `write()` with the transformed key kept from
-reading, so a save costs no key derivation.
+`deriveKey()` (slow by design) and `read()` with the transformed key;
+writing is `write()` with the transformed key kept from reading, so a save
+costs no key derivation.
+
+New databases use Argon2id with 16 MiB, parallelism 2 and 500 passes,
+about half a second on a current desktop processor. The memory is small
+because phones open the same file in autofill extensions with little
+memory to spare; `kRecommendedMaxArgon2Memory` (64 MiB) is the figure to
+warn above.
+
+A database that other devices also protect with a hardware key's
+challenge-response looks exactly like one opened with the wrong password:
+nothing in the file tells them apart.
 
 Supported: KDBX 4.0 and 4.1; AES-256-CBC, ChaCha20 and Twofish-CBC;
 Argon2d, Argon2id and AES-KDF; gzip or none; password and key file in the
@@ -57,17 +67,30 @@ Elements the model has no field for are kept as XML and written back.
 ## vault
 
 - `vault/totp.h`: RFC 6238 codes from an `otpauth://` URI in the entry's
-  `otp` field, and from the older seed-and-settings field pair.
+  `otp` field, else from the `TimeOtp-*` fields, else from the older
+  seed-and-settings pair. `setTotp()` and `clearTotp()` do all writing: only
+  the `otp` field is written, and every other form is removed with it.
 - `vault/generator.h`: random passwords from the system generator.
 - `vault/search.h`: ranks entries for a query.
 - `vault/editing.h`: every change to a database goes through here, so
   timestamps, history, the recycle bin and deleted-object records are right
-  in one place.
+  in one place. A change of custom data alone, or of the form alone, makes
+  no history item.
 - `vault/merge.h`: merges two versions of a database by UUID and
   modification time, keeping the loser of a conflict in the entry's history.
+  States are compared in a canonical form (`vault/digest.h`), because other
+  programs rewrite every entry on each save without changing its time:
+  tags, fields, custom data and attachments in their own order, protection
+  of the standard fields and attachments reset, empty fields and unknown
+  XML dropped, and so on. Of two equal states the richer form is kept, the
+  local one when neither is richer, so merging a file that is only a
+  rewrite of what is held changes nothing and is not saved back.
 - `vault/storage.h`: reads the file, and saves it by writing a temporary
   file in the same directory, syncing it, keeping the previous version as a
-  backup and renaming over the original.
+  backup and renaming over the original. The backup goes beside the file,
+  or into a backup directory outside the synced folder when one is given
+  (`SessionEnvironment::backupDirectory`). Conflict copies always go beside
+  the file, named `<name>.unmerged-<time>.kdbx`.
 
 ## app
 

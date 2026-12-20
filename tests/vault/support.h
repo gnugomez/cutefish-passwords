@@ -4,10 +4,13 @@
 #pragma once
 
 #include "model/model.h"
+#include "vault/digest.h"
 
 #include <algorithm>
 #include <map>
+#include <random>
 #include <string>
+#include <string_view>
 
 namespace passwords::vault::test {
 
@@ -33,6 +36,195 @@ inline model::Entry makeEntry(const std::string& title, const std::string& userN
     return entry;
 }
 
+inline bool isStandardField(std::string_view key)
+{
+    return key == model::fields::Title || key == model::fields::UserName || key == model::fields::Password
+        || key == model::fields::Url || key == model::fields::Notes;
+}
+
+// An item some programs add with the time the others last changed.
+inline constexpr std::string_view kLastModifiedItem = "_LAST_MODIFIED";
+
+inline void normalizeForm(std::vector<model::CustomDataItem>& items)
+{
+    std::erase_if(items, [](const model::CustomDataItem& item) { return item.key == kLastModifiedItem; });
+    for (model::CustomDataItem& item : items)
+        item.lastModification.reset();
+    std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+}
+
+// The canonical form merging compares states in (vault/digest.h), which
+// is all a rewrite by another program keeps.
+inline void normalizeForm(model::Entry& entry)
+{
+    entry.tags = vault::detail::canonicalTags(entry.tags);
+    std::erase_if(entry.strings, [](const model::StringField& field) {
+        return field.value.empty() && isStandardField(field.key);
+    });
+    for (model::StringField& field : entry.strings) {
+        if (isStandardField(field.key))
+            field.isProtected = field.key == model::fields::Password;
+    }
+    std::sort(entry.strings.begin(), entry.strings.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+    std::sort(entry.attachments.begin(), entry.attachments.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
+    for (model::Attachment& attachment : entry.attachments)
+        attachment.isProtected = false;
+    normalizeForm(entry.customData);
+    if (!entry.times.expires)
+        entry.times.expiry = 0;
+    if (!entry.customIconUuid.isNull())
+        entry.iconId = 0;
+    entry.unknown.clear();
+    for (model::Entry& item : entry.history)
+        normalizeForm(item);
+}
+
+inline void normalizeForm(model::Group& group)
+{
+    group.tags = vault::detail::canonicalTags(group.tags);
+    normalizeForm(group.customData);
+    if (!group.times.expires)
+        group.times.expiry = 0;
+    if (!group.customIconUuid.isNull())
+        group.iconId = 48;
+    group.unknown.clear();
+    for (model::Entry& entry : group.entries)
+        normalizeForm(entry);
+    for (model::Group& child : group.groups)
+        normalizeForm(child);
+}
+
+// What a program that rewrites the whole file from its own model on every
+// save does to it, without changing any modification time: tags split also
+// on ':', trimmed and de-duplicated, and tags, fields, custom data and
+// attachments in an order of its own; the expiry time dropped when the
+// object does not expire; the standard fields given its default
+// protection, and the empty unprotected ones dropped; unknown XML dropped;
+// the icon number reset beside a custom icon; Meta's memory protection
+// read back as the defaults. Also what another kind of program does:
+// attachments protected as it pleases, custom data items without times and
+// with an item of its own holding the time of the save. With `partial`
+// each rewrite is applied to each object or not at random.
+class Rewriter
+{
+public:
+    explicit Rewriter(uint32_t seed, bool partial = false)
+        : m_random(seed)
+        , m_partial(partial)
+    {
+    }
+
+    void rewrite(model::Database& database)
+    {
+        if (apply())
+            database.meta.memoryProtection = {};
+        if (apply())
+            database.meta.unknown.clear();
+        rewrite(database.root);
+    }
+
+    void rewrite(model::Group& group)
+    {
+        if (apply())
+            group.tags = shuffledTags(group.tags);
+        if (apply())
+            shuffle(group.customData);
+        if (apply())
+            rewriteCustomData(group.customData);
+        if (apply() && !group.times.expires)
+            group.times.expiry = 0;
+        if (apply() && !group.customIconUuid.isNull())
+            group.iconId = 48;
+        if (apply())
+            group.unknown.clear();
+        for (model::Entry& entry : group.entries)
+            rewrite(entry);
+        for (model::Group& child : group.groups)
+            rewrite(child);
+    }
+
+    void rewrite(model::Entry& entry)
+    {
+        if (apply())
+            entry.tags = shuffledTags(entry.tags);
+        if (apply())
+            shuffle(entry.customData);
+        if (apply())
+            shuffle(entry.attachments);
+        if (apply()) {
+            for (model::Attachment& attachment : entry.attachments)
+                attachment.isProtected = m_random() % 2 == 0;
+        }
+        if (apply())
+            rewriteCustomData(entry.customData);
+        if (apply() && !entry.times.expires)
+            entry.times.expiry = 0;
+        if (apply()) {
+            for (model::StringField& field : entry.strings) {
+                if (isStandardField(field.key))
+                    field.isProtected = field.key == model::fields::Password;
+            }
+        }
+        if (apply()) {
+            std::erase_if(entry.strings, [](const model::StringField& field) {
+                return field.value.empty() && !field.isProtected && isStandardField(field.key);
+            });
+        }
+        if (apply())
+            shuffle(entry.strings);
+        if (apply() && !entry.customIconUuid.isNull())
+            entry.iconId = 0;
+        if (apply())
+            entry.unknown.clear();
+        for (model::Entry& item : entry.history)
+            rewrite(item);
+    }
+
+private:
+    bool apply() { return !m_partial || m_random() % 2 == 0; }
+
+    // As a program writing the older format does: no times on the items,
+    // and an item of its own with the time of this save.
+    void rewriteCustomData(std::vector<model::CustomDataItem>& items)
+    {
+        for (model::CustomDataItem& item : items)
+            item.lastModification.reset();
+        std::erase_if(items, [](const model::CustomDataItem& item) { return item.key == kLastModifiedItem; });
+        if (!items.empty())
+            items.push_back({std::string(kLastModifiedItem), "saved at " + std::to_string(m_random()), std::nullopt});
+    }
+
+    template<typename T>
+    void shuffle(std::vector<T>& items)
+    {
+        std::shuffle(items.begin(), items.end(), m_random);
+    }
+
+    std::vector<std::string> shuffledTags(const std::vector<std::string>& tags)
+    {
+        std::vector<std::string> out;
+        for (const std::string& tag : tags) {
+            size_t start = 0;
+            while (start <= tag.size()) {
+                size_t end = tag.find_first_of(";,:", start);
+                if (end == std::string::npos)
+                    end = tag.size();
+                std::string piece = tag.substr(start, end - start);
+                piece.erase(0, piece.find_first_not_of(" \t"));
+                piece.erase(piece.find_last_not_of(" \t") + 1);
+                if (!piece.empty() && std::find(out.begin(), out.end(), piece) == out.end())
+                    out.push_back(piece);
+                start = end + 1;
+            }
+        }
+        shuffle(out);
+        return out;
+    }
+
+    std::mt19937 m_random;
+    bool m_partial = false;
+};
+
 // The database with every list whose order merging leaves to the local
 // side sorted, and what it keeps from the local side blanked.
 inline void canonicalize(model::Group& group)
@@ -50,6 +242,7 @@ inline void canonicalize(model::Group& group)
 inline model::Database canonical(model::Database database)
 {
     canonicalize(database.root);
+    normalizeForm(database.root);
     std::sort(database.deletedObjects.begin(), database.deletedObjects.end(), [](const auto& a, const auto& b) {
         return a.uuid < b.uuid;
     });

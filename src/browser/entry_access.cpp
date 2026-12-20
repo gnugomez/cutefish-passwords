@@ -110,6 +110,19 @@ static bool entryOption(const model::Entry& entry, std::string_view key)
     return item && item->value == "true";
 }
 
+static bool isTrue(std::string_view value)
+{
+    static constexpr std::string_view word = "true";
+    if (value.size() != word.size())
+        return false;
+    for (size_t i = 0; i < word.size(); ++i) {
+        const char c = value[i] >= 'A' && value[i] <= 'Z' ? char(value[i] + 0x20) : value[i];
+        if (c != word[i])
+            return false;
+    }
+    return true;
+}
+
 static std::string groupString(std::span<const model::Group* const> path, std::string_view key)
 {
     for (auto group = path.rbegin(); group != path.rend(); ++group) {
@@ -131,6 +144,8 @@ bool isVisible(const model::Database& database, const model::Entry& entry, std::
     if (groupHidden.value_or(false))
         return false;
     if (!groupHidden && entryOption(entry, options::HideEntry))
+        return false;
+    if (const model::CustomDataItem* item = customData(entry.customData, options::DoNotSuggest); item && isTrue(item->value))
         return false;
     const std::string restriction = groupString(path, options::RestrictKey);
     if (!restriction.empty() && !contains(visibility.associations, restriction))

@@ -3,8 +3,10 @@
 
 #include "vault/totp.h"
 
+#include <botan/base64.h>
 #include <botan/mac.h>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <memory>
@@ -345,6 +347,95 @@ static std::optional<TotpConfig> legacyConfig(const model::Entry& entry)
     return config;
 }
 
+static std::optional<std::string> hexDecode(std::string_view text)
+{
+    std::string bytes;
+    int high = -1;
+    for (const char c : text) {
+        if (c == ' ')
+            continue;
+        const int value = hexValue(c);
+        if (value < 0)
+            return std::nullopt;
+        if (high < 0) {
+            high = value;
+        } else {
+            bytes.push_back(char(high * 16 + value));
+            high = -1;
+        }
+    }
+    if (high >= 0)
+        return std::nullopt;
+    return bytes;
+}
+
+static std::optional<std::string> base64Decode(std::string_view text)
+{
+    try {
+        const Botan::secure_vector<uint8_t> bytes = Botan::base64_decode(text, true);
+        return std::string(bytes.begin(), bytes.end());
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+// The secret of the first TimeOtp form present; nullopt when there is none
+// or it does not decode.
+static std::optional<std::string> timeOtpSecret(const model::Entry& entry)
+{
+    if (const model::StringField* field = entry.field(kTimeOtpSecretField); field && !field->value.empty())
+        return field->value;
+    if (const model::StringField* field = entry.field(kTimeOtpSecretHexField); field && !trimmed(field->value).empty())
+        return hexDecode(trimmed(field->value));
+    if (const model::StringField* field = entry.field(kTimeOtpSecretBase32Field); field && !trimmed(field->value).empty())
+        return base32Decode(trimmed(field->value));
+    if (const model::StringField* field = entry.field(kTimeOtpSecretBase64Field); field && !trimmed(field->value).empty())
+        return base64Decode(trimmed(field->value));
+    return std::nullopt;
+}
+
+static std::optional<TotpConfig::Algorithm> parseTimeOtpAlgorithm(std::string_view text)
+{
+    if (text.empty() || equalsIgnoringCase(text, "HMAC-SHA-1"))
+        return TotpConfig::Algorithm::Sha1;
+    if (equalsIgnoringCase(text, "HMAC-SHA-256"))
+        return TotpConfig::Algorithm::Sha256;
+    if (equalsIgnoringCase(text, "HMAC-SHA-512"))
+        return TotpConfig::Algorithm::Sha512;
+    return std::nullopt;
+}
+
+static std::optional<TotpConfig> timeOtpConfig(const model::Entry& entry)
+{
+    const std::optional<std::string> secret = timeOtpSecret(entry);
+    if (!secret || secret->empty())
+        return std::nullopt;
+    TotpConfig config;
+    config.secret = *secret;
+    config.issuer = std::string(entry.value(model::fields::Title));
+    config.account = std::string(entry.value(model::fields::UserName));
+
+    const std::string_view length = trimmed(entry.value(kTimeOtpLengthField));
+    if (!length.empty()) {
+        const std::optional<int> digits = parseInt(length);
+        if (!digits || !validDigits(*digits))
+            return std::nullopt;
+        config.digits = *digits;
+    }
+    const std::string_view periodText = trimmed(entry.value(kTimeOtpPeriodField));
+    if (!periodText.empty()) {
+        const std::optional<int> period = parseInt(periodText);
+        if (!period || !validPeriod(*period))
+            return std::nullopt;
+        config.period = *period;
+    }
+    const std::optional<TotpConfig::Algorithm> algorithm = parseTimeOtpAlgorithm(trimmed(entry.value(kTimeOtpAlgorithmField)));
+    if (!algorithm)
+        return std::nullopt;
+    config.algorithm = *algorithm;
+    return config;
+}
+
 std::optional<TotpConfig> totpConfig(const model::Entry& entry)
 {
     const std::string_view otp = entry.value(model::fields::Otp);
@@ -352,7 +443,47 @@ std::optional<TotpConfig> totpConfig(const model::Entry& entry)
         if (std::optional<TotpConfig> config = parseOtpAuthUri(otp))
             return config;
     }
+    if (std::optional<TotpConfig> config = timeOtpConfig(entry))
+        return config;
     return legacyConfig(entry);
+}
+
+static constexpr std::array<std::string_view, 10> kTotpFields = {
+    model::fields::Otp,
+    kTotpSeedField,
+    kTotpSettingsField,
+    kTimeOtpSecretField,
+    kTimeOtpSecretHexField,
+    kTimeOtpSecretBase32Field,
+    kTimeOtpSecretBase64Field,
+    kTimeOtpLengthField,
+    kTimeOtpPeriodField,
+    kTimeOtpAlgorithmField,
+};
+
+bool isTotpField(std::string_view key)
+{
+    return std::find(kTotpFields.begin(), kTotpFields.end(), key) != kTotpFields.end();
+}
+
+void clearTotp(model::Entry& entry)
+{
+    std::erase_if(entry.strings, [](const model::StringField& field) { return isTotpField(field.key); });
+}
+
+void setTotp(model::Entry& entry, const TotpConfig& config)
+{
+    std::erase_if(entry.strings, [](const model::StringField& field) {
+        return isTotpField(field.key) && field.key != model::fields::Otp;
+    });
+    for (model::StringField& field : entry.strings) {
+        if (field.key == model::fields::Otp) {
+            field.value = toOtpAuthUri(config);
+            field.isProtected = true;
+            return;
+        }
+    }
+    entry.strings.push_back({std::string(model::fields::Otp), toOtpAuthUri(config), true});
 }
 
 std::string hotpCode(std::string_view secret, TotpConfig::Algorithm algorithm, int digits, uint64_t counter)

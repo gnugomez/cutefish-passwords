@@ -98,9 +98,9 @@ protected:
     }
 
     // A file saved with `title`, and what it was read as.
-    FileIdentity saved(const std::string& path, const std::string& title)
+    FileIdentity saved(const std::string& path, const std::string& title, const SaveOptions& options = {})
     {
-        const SaveResult result = saveDatabase(path, database(title), m_key, SaveCondition::any());
+        const SaveResult result = saveDatabase(path, database(title), m_key, SaveCondition::any(), options);
         EXPECT_TRUE(result) << result.detail;
         return result.identity;
     }
@@ -378,14 +378,14 @@ TEST_F(StorageTest, ConflictCopiesNeverOverwrite)
     const std::string path = file("db.kdbx");
     saved(path, "one");
     const model::Time now = 1766236800; // 2025-12-20 13:20:00 UTC
-    EXPECT_EQ(conflictCopyPath(path, now), file("db.conflict-2025-12-20T132000Z.kdbx"));
+    EXPECT_EQ(conflictCopyPath(path, now), file("db.unmerged-2025-12-20T132000Z.kdbx"));
 
     const SaveResult first = saveConflictCopy(path, database("first"), m_key, now);
     ASSERT_TRUE(first) << first.detail;
-    EXPECT_EQ(first.path, file("db.conflict-2025-12-20T132000Z.kdbx"));
+    EXPECT_EQ(first.path, file("db.unmerged-2025-12-20T132000Z.kdbx"));
     const SaveResult second = saveConflictCopy(path, database("second"), m_key, now);
     ASSERT_TRUE(second) << second.detail;
-    EXPECT_EQ(second.path, file("db.conflict-2025-12-20T132000Z-2.kdbx"));
+    EXPECT_EQ(second.path, file("db.unmerged-2025-12-20T132000Z-2.kdbx"));
     EXPECT_EQ(titleOn(first.path), "first");
     EXPECT_EQ(titleOn(second.path), "second");
     EXPECT_EQ(titleOn(path), "one");
@@ -399,4 +399,103 @@ TEST_F(StorageTest, EncryptedBytesAreWrittenAsGiven)
     const SaveResult result = saveEncryptedConflictCopy(file("db.kdbx"), *bytes.value, 0);
     ASSERT_TRUE(result) << result.detail;
     EXPECT_EQ(contents(result.path), *bytes.value);
+}
+
+TEST_F(StorageTest, ABackupDirectoryTakesThePreviousVersion)
+{
+    const std::string path = file("db.kdbx");
+    const std::string backups = file("state/backups");
+    for (const bool exchange : {true, false}) {
+        SaveOptions options;
+        options.useAtomicExchange = exchange;
+        options.backupDirectory = backups;
+        const FileIdentity identity = saved(path, "one", options);
+        const std::string first = contents(path);
+        const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+        ASSERT_TRUE(result) << result.detail;
+        EXPECT_EQ(titleOn(path), "two");
+
+        const std::string backup = backupPath(path, backups);
+        EXPECT_EQ(fs::path(backup).parent_path(), fs::path(backups));
+        EXPECT_TRUE(fs::path(backup).filename().string().starts_with("db.kdbx."));
+        EXPECT_TRUE(backup.ends_with(".bak"));
+        EXPECT_EQ(contents(backup), first) << exchange;
+        EXPECT_EQ(mode(backup), 0600u);
+        EXPECT_EQ(mode(file("state")), 0700u);
+        EXPECT_EQ(mode(backups), 0700u);
+        // Nothing beside the database: no backup, no temporary file.
+        EXPECT_EQ(names(), (std::vector<std::string>{"db.kdbx", "state"})) << exchange;
+        EXPECT_EQ(std::distance(fs::directory_iterator(backups), fs::directory_iterator()), 1);
+    }
+}
+
+TEST_F(StorageTest, BackupsOfDatabasesOfOneNameKeepApart)
+{
+    fs::create_directory(file("a"));
+    fs::create_directory(file("b"));
+    const std::string backups = file("backups");
+    EXPECT_NE(backupPath(file("a/db.kdbx"), backups), backupPath(file("b/db.kdbx"), backups));
+    EXPECT_EQ(backupPath(file("a/db.kdbx"), backups), backupPath(file("a/../a/db.kdbx"), backups));
+    EXPECT_EQ(backupPath(file("a/db.kdbx"), backups + "/"), backupPath(file("a/db.kdbx"), backups));
+    EXPECT_EQ(backupPath(file("a/db.kdbx")), file("a/db.kdbx.bak"));
+
+    SaveOptions options;
+    options.backupDirectory = backups;
+    for (const char* directory : {"a", "b"}) {
+        const std::string path = file(std::string(directory) + "/db.kdbx");
+        const FileIdentity identity = saved(path, directory, options);
+        ASSERT_TRUE(saveDatabase(path, database("next"), m_key, SaveCondition::matching(identity), options));
+    }
+    EXPECT_EQ(titleOn(backupPath(file("a/db.kdbx"), backups)), "a");
+    EXPECT_EQ(titleOn(backupPath(file("b/db.kdbx"), backups)), "b");
+}
+
+// The backup directory may be on another file system, where no rename from
+// the database's directory reaches.
+TEST_F(StorageTest, ABackupDirectoryOnAnotherFileSystem)
+{
+    std::string pattern = "/dev/shm/passwords-backups-XXXXXX";
+    if (!fs::is_directory("/dev/shm") || !mkdtemp(pattern.data()))
+        GTEST_SKIP() << "no second file system to test with";
+    const std::string other = pattern;
+    struct stat here{};
+    struct stat there{};
+    ::stat(m_directory.c_str(), &here);
+    ::stat(other.c_str(), &there);
+    if (here.st_dev == there.st_dev) {
+        fs::remove_all(other);
+        GTEST_SKIP() << "the scratch directories share a file system";
+    }
+
+    const std::string path = file("db.kdbx");
+    const std::string backups = other + "/backups";
+    for (const bool exchange : {true, false}) {
+        SaveOptions options;
+        options.useAtomicExchange = exchange;
+        options.backupDirectory = backups;
+        const FileIdentity identity = saved(path, "one", options);
+        const std::string first = contents(path);
+        const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+        EXPECT_TRUE(result) << result.detail;
+        EXPECT_EQ(titleOn(path), "two");
+        EXPECT_EQ(contents(backupPath(path, backups)), first) << exchange;
+        EXPECT_EQ(mode(backupPath(path, backups)), 0600u);
+        EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"}) << exchange;
+    }
+
+    // A replacement by another program is still bounced back, and nothing
+    // of ours is left behind.
+    SaveOptions options;
+    options.backupDirectory = backups;
+    const FileIdentity identity = saved(path, "one", options);
+    options.beforeReplace = [&] {
+        SaveOptions plain;
+        plain.backupDirectory = backups;
+        saved(path, "elsewhere", plain);
+    };
+    const SaveResult result = saveDatabase(path, database("mine"), m_key, SaveCondition::matching(identity), options);
+    EXPECT_EQ(result.error, StorageError::Changed);
+    EXPECT_EQ(titleOn(path), "elsewhere");
+    EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"});
+    fs::remove_all(other);
 }
