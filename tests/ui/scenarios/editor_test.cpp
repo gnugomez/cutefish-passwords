@@ -97,7 +97,7 @@ TEST(EditorScenario, SavesWhatWasEdited)
     EditorScenario scenario;
     scenario.retype("editor:input:UserName", "sam");
     EXPECT_TRUE(scenario.editor().hasChanges());
-    scenario.driver.click("editor:save");
+    scenario.driver.click("header:save");
     ASSERT_EQ(scenario.saves.size(), 1u);
     EXPECT_EQ(scenario.saves[0].userName, "sam");
     EXPECT_EQ(scenario.saves[0].title, "Everything Account");
@@ -126,12 +126,15 @@ TEST(EditorScenario, TitleIsRequired)
     scenario.driver.layout();
     ASSERT_FALSE(scenario.editor().problems().empty());
     EXPECT_EQ(scenario.editor().problems()[0].kind, EditProblem::Kind::TitleMissing);
+    EXPECT_FALSE(scenario.driver.find<View>("header:save")->isEnabled());
     scenario.driver.typeKey(key::letter('s'), ControlModifier);
-    scenario.driver.click("editor:save");
+    scenario.driver.click("header:save");
     EXPECT_TRUE(scenario.saves.empty());
     EXPECT_TRUE(scenario.driver.shows("editor:field:Title"));
+    scenario.driver.focus("editor:input:Title");
     scenario.driver.typeText("Back");
-    scenario.driver.click("editor:save");
+    EXPECT_TRUE(scenario.driver.find<View>("header:save")->isEnabled());
+    scenario.driver.click("header:save");
     EXPECT_EQ(scenario.saves.size(), 1u);
 }
 
@@ -179,7 +182,7 @@ TEST(EditorScenario, CancelAsksFirstWithChanges)
 {
     EditorScenario scenario;
     scenario.retype("editor:input:Title", "Draft");
-    scenario.driver.click("editor:cancel");
+    scenario.driver.click("header:cancel");
     EXPECT_EQ(scenario.cancels, 0);
     ASSERT_NE(scenario.driver.dialog(), nullptr);
     scenario.answer("Keep Editing");

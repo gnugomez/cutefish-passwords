@@ -31,10 +31,12 @@ class WelcomeView;
 
 // The application's one window. Its header holds, over the entry list, the
 // list's heading (the sidebar selection's name and count), Sort By and New
-// Password; at its end the search field and the main menu's button. Under it
-// the window shows one content at a time. Names: "header:listTitle",
-// "header:listCount", "header:sort", "header:add", "header:search",
-// "header:menu".
+// Password; at its end Edit for the entry shown (Recover for one in Deleted,
+// Cancel and Save while editing), the search field and the main menu's
+// button. Under it the window shows one content at a time. Names:
+// "header:listTitle", "header:listCount", "header:sort", "header:add",
+// "header:edit", "header:recover", "header:cancel", "header:save",
+// "header:search", "header:menu".
 class PasswordsWindow
 {
 public:

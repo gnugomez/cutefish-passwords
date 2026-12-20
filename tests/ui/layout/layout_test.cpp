@@ -26,6 +26,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <string>
+#include <vector>
 
 using namespace cutefish::ui;
 using namespace passwords;
@@ -107,6 +109,67 @@ TEST(Layout, HeaderToolsShareTheButtonsLine)
         EXPECT_GE(menu.x - search.right(), metrics::plateGap - 1e-6) << scale;
         for (const char* name : {"header:search", "header:sort", "header:menu", "header:listTitle"})
             fixture.expectSnapped(name);
+    }
+}
+
+TEST(Layout, HeaderEditSitsBeforeTheSearchField)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale);
+        fixture.browse();
+        const RectF edit = fixture.frame("header:edit");
+        const RectF search = fixture.frame("header:search");
+        EXPECT_NEAR(search.x - edit.right(), metrics::plateGap, 1 / scale) << scale;
+        EXPECT_EQ(edit.height, HeaderButtonGroup::kSegment);
+        EXPECT_NEAR(edit.y + edit.height / 2, buttonsCentre(fixture), 0.5 / scale + 1e-6) << scale;
+        EXPECT_GE(edit.x, fixture.frame("detail").x);
+        // The search field keeps its width where there is room.
+        EXPECT_EQ(search.width, metrics::searchMaximumWidth);
+        fixture.expectSnapped("header:edit");
+
+        // The search field stays put as Edit comes and goes.
+        fixture.browse(model::Uuid{});
+        EXPECT_FALSE(fixture.driver.shows("header:edit"));
+        EXPECT_EQ(fixture.frame("header:search"), search);
+    }
+}
+
+// Every tool in the header at the window's minimum width, with the widest
+// sidebar, keeps clear of its neighbours: the search field gives way first.
+TEST(Layout, HeaderFitsTheMinimumWidth)
+{
+    const auto expectApart = [](Fixture& fixture, const std::vector<std::string>& names) {
+        for (size_t i = 0; i + 1 < names.size(); ++i) {
+            const RectF left = fixture.frame(names[i]);
+            const RectF right = fixture.frame(names[i + 1]);
+            EXPECT_GE(right.x - left.right(), metrics::plateGap - 1e-6)
+                << names[i] << " and " << names[i + 1] << " at " << fixture.scale;
+        }
+        EXPECT_LE(fixture.frame(names.back()).right(), metrics::windowMinimumWidth) << fixture.scale;
+    };
+    for (const double scale : kScales) {
+        for (const double sidebar : {metrics::sidebarWidth, metrics::sidebarMaximumWidth}) {
+            Fixture fixture(scale, {metrics::windowMinimumWidth, metrics::windowMinimumHeight});
+            fixture.window.browserView().setSidebarWidth(sidebar);
+            fixture.browse();
+            expectApart(fixture, {"header:listTitle", "header:sort"});
+            expectApart(fixture, {"header:add", "header:edit", "header:search", "header:menu"});
+            EXPECT_GT(fixture.frame("header:search").width, 0) << scale;
+
+            EntryDetailData deleted = *fixture.window.entryDetail().entry();
+            deleted.inRecentlyDeleted = true;
+            fixture.window.entryDetail().setEntry(deleted);
+            fixture.driver.layout();
+            ASSERT_TRUE(fixture.driver.shows("header:recover"));
+            expectApart(fixture, {"header:add", "header:recover", "header:search", "header:menu"});
+
+            editEntry(fixture.window, fixture.database, fullEntryUuid());
+            fixture.driver.layout();
+            expectApart(fixture, {"header:add", "header:cancel", "header:save", "header:search", "header:menu"});
+            EXPECT_GT(fixture.frame("header:search").width, 0) << scale;
+            for (const char* name : {"header:cancel", "header:save", "header:search", "header:menu"})
+                fixture.expectSnapped(name);
+        }
     }
 }
 
@@ -253,9 +316,13 @@ TEST(Layout, LongTextStaysInside)
         fixture.browse(longEntryUuid());
         const RectF detail = fixture.frame("detail");
         const RectF title = fixture.frame("detail:title");
-        const RectF edit = fixture.frame("detail:edit");
-        EXPECT_LE(title.right(), edit.x);
-        EXPECT_LE(edit.right(), detail.right() - metrics::pagePadding + 1e-6);
+        const RectF star = fixture.frame("detail:favourite");
+        const RectF block = fixture.frame("detail:titleBlock");
+        EXPECT_LE(title.right(), star.x);
+        // The star's glyph, not its plate, keeps the card's padding.
+        const double glyphInset = (metrics::glyphButton - metrics::rowGlyph) / 2;
+        EXPECT_NEAR(star.right(), block.right() - metrics::cardHorizontalPadding + glyphInset, 1 / scale) << scale;
+        EXPECT_LE(block.right(), detail.right() - metrics::pagePadding + 1e-6);
         const RectF notes = fixture.frame("detail:notes");
         const RectF text = fixture.frame("detail:notes:text");
         EXPECT_GT(notes.height, 200);
@@ -362,13 +429,26 @@ TEST(Layout, EditorRowsLineUp)
         const double glyphInset = (metrics::glyphButton - metrics::rowGlyph) / 2;
         EXPECT_NEAR(fixture.frame("editor:generate").right(), fields.right() - metrics::cardHorizontalPadding + glyphInset,
                     1 / scale);
-        // Save at the end, Cancel before it.
-        const RectF cancel = fixture.frame("editor:cancel");
-        const RectF save = fixture.frame("editor:save");
         // The heading lines up with the cards' contents.
-        EXPECT_NEAR(save.right(), fields.right() - metrics::cardHorizontalPadding, 1 / scale);
-        EXPECT_NEAR(save.x - cancel.right(), metrics::buttonSpacing, 1 / scale);
-        EXPECT_NEAR(cancel.y + cancel.height / 2, save.y + save.height / 2, 1 / scale);
+        const RectF heading = fixture.frame("editor:heading");
+        EXPECT_NEAR(heading.x, fields.x + metrics::cardHorizontalPadding, 1 / scale);
+        EXPECT_NEAR(heading.right(), fields.right() - metrics::cardHorizontalPadding, 1 / scale);
+        // In the header, Save before the search field and Cancel before it,
+        // a plate's gap apart.
+        const RectF cancel = fixture.frame("header:cancel");
+        const RectF save = fixture.frame("header:save");
+        const RectF search = fixture.frame("header:search");
+        EXPECT_FALSE(fixture.driver.shows("header:edit"));
+        EXPECT_NEAR(search.x - save.right(), metrics::plateGap, 1 / scale);
+        EXPECT_NEAR(save.x - cancel.right(), metrics::plateGap, 1 / scale);
+        EXPECT_EQ(search.width, metrics::searchMaximumWidth);
+        const double centre = buttonsCentre(fixture);
+        for (const RectF& button : {cancel, save}) {
+            EXPECT_NEAR(button.y + button.height / 2, centre, 0.5 / scale + 1e-6);
+            EXPECT_EQ(button.height, HeaderButtonGroup::kSegment);
+        }
+        fixture.expectSnapped("header:cancel");
+        fixture.expectSnapped("header:save");
         TestInput::presentFrame(fixture.window.window());
     }
 }
@@ -382,7 +462,7 @@ TEST(Layout, EditorFitsTheMinimumSize)
         fixture.driver.layout();
         const RectF editor = fixture.frame("editor");
         const RectF title = fixture.frame("editor:heading");
-        EXPECT_LE(title.right(), fixture.frame("editor:cancel").x + 1e-6);
+        EXPECT_LE(title.right(), editor.right() - metrics::pagePadding - metrics::cardHorizontalPadding + 1e-6);
         EXPECT_GE(fixture.frame("editor:input:Title").width, 80);
         EXPECT_LE(fixture.frame("editor:fields").right(), editor.right() - metrics::pagePadding + 1e-6);
         TestInput::presentFrame(fixture.window.window());

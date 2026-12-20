@@ -8,6 +8,7 @@
 #include "base/signal.h"
 #include "ui/view.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -33,13 +34,14 @@ class FieldRow;
 // nothing is selected. A protected value shows while the pointer is over its
 // row; a click on a field offers to copy it (and to show it, or open the
 // website), a click on the code copies it. An entry in Deleted offers
-// Recover and Delete Permanently in place of Edit.
+// Delete Permanently; the window's header offers Edit, or Recover for it,
+// through requestEdit().
 //
 // Names: "detail:title", "detail:subtitle", "detail:field:<key>" with its
 // "detail:label:" and "detail:value:" parts, "detail:field:otp",
 // "detail:info:group", "detail:recommendation", "detail:changePassword",
-// "detail:notes", "detail:attachment:<name>", "detail:edit",
-// "detail:recover", "detail:delete", "detail:empty", "detail:favourite",
+// "detail:notes", "detail:attachment:<name>", "detail:delete",
+// "detail:empty", "detail:favourite",
 // "detail:hideRecommendation", the passkey's "detail:field::passkey"
 // (kPasskeyRowKey), "detail:info:passkeyUser" and "detail:info:passkeySite".
 // The passkey row's key, after "detail:field:" in its name.
@@ -55,6 +57,9 @@ public:
     // a save, keeps them.
     void setEntry(std::optional<EntryDetailData> entry);
     const std::optional<EntryDetailData>& entry() const { return m_entry; }
+    // Edit, or Recover for an entry in Deleted: tells editRequested or
+    // recoverRequested while an entry is shown.
+    void requestEdit();
     // The current code and the part of its period left, from 0 to 1, as the
     // caller's timer has them; shown while the entry has a one-time password.
     void setVerificationCode(std::string code, double fractionRemaining);
@@ -84,6 +89,8 @@ public:
     cutefish::base::Signal<> hideRecommendationRequested;
     // The passkey row's Delete Passkey…; the caller confirms.
     cutefish::base::Signal<> deletePasskeyRequested;
+    // After setEntry(), for the header's Edit.
+    std::function<void()> onEntryChanged;
 
 protected:
     void layout() override;

@@ -8,10 +8,13 @@
 
 #include "base/i18n.h"
 #include "ui/color_provider.h"
+#include "ui/header_button_group.h"
 #include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/painter.h"
 #include "ui/theme.h"
+#include "ui/window.h"
+#include "ui/window_controls.h"
 
 #include <algorithm>
 #include <cmath>
@@ -130,6 +133,125 @@ void LinkLabel::pointerRelease(const PointerEvent& event)
     m_label->setOpacity(1);
     if (localRect().contains(event.position) && onClicked)
         onClicked();
+}
+
+// The text's padding at each end of its plate.
+static constexpr double kHeaderTextPadding = 12;
+
+HeaderTextButton::HeaderTextButton(std::string text, bool prominent)
+    : m_prominent(prominent)
+{
+    m_label = addChild<Label>(std::move(text));
+    m_label->setFontSize(metrics::points(9.5));
+    m_label->setWeight(prominent ? 600 : 500);
+    m_label->setElide(Label::Elide::None);
+}
+
+void HeaderTextButton::setText(std::string text)
+{
+    m_label->setText(std::move(text));
+    requestLayout();
+}
+
+const std::string& HeaderTextButton::text() const
+{
+    return m_label->text();
+}
+
+SizeF HeaderTextButton::sizeHint() const
+{
+    return {std::ceil(m_label->sizeHint().width) + 2 * kHeaderTextPadding, HeaderButtonGroup::kSegment};
+}
+
+RectF HeaderTextButton::visualRect() const
+{
+    return window_controls::visualRect(localRect(), window_controls::State{});
+}
+
+bool HeaderTextButton::darkHeader() const
+{
+    const Window* window = this->window();
+    return window ? window->headerDarkMode() : Theme::current().darkMode;
+}
+
+void HeaderTextButton::layout()
+{
+    const double scale = scaleOf(this);
+    const SizeF text = m_label->sizeHint();
+    const double baseline = snap(geometry().height / 2 + m_label->capHeight() / 2, scale);
+    m_label->setGeometry({snap((geometry().width - text.width) / 2, scale), baseline - m_label->baselineOffset(),
+                          text.width, text.height});
+    updateColor();
+}
+
+void HeaderTextButton::paint(Painter& painter)
+{
+    const bool dark = darkHeader();
+    window_controls::paintGroupPlate(painter, localRect(), dark);
+    if (isEnabled() && (m_hovered || m_pressed)) {
+        const Color overlay = dark ? kWhite : Color::rgb(0x000000);
+        painter.fillRoundedRect(localRect(), geometry().height / 2, overlay.withAlpha(m_pressed ? 0.08 : 0.04));
+    }
+}
+
+void HeaderTextButton::enabledChanged()
+{
+    updateColor();
+    requestPaint();
+}
+
+void HeaderTextButton::pointerEnter()
+{
+    m_hovered = true;
+    updateColor();
+    requestPaint();
+}
+
+void HeaderTextButton::pointerLeave()
+{
+    m_hovered = false;
+    m_pressed = false;
+    updateColor();
+    requestPaint();
+}
+
+void HeaderTextButton::pointerPress(const PointerEvent& event)
+{
+    if (event.button != MouseButton::Left || !isEnabled())
+        return;
+    m_pressed = true;
+    updateColor();
+    requestPaint();
+}
+
+void HeaderTextButton::pointerRelease(const PointerEvent& event)
+{
+    if (!m_pressed)
+        return;
+    m_pressed = false;
+    updateColor();
+    requestPaint();
+    if (localRect().contains(event.position) && onClicked)
+        onClicked();
+}
+
+// As the header's glyph buttons: full ink while the window is active or the
+// pointer is on it, a third of it while disabled.
+void HeaderTextButton::updateColor()
+{
+    const Window* window = this->window();
+    const bool dark = darkHeader();
+    const bool strong = (window && window->isActive()) || m_hovered;
+    Color color = window_controls::inkColor(dark, strong);
+    if (m_prominent) {
+        const Color accent = ColorProvider::forMode(dark).get(ColorId::Highlight);
+        color = accent.withAlpha(strong ? 1.0 : 0.5);
+    }
+    if (!isEnabled())
+        color = color.withAlpha(0.35 * color.a / 255.0);
+    else if (m_pressed)
+        color = color.withAlpha(0.6 * color.a / 255.0);
+    m_label->setColor(ColorRecipe(color));
 }
 
 Card::Card()

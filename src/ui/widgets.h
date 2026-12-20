@@ -75,6 +75,42 @@ private:
     bool m_pressed = false;
 };
 
+// A text button on a plate of the window controls' style, as the header's
+// Edit, the height of a HeaderButtonGroup; a prominent one has its text in
+// the accent colour, as Save.
+class HeaderTextButton : public cutefish::ui::View
+{
+public:
+    explicit HeaderTextButton(std::string text = {}, bool prominent = false);
+
+    void setText(std::string text);
+    const std::string& text() const;
+
+    cutefish::ui::SizeF sizeHint() const override;
+    cutefish::ui::RectF visualRect() const override;
+    bool acceptsPointer() const override { return true; }
+
+    std::function<void()> onClicked;
+
+protected:
+    void layout() override;
+    void paint(cutefish::ui::Painter& painter) override;
+    void enabledChanged() override;
+    void pointerEnter() override;
+    void pointerLeave() override;
+    void pointerPress(const cutefish::ui::PointerEvent& event) override;
+    void pointerRelease(const cutefish::ui::PointerEvent& event) override;
+
+private:
+    bool darkHeader() const;
+    void updateColor();
+
+    cutefish::ui::Label* m_label;
+    bool m_prominent;
+    bool m_hovered = false;
+    bool m_pressed = false;
+};
+
 // A rounded panel in the theme's second background, its rows its children,
 // edge to edge.
 class Card : public cutefish::ui::ColumnLayout

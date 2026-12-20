@@ -11,7 +11,6 @@
 #include "base/event_loop.h"
 #include "base/i18n.h"
 #include "base/locale.h"
-#include "ui/button.h"
 #include "ui/cell_layout.h"
 #include "ui/color_provider.h"
 #include "ui/header_backdrop.h"
@@ -97,12 +96,12 @@ static std::string recommendationText(const EntryDetailData& entry)
     return tr("This password is easy to guess. Passwords can generate a strong one when you change it.");
 }
 
-// The entry's tile, its title and when it was last changed, and Edit, or
-// Recover for an entry in Deleted.
+// The entry's tile, its title and when it was last changed, and the star at
+// its end; Edit, or Recover for an entry in Deleted, is in the window's header.
 class TitleBlock : public View
 {
 public:
-    TitleBlock(const EntryDetailData& entry, std::function<void()> edit, std::function<void()> favourite)
+    TitleBlock(const EntryDetailData& entry, std::function<void()> favourite)
     {
         setName("detail:titleBlock");
         setLayoutHints(fillingWidth());
@@ -136,9 +135,6 @@ public:
         m_subtitle->setColor(ColorId::DisabledText);
         m_subtitle->setElide(Label::Elide::Right);
         m_subtitle->setVisible(!m_subtitle->text().empty());
-        m_edit = addChild<Button>(entry.inRecentlyDeleted ? tr("Recover") : tr("Edit"));
-        m_edit->setName(entry.inRecentlyDeleted ? "detail:recover" : "detail:edit");
-        m_edit->onClicked = std::move(edit);
         m_favourite = addChild<GlyphButton>(entry.favourite ? "favourite-filled" : "favourite");
         m_favourite->setName("detail:favourite");
         m_favourite->setToolTip(entry.favourite ? tr("Remove from Favourites") : tr("Add to Favourites"));
@@ -166,13 +162,10 @@ protected:
         // The tile and the text line up with the cards' text below.
         const double left = metrics::cardHorizontalPadding;
         m_tile->setGeometry({left, snap((height - tile) / 2, scale), tile, tile});
-        const SizeF edit = m_edit->sizeHint();
-        const double editWidth = std::ceil(edit.width);
-        const double editX = snap(width - metrics::cardHorizontalPadding - editWidth, scale);
-        m_edit->setGeometry({editX, snap((height - edit.height) / 2, scale), editWidth, edit.height});
         if (m_favourite->isVisible()) {
+            // The glyph, not its plate, keeps the padding.
             const SizeF star = m_favourite->sizeHint();
-            m_favourite->setGeometry({snap(editX - metrics::rowSpacing - star.width, scale),
+            m_favourite->setGeometry({snap(width - metrics::cardHorizontalPadding + kStarInset - star.width, scale),
                                       snap((height - star.height) / 2, scale), star.width, star.height});
         }
         const double x = left + tile + metrics::rowSpacing;
@@ -190,10 +183,10 @@ private:
     double textWidth(double width) const
     {
         const double x = metrics::cardHorizontalPadding + metrics::detailTile + metrics::rowSpacing;
-        double end = width - metrics::cardHorizontalPadding - std::ceil(m_edit->sizeHint().width);
+        double end = width - metrics::cardHorizontalPadding;
         if (m_favourite->isVisible())
-            end -= metrics::rowSpacing + m_favourite->sizeHint().width;
-        return std::max(1.0, end - metrics::rowSpacing - x);
+            end -= m_favourite->sizeHint().width - kStarInset + metrics::rowSpacing;
+        return std::max(1.0, end - x);
     }
 
     // A second line only when it holds the longest word whole.
@@ -234,8 +227,9 @@ private:
     Label* m_title;
     Label* m_longestWord;
     Label* m_twoLines;
+    static constexpr double kStarInset = (metrics::glyphButton - metrics::rowGlyph) / 2;
+
     Label* m_subtitle;
-    Button* m_edit;
     GlyphButton* m_favourite;
 };
 
@@ -314,6 +308,18 @@ void EntryDetail::setEntry(std::optional<EntryDetailData> entry)
     rebuild();
     if (another)
         m_scroll->setScrollPosition({0, 0});
+    if (onEntryChanged)
+        onEntryChanged();
+}
+
+void EntryDetail::requestEdit()
+{
+    if (!m_entry)
+        return;
+    if (m_entry->inRecentlyDeleted)
+        recoverRequested.emit();
+    else
+        editRequested.emit();
 }
 
 void EntryDetail::setVerificationCode(std::string code, double fractionRemaining)
@@ -369,18 +375,10 @@ void EntryDetail::rebuild()
         return;
     }
     const EntryDetailData& entry = *m_entry;
-    m_column->addChild<TitleBlock>(
-        entry,
-        [this] {
-            if (m_entry && m_entry->inRecentlyDeleted)
-                recoverRequested.emit();
-            else
-                editRequested.emit();
-        },
-        [this] {
-            if (m_entry)
-                favouriteRequested.emit(!m_entry->favourite);
-        });
+    m_column->addChild<TitleBlock>(entry, [this] {
+        if (m_entry)
+            favouriteRequested.emit(!m_entry->favourite);
+    });
 
     if ((entry.weakPassword || entry.reusedBy > 0) && !entry.inRecentlyDeleted) {
         auto* card = m_column->addChild<RecommendationCard>(tr("This password should be changed."),

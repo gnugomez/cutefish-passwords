@@ -16,7 +16,6 @@
 namespace cutefish::ui {
 class ColumnLayout;
 class ConfirmDialog;
-class DialogButton;
 class HeaderBackdrop;
 class Label;
 class RowComboBox;
@@ -36,12 +35,12 @@ class TextFormRow;
 
 // The window's last column while an entry is edited, in place of its
 // details: a card of the standard fields, the group and tags, the notes and
-// the custom fields, with Cancel and Save over them. Return in a field does
-// not save; Escape cancels and Control+S saves, as the window's other
-// shortcuts take Control. A title is needed, and custom field names must be
+// the custom fields; the window's header holds Cancel and Save, which call
+// requestCancel() and save(). Return in a field does not save; Escape
+// cancels and Control+S saves, as the window's other shortcuts take Control. A title is needed, and custom field names must be
 // unique and not those of the standard fields.
 //
-// Names: "editor:heading", "editor:cancel", "editor:save", "editor:input:<key>"
+// Names: "editor:heading", "editor:input:<key>"
 // for the standard fields by their entry key and "otp", "editor:field:<key>"
 // for their rows, "editor:reveal", "editor:generate", "editor:group",
 // "editor:input:tags", "editor:notes", "editor:custom:<n>" with ":key",
@@ -64,6 +63,8 @@ public:
     bool isNew() const { return m_isNew; }
     bool hasChanges() const;
     std::vector<EditProblem> problems() const;
+    // Whether save() would tell saveRequested: no problems, as last checked.
+    bool canSave() const { return m_canSave; }
 
     // The caller's answer to otpTextChanged.
     void setOtpValid(bool valid);
@@ -95,6 +96,8 @@ public:
     cutefish::base::Signal<> deleteRequested;
     // As the user edits it; the caller answers with setOtpValid().
     cutefish::base::Signal<std::string> otpTextChanged;
+    // canSave() changed, for the header's Save.
+    std::function<void()> onCanSaveChanged;
 
 protected:
     void layout() override;
@@ -129,6 +132,7 @@ private:
     bool m_isNew = false;
     bool m_revealed = false;
     bool m_otpValid = true;
+    bool m_canSave = true;
     std::vector<CustomState> m_custom;
     std::vector<EntryEditData::Website> m_websites;
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_confirm;
