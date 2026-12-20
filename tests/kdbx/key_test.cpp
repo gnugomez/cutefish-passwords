@@ -1,0 +1,246 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "kdbx/encoding.h"
+#include "kdbx/kdbx.h"
+#include "support.h"
+
+#include <botan/hash.h>
+
+#include <gtest/gtest.h>
+
+using namespace passwords;
+using namespace passwords::kdbx;
+
+static std::array<uint8_t, 32> sha256(std::string_view bytes)
+{
+    auto hash = Botan::HashFunction::create_or_throw("SHA-256");
+    hash->update(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+    std::array<uint8_t, 32> digest{};
+    hash->final(digest.data());
+    return digest;
+}
+
+static std::string asString(const std::array<uint8_t, 32>& bytes)
+{
+    return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+// What a composite key of only this key file hashes to.
+static std::array<uint8_t, 32> keyFileOnly(std::string_view keyBytes)
+{
+    return sha256(keyBytes);
+}
+
+TEST(CompositeKeyTest, PasswordHashesTwice)
+{
+    CompositeKey key;
+    EXPECT_TRUE(key.isEmpty());
+    key.setPassword("secret");
+    EXPECT_FALSE(key.isEmpty());
+    EXPECT_EQ(key.hash(), sha256(asString(sha256("secret"))));
+}
+
+TEST(CompositeKeyTest, EmptyPasswordCounts)
+{
+    CompositeKey key;
+    key.setPassword("");
+    EXPECT_FALSE(key.isEmpty());
+    EXPECT_EQ(key.hash(), sha256(asString(sha256(""))));
+}
+
+TEST(CompositeKeyTest, PasswordComesBeforeKeyFile)
+{
+    const std::string raw(32, 'r');
+    CompositeKey key;
+    key.setPassword("pw");
+    ASSERT_TRUE(key.setKeyFile(raw));
+    EXPECT_EQ(key.hash(), sha256(asString(sha256("pw")) + raw));
+}
+
+TEST(CompositeKeyTest, ClearForgetsEverything)
+{
+    CompositeKey key;
+    key.setPassword("pw");
+    key.setKeyFile("anything");
+    key.clear();
+    EXPECT_TRUE(key.isEmpty());
+}
+
+TEST(KeyFileTest, RawThirtyTwoBytes)
+{
+    std::string raw;
+    for (int i = 0; i < 32; ++i)
+        raw.push_back(char(i * 5));
+    CompositeKey key;
+    ASSERT_TRUE(key.setKeyFile(raw));
+    EXPECT_EQ(key.hash(), keyFileOnly(raw));
+}
+
+TEST(KeyFileTest, SixtyFourHexCharacters)
+{
+    const std::string hex = "00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF";
+    CompositeKey key;
+    ASSERT_TRUE(key.setKeyFile(hex));
+    EXPECT_EQ(key.hash(), keyFileOnly(*decodeHex(hex)));
+}
+
+TEST(KeyFileTest, AnyOtherFileIsHashed)
+{
+    for (const std::string& bytes : {std::string("short"), std::string(64, 'z'), std::string(1000, '\x07'), std::string()}) {
+        CompositeKey key;
+        ASSERT_TRUE(key.setKeyFile(bytes));
+        EXPECT_EQ(key.hash(), keyFileOnly(asString(sha256(bytes))));
+    }
+}
+
+TEST(KeyFileTest, XmlVersionOne)
+{
+    const std::string data(32, 'k');
+    const std::string file = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<KeyFile><Meta><Version>1.00</Version></Meta>"
+                             "<Key><Data>" + encodeBase64(data) + "</Data></Key></KeyFile>";
+    CompositeKey key;
+    ASSERT_TRUE(key.setKeyFile(file));
+    EXPECT_EQ(key.hash(), keyFileOnly(data));
+}
+
+TEST(KeyFileTest, XmlVersionTwoChecksItsHash)
+{
+    const std::string file = test::fixture("password-keyfile.keyx");
+    CompositeKey key;
+    ASSERT_TRUE(key.setKeyFile(file));
+    const std::string data = *decodeHex("99F4D144 E4790F0B D012BFC0 13776BD3 508F4B3C 19D6D83B 56D4FE49 BD99A397");
+    EXPECT_EQ(key.hash(), keyFileOnly(data));
+
+    std::string damaged = file;
+    damaged.replace(damaged.find("99F4D144"), 8, "99F4D145");
+    CompositeKey other;
+    EXPECT_FALSE(other.setKeyFile(damaged));
+    EXPECT_TRUE(other.isEmpty());
+}
+
+TEST(KeyFileTest, DamagedXmlKeyFilesAreRefused)
+{
+    for (const char* file : {
+             "<KeyFile><Meta><Version>1.00</Version></Meta><Key><Data>c2hvcnQ=</Data></Key></KeyFile>",
+             "<KeyFile><Meta><Version>3.0</Version></Meta><Key><Data>AAAA</Data></Key></KeyFile>",
+             "<KeyFile><Meta><Version>2.0</Version></Meta></KeyFile>",
+             "<KeyFile><Meta><Version>2.0</Version></Meta><Key><Data>zz</Data></Key></KeyFile>",
+         }) {
+        CompositeKey key;
+        EXPECT_FALSE(key.setKeyFile(file)) << file;
+    }
+}
+
+TEST(KeyFileTest, XmlThatIsNotAKeyFileIsHashed)
+{
+    const std::string file = "<?xml version=\"1.0\"?><Other/>";
+    CompositeKey key;
+    ASSERT_TRUE(key.setKeyFile(file));
+    EXPECT_EQ(key.hash(), keyFileOnly(asString(sha256(file))));
+}
+
+// Computed with an independent Argon2 and AES implementation.
+TEST(KdfTest, Argon2idKnownAnswer)
+{
+    KdfParameters parameters;
+    parameters.type = KdfType::Argon2id;
+    for (int i = 0; i < 32; ++i)
+        parameters.seed.push_back(char(i + 1));
+    parameters.iterations = 2;
+    parameters.memoryBytes = 1024 * 1024;
+    parameters.parallelism = 2;
+    parameters.argon2Version = 0x13;
+    const Result<TransformedKey> key = deriveKey(test::passwordKey(), parameters);
+    ASSERT_TRUE(key) << key.error.detail;
+    EXPECT_EQ(encodeHex(asString(key.value->key)), "f1a040c05f598b9c8f16098f51d8ea98a6c38834d9acd3fa602d238cffc03d62");
+    EXPECT_EQ(key.value->kdf.seed, parameters.seed);
+}
+
+TEST(KdfTest, AesKdfKnownAnswer)
+{
+    KdfParameters parameters;
+    parameters.type = KdfType::AesKdf;
+    for (int i = 0; i < 32; ++i)
+        parameters.seed.push_back(char(0x40 + i));
+    parameters.iterations = 1000;
+    const Result<TransformedKey> key = deriveKey(test::passwordKey(), parameters);
+    ASSERT_TRUE(key) << key.error.detail;
+    EXPECT_EQ(encodeHex(asString(key.value->key)), "d08ea9b67fe782506624ddcc18824cfc9772a1f55b6f9e3d309c8cac50dd26bf");
+}
+
+TEST(KdfTest, Argon2dDiffersFromArgon2id)
+{
+    const TransformedKey d = test::fastKey(KdfType::Argon2d);
+    const TransformedKey id = test::fastKey(KdfType::Argon2id);
+    EXPECT_NE(d.key, id.key);
+}
+
+TEST(KdfTest, DefaultsHaveARandomSeed)
+{
+    const KdfParameters a = KdfParameters::createDefault();
+    const KdfParameters b = KdfParameters::createDefault();
+    EXPECT_EQ(a.type, KdfType::Argon2id);
+    EXPECT_EQ(a.seed.size(), 32u);
+    EXPECT_NE(a.seed, b.seed);
+}
+
+TEST(KdfTest, AbsurdParametersAreRefused)
+{
+    const auto refused = [](KdfParameters parameters) {
+        const Result<TransformedKey> key = deriveKey(test::passwordKey(), parameters);
+        EXPECT_FALSE(key);
+        EXPECT_EQ(key.error.code, ErrorCode::UnsupportedKdf) << key.error.detail;
+    };
+    KdfParameters argon2 = test::fastKdf(KdfType::Argon2d);
+    KdfParameters p = argon2;
+    p.iterations = 0;
+    refused(p);
+    p = argon2;
+    p.memoryBytes = 64ull * 1024 * 1024 * 1024;
+    refused(p);
+    p = argon2;
+    p.memoryBytes = 1024;
+    refused(p);
+    p = argon2;
+    p.parallelism = 0;
+    refused(p);
+    p = argon2;
+    p.argon2Version = 0x12;
+    refused(p);
+    p = argon2;
+    p.seed = "short";
+    refused(p);
+    p = argon2;
+    p.memoryBytes = 1024ull * 1024 * 1024;
+    p.iterations = 100000;
+    refused(p);
+
+    KdfParameters aes = test::fastKdf(KdfType::AesKdf);
+    p = aes;
+    p.iterations = 0;
+    refused(p);
+    p = aes;
+    p.seed = std::string(16, 's');
+    refused(p);
+    p = aes;
+    p.iterations = 1ull << 40;
+    refused(p);
+}
+
+TEST(KdfTest, Argon2VersionOneZeroIsReportedUnavailable)
+{
+    KdfParameters parameters = test::fastKdf(KdfType::Argon2d);
+    parameters.argon2Version = 0x10;
+    const Result<TransformedKey> key = deriveKey(test::passwordKey(), parameters);
+    EXPECT_FALSE(key);
+    EXPECT_EQ(key.error.code, ErrorCode::UnsupportedKdf);
+}
+
+TEST(KdfTest, TransformedKeyClearOverwrites)
+{
+    TransformedKey key = test::fastKey(KdfType::AesKdf);
+    ASSERT_NE(key.key, (std::array<uint8_t, 32>{}));
+    key.clear();
+    EXPECT_EQ(key.key, (std::array<uint8_t, 32>{}));
+}
