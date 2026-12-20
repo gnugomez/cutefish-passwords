@@ -7,7 +7,10 @@ find_package(CutefishToolkit REQUIRED)
 # tests reach it without a window.
 add_library(passwords-ui-data STATIC
     entrydetaildata.cpp
+    entryeditdata.cpp
     entryrows.cpp
+    generatoroptions.cpp
+    preferencesdata.cpp
     sidebaritems.cpp
 )
 target_link_libraries(passwords-ui-data PUBLIC passwords-model)
@@ -27,11 +30,19 @@ add_custom_command(OUTPUT ${PASSWORDS_EMBEDDED}
 add_library(passwords-ui STATIC
     browserview.cpp
     detailrows.cpp
+    dialogs.cpp
     entrydetail.cpp
+    entryeditor.cpp
     entrylist.cpp
+    formrows.cpp
+    generatorview.cpp
     passwordswindow.cpp
+    preferencesdialog.cpp
+    quickaccess.cpp
+    quickaccessview.cpp
     sidebar.cpp
     style.cpp
+    unlockform.cpp
     unlockview.cpp
     welcomeview.cpp
     widgets.cpp

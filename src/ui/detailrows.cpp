@@ -27,8 +27,7 @@ namespace passwords::ui {
 static constexpr int kMaskLength = 10;
 static constexpr const char* kMaskCharacter = "•";
 
-// The glyph inside a button's box is this far from the box's edge.
-static double glyphInset()
+double glyphInset()
 {
     return (metrics::glyphButton - metrics::rowGlyph) / 2;
 }
@@ -38,16 +37,7 @@ static double secondaryFontSize()
     return std::max(1.0, Theme::current().fontSize() - 1);
 }
 
-static std::string fixedFamily()
-{
-    const std::string& family = Theme::current().fixedFontFamily;
-    return family.empty() ? std::string("monospace") : family;
-}
-
-// Places the buttons from the row's end leftwards, each glyph's drawing,
-// not its box, ending at the card's padding; returns where the first one
-// starts.
-static double placeTrailing(const std::vector<View*>& buttons, double width, double height, double scale)
+double placeTrailing(const std::vector<View*>& buttons, double width, double height, double scale)
 {
     double right = width - metrics::cardHorizontalPadding + glyphInset();
     const double top = snap((height - metrics::glyphButton) / 2, scale);
@@ -163,7 +153,7 @@ void FieldRow::updateValue()
     } else {
         m_valueLabel->setText(m_value);
     }
-    m_valueLabel->setFontFamily(m_protected && m_revealed ? fixedFamily() : std::string());
+    m_valueLabel->setFontFamily(m_protected && m_revealed ? monospaceFamily() : std::string());
     if (m_reveal) {
         m_reveal->setGlyph(m_revealed ? "conceal" : "reveal");
         m_reveal->setToolTip(m_revealed ? tr("Hide") : tr("Show"));

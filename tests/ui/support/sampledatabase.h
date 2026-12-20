@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace passwords::ui::testing {
 
@@ -27,5 +28,7 @@ model::Uuid recycleBinUuid();
 
 // Every entry of the group and the groups under it, the recycle bin left out.
 std::vector<const model::Entry*> allEntries(const model::Database& database);
+// The entry outside the recycle bin with the uuid; null when there is none.
+const model::Entry* findEntry(const model::Database& database, const model::Uuid& uuid);
 
 } // namespace passwords::ui::testing

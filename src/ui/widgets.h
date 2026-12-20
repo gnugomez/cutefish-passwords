@@ -104,6 +104,28 @@ private:
     cutefish::ui::Label* m_label;
 };
 
+// A sentence under a card, lined up with the card's text and wrapped; in
+// the destructive colour for a problem.
+class Footnote : public cutefish::ui::View
+{
+public:
+    explicit Footnote(std::string text = {});
+
+    void setText(std::string text);
+    void setProblem(bool problem);
+    cutefish::ui::Label* label() const { return m_label; }
+
+    cutefish::ui::SizeF sizeHint() const override;
+    double heightForWidth(double width) const override;
+
+protected:
+    void layout() override;
+
+private:
+    cutefish::ui::Label* m_label;
+    bool m_problem = false;
+};
+
 // A title and a sentence in the middle of a pane, for a list or a pane with
 // nothing to show.
 class EmptyState : public cutefish::ui::View

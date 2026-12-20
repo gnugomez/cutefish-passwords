@@ -6,6 +6,7 @@
 #include "base/signal.h"
 #include "ui/view.h"
 
+#include <memory>
 #include <string>
 
 namespace cutefish::ui {
@@ -20,6 +21,7 @@ namespace passwords::ui {
 
 class GlyphButton;
 class LinkLabel;
+class UnlockForm;
 
 // What the window shows while the database is locked: its name and file, the
 // password, an optional key file, and Unlock. Return in the field unlocks.
@@ -40,7 +42,7 @@ public:
     // While the key is derived: the controls disabled and the indicator
     // turning; the indicator stops when it ends.
     void setBusy(bool busy);
-    bool isBusy() const { return m_busy; }
+    bool isBusy() const;
     // A failed attempt: the password cleared and focused, and the message.
     void showError(std::string message);
     // Back to a fresh form: no password, no message, not busy.
@@ -49,7 +51,7 @@ public:
 
     void retranslate();
 
-    cutefish::ui::TextField* passwordField() const { return m_password; }
+    cutefish::ui::TextField* passwordField() const;
 
     // The password and the key file's path, empty for none.
     cutefish::base::Signal<std::string, std::string> unlockRequested;
@@ -62,21 +64,16 @@ protected:
     void paint(cutefish::ui::Painter& painter) override;
 
 private:
-    void submit();
     void updateState();
 
     std::string m_keyFile;
-    bool m_busy = false;
     cutefish::ui::Icon* m_glyph;
     cutefish::ui::Label* m_name;
     cutefish::ui::Label* m_path;
-    cutefish::ui::TextField* m_password;
+    std::unique_ptr<UnlockForm> m_form;
     LinkLabel* m_chooseKeyFile;
     cutefish::ui::Label* m_keyFileName;
     GlyphButton* m_clearKeyFile;
-    cutefish::ui::Label* m_error;
-    cutefish::ui::BusyIndicator* m_busyIndicator;
-    cutefish::ui::DialogButton* m_submit;
     LinkLabel* m_other;
 };
 

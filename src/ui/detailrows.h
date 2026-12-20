@@ -18,6 +18,13 @@ namespace passwords::ui {
 
 class GlyphButton;
 
+// The glyph inside a glyph button's box is this far from the box's edge.
+double glyphInset();
+// Places the buttons from the row's end leftwards, each glyph's drawing,
+// not its box, ending at the card's padding; returns where the first one
+// starts.
+double placeTrailing(const std::vector<cutefish::ui::View*>& buttons, double width, double height, double scale);
+
 // A row of a card: a separator under it, inset by the card's padding, unless
 // it is the card's last row.
 class CardRow : public cutefish::ui::View

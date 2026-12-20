@@ -192,7 +192,7 @@ TEST(WindowScenario, HeaderButtons)
     scenario.driver.choosePopupItem("New Entry");
     EXPECT_EQ(newEntry, 2);
     scenario.driver.click("header:menu");
-    scenario.driver.choosePopupItem("Preferences…");
+    scenario.driver.choosePopupItem("Settings…");
     EXPECT_EQ(preferences, 1);
 }
 

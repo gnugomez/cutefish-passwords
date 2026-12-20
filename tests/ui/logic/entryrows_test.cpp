@@ -28,6 +28,21 @@ TEST(EntryRows, HostWithoutUserName)
     EXPECT_EQ(entryRowFor(makeEntry(1, "Nothing")).subtitle, "");
 }
 
+TEST(EntryRows, WhatCanBeCopied)
+{
+    const EntryRow plain = entryRowFor(makeEntry(1, "Plain"));
+    EXPECT_FALSE(plain.hasUserName);
+    EXPECT_FALSE(plain.hasVerificationCode);
+    model::Entry entry = makeEntry(2, "Bank", "sam");
+    entry.setValue(model::fields::Otp, "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", true);
+    const EntryRow row = entryRowFor(entry);
+    EXPECT_TRUE(row.hasUserName);
+    EXPECT_TRUE(row.hasVerificationCode);
+    model::Entry legacy = makeEntry(3, "Old");
+    legacy.setValue("TOTP Seed", "JBSWY3DPEHPK3PXP", true);
+    EXPECT_TRUE(entryRowFor(legacy).hasVerificationCode);
+}
+
 TEST(EntryRows, UrlHost)
 {
     EXPECT_EQ(urlHost("https://mail.example.org/inbox?x=1"), "mail.example.org");

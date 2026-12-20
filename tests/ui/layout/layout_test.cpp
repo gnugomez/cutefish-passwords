@@ -4,12 +4,18 @@
 #include "support/browserfill.h"
 #include "support/sampledatabase.h"
 #include "ui/browserview.h"
+#include "ui/dialogs.h"
+#include "ui/entryrows.h"
 #include "ui/entrydetail.h"
+#include "ui/generatorview.h"
 #include "ui/passwordswindow.h"
+#include "ui/preferencesdialog.h"
+#include "ui/quickaccess.h"
 #include "ui/style.h"
 #include "ui/unlockview.h"
 
 #include "ui/application.h"
+#include "ui/dialog_window.h"
 #include "ui/header_button_group.h"
 #include "ui/test_driver.h"
 #include "ui/test_input.h"
@@ -254,6 +260,233 @@ TEST(Layout, MinimumSize)
     const SizeF size = fixture.window.window().size();
     EXPECT_GE(size.width, metrics::windowMinimumWidth);
     EXPECT_GE(size.height, metrics::windowMinimumHeight);
+}
+
+// Another window's views, with the scale's snapping checked.
+struct Other
+{
+    Other(Window& window, double scale)
+        : scale(scale)
+        , driver(window, [](const std::string& message) { ADD_FAILURE() << message; })
+    {
+        window.setScale(scale);
+        driver.layout();
+    }
+
+    RectF frame(const std::string& name) { return driver.frame(name); }
+
+    // From the origin of the view named, where a dialog's own frame puts
+    // the content where it will.
+    void expectSnapped(const std::string& name, const std::string& origin = {})
+    {
+        const RectF rect = frame(name);
+        const RectF base = origin.empty() ? RectF{} : frame(origin);
+        for (const double value : {rect.x - base.x, rect.y - base.y}) {
+            const double device = value * scale;
+            EXPECT_NEAR(device, std::round(device), 1e-6) << name << " at " << scale << ": " << value;
+        }
+    }
+
+    double scale;
+    TestDriver driver;
+};
+
+TEST(Layout, EditorRowsLineUp)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale);
+        fixture.browse();
+        editEntry(fixture.window, fixture.database, fullEntryUuid());
+        fixture.driver.layout();
+        const RectF editor = fixture.frame("editor");
+        EXPECT_EQ(editor, fixture.frame("detail"));
+        const RectF fields = fixture.frame("editor:fields");
+        const RectF organize = fixture.frame("editor:organize");
+        EXPECT_NEAR(fixture.frame("editor:headingBlock").y, metrics::headerHeight + metrics::pageTopMargin, 1 / scale);
+        for (const RectF& card : {fields, organize, fixture.frame("editor:notesCard")}) {
+            EXPECT_NEAR(card.x, editor.x + metrics::pagePadding, 1 / scale) << scale;
+            EXPECT_NEAR(card.right(), editor.right() - metrics::pagePadding, 1 / scale) << scale;
+        }
+        EXPECT_LT(fields.bottom(), organize.y);
+        for (const char* name : {"editor:field:Title", "editor:field:Password", "editor:field:group"})
+            EXPECT_NEAR(fixture.frame(name).height, metrics::rowHeight, 1 / scale) << name;
+        // One value column across the cards.
+        const double column = fixture.frame("editor:input:Title").x;
+        EXPECT_NEAR(fixture.frame("editor:input:tags").x, column, 1 / scale);
+        EXPECT_NEAR(fixture.frame("editor:input:otp").x, column, 1 / scale);
+        EXPECT_GE(column, fields.x + metrics::cardHorizontalPadding);
+        // The field stops before its buttons, which stay inside the card.
+        EXPECT_LE(fixture.frame("editor:input:Password").right(), fixture.frame("editor:reveal").x + 1e-6);
+        // A glyph button's glyph, not its plate, keeps the padding.
+        const double glyphInset = (metrics::glyphButton - metrics::rowGlyph) / 2;
+        EXPECT_NEAR(fixture.frame("editor:generate").right(), fields.right() - metrics::cardHorizontalPadding + glyphInset,
+                    1 / scale);
+        // Save at the end, Cancel before it.
+        const RectF cancel = fixture.frame("editor:cancel");
+        const RectF save = fixture.frame("editor:save");
+        // The heading lines up with the cards' contents.
+        EXPECT_NEAR(save.right(), fields.right() - metrics::cardHorizontalPadding, 1 / scale);
+        EXPECT_NEAR(save.x - cancel.right(), metrics::buttonSpacing, 1 / scale);
+        EXPECT_NEAR(cancel.y + cancel.height / 2, save.y + save.height / 2, 1 / scale);
+        TestInput::presentFrame(fixture.window.window());
+    }
+}
+
+TEST(Layout, EditorFitsTheMinimumSize)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale, {metrics::windowMinimumWidth, metrics::windowMinimumHeight});
+        fixture.browse(longEntryUuid());
+        editEntry(fixture.window, fixture.database, longEntryUuid());
+        fixture.driver.layout();
+        const RectF editor = fixture.frame("editor");
+        const RectF title = fixture.frame("editor:heading");
+        EXPECT_LE(title.right(), fixture.frame("editor:cancel").x + 1e-6);
+        EXPECT_GE(fixture.frame("editor:input:Title").width, 80);
+        EXPECT_LE(fixture.frame("editor:fields").right(), editor.right() - metrics::pagePadding + 1e-6);
+        TestInput::presentFrame(fixture.window.window());
+    }
+}
+
+TEST(Layout, GeneratorPopup)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale);
+        fixture.browse();
+        editEntry(fixture.window, fixture.database, fullEntryUuid());
+        fixture.driver.layout();
+        fixture.window.openGenerator();
+        Window* popup = fixture.window.generator().window();
+        ASSERT_NE(popup, nullptr);
+        Other other(*popup, scale);
+        const double width = popup->size().width;
+        const RectF password = other.frame("generator:password");
+        const RectF use = other.frame("generator:use");
+        const RectF copy = other.frame("generator:copy");
+        EXPECT_NEAR(copy.x, width - use.right(), 1 / scale);
+        EXPECT_NEAR(copy.y, use.y, 1 / scale);
+        EXPECT_LE(use.bottom(), popup->size().height);
+        // Inside its box, which starts where the buttons do.
+        EXPECT_GT(password.x, copy.x);
+        for (const char* name : {"generator:upper", "generator:lower", "generator:digits", "generator:symbols",
+                                 "generator:lookAlike"}) {
+            EXPECT_NEAR(other.frame(name).right(), use.right(), 1 / scale) << name;
+            other.expectSnapped(name);
+        }
+        EXPECT_LE(other.frame("generator:regenerate").right(), use.right() + 1e-6);
+        EXPECT_LE(password.right(), other.frame("generator:regenerate").x + 1e-6);
+        other.expectSnapped("generator:use");
+        other.expectSnapped("generator:password");
+        TestInput::presentFrame(*popup);
+        fixture.window.generator().close();
+    }
+}
+
+TEST(Layout, PreferencesDialog)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale);
+        PreferencesDialog preferences(&fixture.window.window());
+        PreferencesData data;
+        data.databasePath = "/home/sam/a/rather/long/path/to/the/folder/that/holds/the/household.kdbx";
+        preferences.setData(data);
+        preferences.show();
+        ASSERT_NE(preferences.window(), nullptr);
+        Other other(*preferences.window(), scale);
+        const RectF view = other.frame("preferences");
+        const RectF change = other.frame("preferences:change");
+        EXPECT_NEAR(view.x, 16, 1 / scale);
+        EXPECT_NEAR(change.right(), view.right() - metrics::cardHorizontalPadding, 1 / scale);
+        EXPECT_LE(other.frame("preferences:path").right(), change.x + 1e-6);
+        EXPECT_NEAR(other.frame("preferences:database").height, metrics::twoLineRowHeight, 1 / scale);
+        for (const char* name : {"preferences:lockWithScreen", "preferences:menuBar"})
+            EXPECT_NEAR(other.frame(name).right(), change.right(), 1 / scale) << name;
+        for (const char* name : {"preferences:change", "preferences:lockAfter", "preferences:lockWithScreen",
+                                 "preferences:clearClipboard", "preferences:menuBar"})
+            other.expectSnapped(name, "preferences");
+        EXPECT_LE(view.bottom(), preferences.window()->size().height);
+        TestInput::presentFrame(*preferences.window());
+    }
+}
+
+TEST(Layout, GroupNameDialog)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale);
+        GroupNameDialog dialog(&fixture.window.window(), GroupNameDialog::Mode::New, {}, "Finance");
+        dialog.show();
+        ASSERT_NE(dialog.window(), nullptr);
+        Other other(*dialog.window(), scale);
+        const RectF name = other.frame("group:name");
+        const RectF cancel = other.frame("group:cancel");
+        const RectF accept = other.frame("group:accept");
+        EXPECT_NEAR(accept.right(), name.right(), 1 / scale);
+        EXPECT_NEAR(accept.x - cancel.right(), metrics::buttonSpacing, 1 / scale);
+        EXPECT_NEAR(dialog.window()->size().height - accept.bottom(), 16, 1 / scale);
+        other.expectSnapped("group:accept", "group:name");
+        other.expectSnapped("group:cancel", "group:name");
+        TestInput::presentFrame(*dialog.window());
+    }
+}
+
+TEST(Layout, QuickAccess)
+{
+    for (const double scale : kScales) {
+        QuickAccess quick(true);
+        quick.setStatusItemVisible(true);
+        std::vector<EntryRow> rows;
+        const model::Database database = sampleDatabase();
+        for (const model::Entry* entry : allEntries(database)) {
+            if (rows.size() < 5)
+                rows.push_back(entryRowFor(*entry));
+        }
+        quick.setState(QuickAccessView::State::Unlocked);
+        quick.setRows(rows);
+        quick.open();
+        ASSERT_NE(quick.window(), nullptr);
+        Other other(*quick.window(), scale);
+        const double width = quick.window()->size().width;
+        EXPECT_EQ(width, QuickAccessView::width);
+        EXPECT_NEAR(quick.window()->size().height, quick.view().heightForWidth(width), 1);
+        const RectF search = other.frame("quick:search");
+        EXPECT_NEAR(search.x, width - search.right(), 1 / scale);
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const std::string name = "quick:row:" + std::to_string(i);
+            EXPECT_NEAR(other.frame(name).height, metrics::rowHeight, 1 / scale);
+            EXPECT_NEAR(other.frame(name).x, 5, 1 / scale);
+            other.expectSnapped(name);
+        }
+        double right = 0;
+        for (const char* name : {"quick:hint:password", "quick:hint:userName", "quick:hint:code", "quick:hint:open"}) {
+            if (!other.driver.shows(name))
+                continue;
+            const RectF hint = other.frame(name);
+            EXPECT_GE(hint.x, right) << name;
+            right = hint.right();
+            EXPECT_LE(hint.bottom(), quick.window()->size().height);
+        }
+        EXPECT_LE(right, width - 10 + 1e-6);
+        TestInput::presentFrame(*quick.window());
+
+        quick.setState(QuickAccessView::State::Locked);
+        other.driver.layout();
+        EXPECT_NEAR(quick.window()->size().height, quick.view().heightForWidth(width), 1);
+        const RectF password = other.frame("quick:password");
+        const RectF submit = other.frame("quick:submit");
+        EXPECT_NEAR(password.x, 16, 1 / scale);
+        EXPECT_NEAR(submit.right(), width - 16, 1 / scale);
+        EXPECT_LE(submit.bottom(), quick.window()->size().height - 16 + 1e-6);
+        other.expectSnapped("quick:password");
+        TestInput::presentFrame(*quick.window());
+
+        quick.setState(QuickAccessView::State::NoDatabase);
+        other.driver.layout();
+        const RectF open = other.frame("quick:openApp");
+        EXPECT_NEAR(open.right(), width - 16, 1 / scale);
+        EXPECT_LE(other.frame("quick:noDatabase").right(), open.x + 1e-6);
+        other.expectSnapped("quick:openApp");
+        quick.close();
+    }
 }
 
 TEST(Layout, VerifiesLayout)

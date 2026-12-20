@@ -164,6 +164,10 @@ protected:
 
     void pointerPress(const PointerEvent& event) override
     {
+        if (event.button == MouseButton::Right) {
+            m_sidebar.contextMenuRequested.emit(id, mapToWindow(event.position));
+            return;
+        }
         if (event.button != MouseButton::Left)
             return;
         m_pressed = true;
@@ -291,9 +295,21 @@ void Sidebar::rowPressed(SidebarRow* row)
     select(row);
 }
 
+void Sidebar::selectByUser(const std::string& id)
+{
+    for (SidebarRow* row : m_rows) {
+        if (row->id == id) {
+            select(row);
+            return;
+        }
+    }
+}
+
 void Sidebar::select(SidebarRow* row)
 {
     if (!row)
+        return;
+    if (row->id != m_current && canSelect && !canSelect(row->id))
         return;
     m_scroll->ensureVisible(row->geometry());
     if (row->id == m_current)

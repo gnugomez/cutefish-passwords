@@ -251,16 +251,29 @@ void EntryList::updateEmpty()
     m_emptyState->setVisible(m_rows.empty());
 }
 
-void EntryList::selectIndex(size_t index)
+void EntryList::selectByUser(const model::Uuid& uuid)
+{
+    for (size_t i = 0; i < m_rows.size(); ++i) {
+        if (m_rows[i].uuid == uuid) {
+            selectIndex(i);
+            return;
+        }
+    }
+}
+
+bool EntryList::selectIndex(size_t index)
 {
     if (index >= m_rows.size())
-        return;
+        return false;
     const bool changed = m_selectedIndex != index;
+    if (changed && canSelect && !canSelect(m_rows[index].uuid))
+        return false;
     m_selectedIndex = index;
     m_list->reload();
     m_list->scrollToRow(index);
     if (changed)
         selectionChanged.emit(m_rows[index].uuid);
+    return true;
 }
 
 void EntryList::rowPressed(size_t index, const PointerEvent& event, PointF windowPosition)
@@ -269,13 +282,15 @@ void EntryList::rowPressed(size_t index, const PointerEvent& event, PointF windo
         return;
     setFocus(FocusReason::Mouse);
     if (event.button == MouseButton::Right) {
-        selectIndex(index);
+        if (!selectIndex(index))
+            return;
         contextMenuRequested.emit(m_rows[index].uuid, windowPosition);
         return;
     }
     if (event.button != MouseButton::Left)
         return;
-    selectIndex(index);
+    if (!selectIndex(index))
+        return;
     if (event.clickCount == 2)
         activated.emit(m_rows[index].uuid);
 }

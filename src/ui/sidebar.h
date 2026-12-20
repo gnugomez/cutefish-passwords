@@ -8,6 +8,7 @@
 #include "base/signal.h"
 #include "ui/view.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -42,8 +43,19 @@ public:
     // Takes the fixed lines' text again after the language changed.
     void retranslate();
 
+    // Selects the line as the user's hand does, told and brought into
+    // sight, asking canSelect first.
+    void selectByUser(const std::string& id);
+
+    // Asked before the user's hand selects another line; false keeps the
+    // selection as it is.
+    std::function<bool(const std::string& id)> canSelect;
+
     // A line chosen by the user, by click or key.
     cutefish::base::Signal<std::string> selectionChanged;
+    // A right press on a line, which does not select it; in window
+    // coordinates. The caller offers what fits the line, as for a group.
+    cutefish::base::Signal<std::string, cutefish::ui::PointF> contextMenuRequested;
 
     bool acceptsFocus() const override { return true; }
 

@@ -4,18 +4,29 @@
 #include "ui/browserview.h"
 
 #include "ui/entrydetail.h"
+#include "ui/entryeditor.h"
 #include "ui/entrylist.h"
 #include "ui/sidebar.h"
 #include "ui/style.h"
 
 #include "ui/painter.h"
 #include "ui/sidebar_divider.h"
+#include "ui/window.h"
 
 #include <algorithm>
 
 using namespace cutefish::ui;
 
 namespace passwords::ui {
+
+static bool isInside(const View* view, const View* ancestor)
+{
+    for (; view; view = view->parent()) {
+        if (view == ancestor)
+            return true;
+    }
+    return false;
+}
 
 // The hairline between the list and the entry, above the list's header
 // backdrop.
@@ -33,6 +44,8 @@ BrowserView::BrowserView()
     m_sidebar = addChild<Sidebar>();
     m_list = addChild<EntryList>();
     m_detail = addChild<EntryDetail>();
+    m_editor = addChild<EntryEditor>();
+    m_editor->setVisible(false);
     m_listEdge = addChild<ColumnEdge>();
     m_sidebarDivider = addChild<SidebarDivider>(metrics::sidebarMinimumWidth, metrics::sidebarMaximumWidth,
                                                 metrics::sidebarWidth);
@@ -45,6 +58,25 @@ BrowserView::BrowserView()
         setSidebarWidth(width);
         columnsResized.emit();
     };
+    m_list->canSelect = [this](const model::Uuid& uuid) {
+        if (!m_editing)
+            return true;
+        m_editor->requestCancel([this, uuid] {
+            endEditing();
+            m_list->selectByUser(uuid);
+        });
+        return false;
+    };
+    m_sidebar->canSelect = [this](const std::string& id) {
+        if (!m_editing)
+            return true;
+        m_editor->requestCancel([this, id] {
+            endEditing();
+            m_sidebar->selectByUser(id);
+        });
+        return false;
+    };
+
     m_listDivider->onResized = [this](double width) { setListWidth(width); };
     m_listDivider->onFinished = [this](double width) {
         setListWidth(width);
@@ -53,6 +85,30 @@ BrowserView::BrowserView()
 }
 
 BrowserView::~BrowserView() = default;
+
+void BrowserView::beginEditing(EntryEditData data, bool isNew)
+{
+    m_editing = true;
+    m_editor->setData(std::move(data), isNew);
+    m_editor->setVisible(true);
+    m_detail->setVisible(false);
+    m_editor->focusTitle();
+    requestLayout();
+}
+
+void BrowserView::endEditing()
+{
+    if (!m_editing)
+        return;
+    const bool focused = m_editor->window() && m_editor->window()->focusView()
+                         && isInside(m_editor->window()->focusView(), m_editor);
+    m_editing = false;
+    m_editor->setVisible(false);
+    m_detail->setVisible(true);
+    if (focused)
+        m_list->setFocus();
+    requestLayout();
+}
 
 void BrowserView::setSidebarWidth(double width)
 {
@@ -98,6 +154,7 @@ void BrowserView::layout()
     m_sidebar->setGeometry({0, 0, sidebar, height});
     m_list->setGeometry({sidebar, 0, list - sidebar, height});
     m_detail->setGeometry({list, 0, std::max(0.0, width - list), height});
+    m_editor->setGeometry({list, 0, std::max(0.0, width - list), height});
     m_listEdge->setGeometry({list - 1, 0, 1, height});
 
     m_sidebarDivider->setSidebarWidth(sidebar);

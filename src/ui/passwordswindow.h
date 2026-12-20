@@ -20,7 +20,9 @@ namespace passwords::ui {
 
 class BrowserView;
 class EntryDetail;
+class EntryEditor;
 class EntryList;
+class GeneratorPopup;
 class Sidebar;
 class UnlockView;
 class WelcomeView;
@@ -60,6 +62,14 @@ public:
     Sidebar& sidebar() const;
     EntryList& entryList() const;
     EntryDetail& entryDetail() const;
+    EntryEditor& entryEditor() const;
+    // The password generator, which opens itself under the editor's
+    // generate button; the caller answers its signals. A password it is
+    // told to use goes into the editor.
+    GeneratorPopup& generator() const { return *m_generator; }
+    // Under the editor's generate button while editing, else under the
+    // header's menu button without Use Password.
+    void openGenerator();
     cutefish::ui::Toast& toast() const { return *m_toast; }
 
     const std::string& searchText() const;
@@ -90,6 +100,9 @@ private:
     Root* m_root;
     Content m_content = Content::Welcome;
     std::unique_ptr<cutefish::ui::Toast> m_toast;
+    std::unique_ptr<GeneratorPopup> m_generator;
+    cutefish::base::Subscription m_generatorUse;
+    cutefish::base::Subscription m_generateRequested;
     std::unique_ptr<cutefish::ui::Menu> m_mainMenu;
     std::unique_ptr<cutefish::ui::Menu> m_headerMenu;
     std::unique_ptr<cutefish::ui::AboutDialog> m_about;

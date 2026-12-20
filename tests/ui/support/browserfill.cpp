@@ -7,6 +7,7 @@
 #include "ui/browserview.h"
 #include "ui/entrydetail.h"
 #include "ui/entrydetaildata.h"
+#include "ui/entryeditdata.h"
 #include "ui/entrylist.h"
 #include "ui/entryrows.h"
 #include "ui/passwordswindow.h"
@@ -61,6 +62,27 @@ void showDatabase(PasswordsWindow& window, const model::Database& database, cons
     window.entryList().setSelected(selected);
     showSelected(window, database, selected);
     window.showContent(PasswordsWindow::Content::Browser);
+}
+
+static const model::Group* groupHolding(const model::Group& group, const model::Uuid& uuid)
+{
+    for (const model::Entry& entry : group.entries) {
+        if (entry.uuid == uuid)
+            return &group;
+    }
+    for (const model::Group& child : group.groups) {
+        if (const model::Group* found = groupHolding(child, uuid))
+            return found;
+    }
+    return nullptr;
+}
+
+void editEntry(PasswordsWindow& window, const model::Database& database, const model::Uuid& uuid)
+{
+    const model::Entry* entry = findEntry(database, uuid);
+    const model::Group* group = groupHolding(database.root, uuid);
+    if (entry && group)
+        window.browserView().beginEditing(entryEditData(*entry, group->uuid, editGroups(database)));
 }
 
 void filterRows(PasswordsWindow& window, const model::Database& database, const std::string& query)

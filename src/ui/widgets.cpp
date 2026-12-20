@@ -168,6 +168,46 @@ void SectionLabel::layout()
                           m_label->sizeHint().height});
 }
 
+Footnote::Footnote(std::string text)
+{
+    setLayoutHints(fillingWidth());
+    m_label = addChild<Label>(std::move(text));
+    m_label->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
+    m_label->setWrap(true);
+}
+
+void Footnote::setText(std::string text)
+{
+    if (text == m_label->text())
+        return;
+    m_label->setText(std::move(text));
+    requestLayout();
+}
+
+void Footnote::setProblem(bool problem)
+{
+    m_problem = problem;
+    requestLayout();
+}
+
+SizeF Footnote::sizeHint() const
+{
+    return {0, heightForWidth(0)};
+}
+
+double Footnote::heightForWidth(double width) const
+{
+    const double inner = std::max(1.0, width - 2 * metrics::cardHorizontalPadding);
+    return std::ceil(m_label->heightForWidth(inner));
+}
+
+void Footnote::layout()
+{
+    const double inner = std::max(0.0, geometry().width - 2 * metrics::cardHorizontalPadding);
+    m_label->setColor(m_problem ? ColorRecipe(ColorId::DestructiveAction) : ColorRecipe(ColorId::DisabledText));
+    m_label->setGeometry({metrics::cardHorizontalPadding, 0, inner, std::ceil(m_label->heightForWidth(inner))});
+}
+
 EmptyState::EmptyState()
 {
     m_title = addChild<Label>();

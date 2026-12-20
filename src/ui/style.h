@@ -7,6 +7,7 @@
 #include "ui/view.h"
 
 #include <cstdint>
+#include <string>
 
 namespace cutefish::ui {
 class Painter;
@@ -110,6 +111,11 @@ enum class PasswordsColor : uint16_t {
     SelectedTile,
     CountdownTrack,
     TitleText,
+    // A generated password's strength, weak to strong, on CountdownTrack.
+    StrengthWeak,
+    StrengthFair,
+    StrengthGood,
+    StrengthStrong,
 };
 
 void addPasswordsColors(cutefish::ui::ColorMixer& mixer, const cutefish::ui::Theme& theme);
@@ -126,6 +132,9 @@ double snap(double value, double scale);
 // The edge beside a sidebar or a column: the header backdrop's hairline, half
 // a logical pixel, below 2x one device pixel with its alpha scaled down.
 void paintColumnEdge(cutefish::ui::Painter& painter, double x, double height);
+
+// The theme's fixed-width family, which secrets are shown in.
+std::string monospaceFamily();
 
 // The application's glyphs, once per process.
 void registerGlyphs();
