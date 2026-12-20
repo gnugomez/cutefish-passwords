@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "app/preferences.h"
+
+#include <algorithm>
+#include <charconv>
+
+namespace passwords::app {
+
+static constexpr const char* kDatabasePath = "Database/path";
+static constexpr const char* kAutoLockMinutes = "Security/autoLockMinutes";
+static constexpr const char* kLockOnScreenLock = "Security/lockOnScreenLock";
+static constexpr const char* kClipboardClearSeconds = "Security/clipboardClearSeconds";
+static constexpr const char* kShowInMenuBar = "Interface/showInMenuBar";
+static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
+static constexpr const char* kColumnWidths = "Interface/columnWidths";
+static constexpr const char* kKeyFilesGroup = "KeyFiles/";
+
+// Database paths hold slashes, which the settings file reads as groups:
+// the key is the path's bytes in hexadecimal.
+static std::string keyFileKey(const std::string& databasePath)
+{
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string key = kKeyFilesGroup;
+    for (const char byte : databasePath) {
+        key.push_back(digits[uint8_t(byte) >> 4]);
+        key.push_back(digits[uint8_t(byte) & 0x0F]);
+    }
+    return key;
+}
+
+Preferences::Preferences(std::string path)
+    : m_settings(std::move(path))
+{
+}
+
+Preferences::~Preferences() = default;
+
+void Preferences::store(const std::string& key, const std::string& value)
+{
+    if (m_settings.contains(key) && m_settings.stringValue(key) == value)
+        return;
+    m_settings.setValue(key, value);
+    m_settings.sync();
+    changed.emit();
+}
+
+void Preferences::storeInt(const std::string& key, int value)
+{
+    if (m_settings.contains(key) && m_settings.intValue(key) == value)
+        return;
+    m_settings.setValue(key, value);
+    m_settings.sync();
+    changed.emit();
+}
+
+void Preferences::storeBool(const std::string& key, bool value)
+{
+    if (m_settings.contains(key) && m_settings.boolValue(key) == value)
+        return;
+    m_settings.setValue(key, value);
+    m_settings.sync();
+    changed.emit();
+}
+
+std::string Preferences::databasePath() const
+{
+    return m_settings.stringValue(kDatabasePath);
+}
+
+void Preferences::setDatabasePath(const std::string& path)
+{
+    store(kDatabasePath, path);
+}
+
+int Preferences::autoLockMinutes() const
+{
+    return int(std::max<int64_t>(0, m_settings.intValue(kAutoLockMinutes, kDefaultAutoLockMinutes)));
+}
+
+void Preferences::setAutoLockMinutes(int minutes)
+{
+    storeInt(kAutoLockMinutes, std::max(0, minutes));
+}
+
+bool Preferences::lockOnScreenLock() const
+{
+    return m_settings.boolValue(kLockOnScreenLock, true);
+}
+
+void Preferences::setLockOnScreenLock(bool enabled)
+{
+    storeBool(kLockOnScreenLock, enabled);
+}
+
+int Preferences::clipboardClearSeconds() const
+{
+    return int(std::max<int64_t>(0, m_settings.intValue(kClipboardClearSeconds, kDefaultClipboardClearSeconds)));
+}
+
+void Preferences::setClipboardClearSeconds(int seconds)
+{
+    storeInt(kClipboardClearSeconds, std::max(0, seconds));
+}
+
+bool Preferences::showInMenuBar() const
+{
+    return m_settings.boolValue(kShowInMenuBar, true);
+}
+
+void Preferences::setShowInMenuBar(bool show)
+{
+    storeBool(kShowInMenuBar, show);
+}
+
+std::string Preferences::lastSidebarItem() const
+{
+    return m_settings.stringValue(kLastSidebarItem);
+}
+
+void Preferences::setLastSidebarItem(const std::string& item)
+{
+    store(kLastSidebarItem, item);
+}
+
+std::vector<int> Preferences::columnWidths() const
+{
+    std::vector<int> widths;
+    for (const std::string& text : m_settings.stringListValue(kColumnWidths)) {
+        int width = 0;
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), width);
+        if (error != std::errc() || end != text.data() + text.size() || width <= 0)
+            return {};
+        widths.push_back(width);
+    }
+    return widths;
+}
+
+void Preferences::setColumnWidths(const std::vector<int>& widths)
+{
+    if (columnWidths() == widths && m_settings.contains(kColumnWidths))
+        return;
+    std::vector<std::string> texts;
+    for (const int width : widths)
+        texts.push_back(std::to_string(width));
+    m_settings.setValue(kColumnWidths, texts);
+    m_settings.sync();
+    changed.emit();
+}
+
+std::string Preferences::keyFilePath(const std::string& databasePath) const
+{
+    return m_settings.stringValue(keyFileKey(databasePath));
+}
+
+void Preferences::setKeyFilePath(const std::string& databasePath, const std::string& keyFilePath)
+{
+    const std::string key = keyFileKey(databasePath);
+    if (!keyFilePath.empty()) {
+        store(key, keyFilePath);
+        return;
+    }
+    if (!m_settings.contains(key))
+        return;
+    m_settings.remove(key);
+    m_settings.sync();
+    changed.emit();
+}
+
+} // namespace passwords::app

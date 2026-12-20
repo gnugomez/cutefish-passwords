@@ -11,10 +11,11 @@ add_library(passwords-vault STATIC
     generator.cpp
     merge.cpp
     search.cpp
+    storage.cpp
     totp.cpp
 )
 target_link_libraries(passwords-vault
-    PUBLIC passwords-model
+    PUBLIC passwords-model passwords-kdbx
     PRIVATE PkgConfig::BOTAN
 )
 target_compile_options(passwords-vault PRIVATE -Wall -Wextra)

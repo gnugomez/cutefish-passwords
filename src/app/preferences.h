@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "base/settings.h"
+#include "base/signal.h"
+
+#include <string>
+#include <vector>
+
+// The application's settings file. It never holds a password, a key or a
+// key file's contents: for the key file only its path is remembered, per
+// database, so the unlock view can offer it again.
+namespace passwords::app {
+
+class Preferences
+{
+public:
+    static constexpr int kDefaultAutoLockMinutes = 5;
+    static constexpr int kDefaultClipboardClearSeconds = 30;
+
+    // Reads the file at `path`; a missing one gives the defaults.
+    explicit Preferences(std::string path);
+    ~Preferences();
+
+    Preferences(const Preferences&) = delete;
+    Preferences& operator=(const Preferences&) = delete;
+
+    // Empty when none was chosen.
+    std::string databasePath() const;
+    void setDatabasePath(const std::string& path);
+
+    // 0 never locks on inactivity.
+    int autoLockMinutes() const;
+    void setAutoLockMinutes(int minutes);
+
+    // Lock when the screen locks and before the machine sleeps.
+    bool lockOnScreenLock() const;
+    void setLockOnScreenLock(bool enabled);
+
+    // 0 never clears.
+    int clipboardClearSeconds() const;
+    void setClipboardClearSeconds(int seconds);
+
+    bool showInMenuBar() const;
+    void setShowInMenuBar(bool show);
+
+    // The user interface's own identifier of the sidebar item last
+    // selected; empty when none.
+    std::string lastSidebarItem() const;
+    void setLastSidebarItem(const std::string& item);
+
+    // In logical pixels, left to right; empty for the defaults.
+    std::vector<int> columnWidths() const;
+    void setColumnWidths(const std::vector<int>& widths);
+
+    // The key file last used with the database at `databasePath`; empty
+    // for none. An empty `keyFilePath` forgets it.
+    std::string keyFilePath(const std::string& databasePath) const;
+    void setKeyFilePath(const std::string& databasePath, const std::string& keyFilePath);
+
+    // After any setter changed a value; the file is written by then.
+    cutefish::base::Signal<> changed;
+
+private:
+    void store(const std::string& key, const std::string& value);
+    void storeInt(const std::string& key, int value);
+    void storeBool(const std::string& key, bool value);
+
+    cutefish::base::Settings m_settings;
+};
+
+} // namespace passwords::app
