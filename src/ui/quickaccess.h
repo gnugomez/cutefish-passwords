@@ -62,6 +62,12 @@ public:
     cutefish::ui::Menu* menu() const { return m_menu.get(); }
     void openMenu();
 
+    // Before each opening, also of one already open, while the content can
+    // still change without being seen.
+    cutefish::base::Signal<> aboutToOpen;
+    // Once the popup, or the window standing in for it, shows.
+    cutefish::base::Signal<> opened;
+
     // The item's menu.
     cutefish::base::Signal<> openApplicationRequested;
     cutefish::base::Signal<> lockRequested;

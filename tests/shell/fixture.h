@@ -1,0 +1,134 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "sample.h"
+#include "support.h"
+
+#include "app/preferences.h"
+#include "shell/services.h"
+#include "shell/shell.h"
+#include "ui/passwordswindow.h"
+
+#include "ui/test_driver.h"
+
+#include <gtest/gtest.h>
+
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace passwords::shell::test {
+
+using app::test::FakeClipboard;
+using app::test::FakeTimer;
+using app::test::FakeTimers;
+using app::test::FakeWatches;
+using app::test::ScratchDir;
+
+// Answers each request with the next path queued, or keeps it waiting.
+class FakeFileDialogs final : public FileDialogs
+{
+public:
+    void choose(const Request& request, std::function<void(std::optional<std::string> path)> done) override
+    {
+        requests.push_back(request);
+        if (answers.empty()) {
+            pending = std::move(done);
+            return;
+        }
+        std::optional<std::string> answer = answers.front();
+        answers.pop_front();
+        done(std::move(answer));
+    }
+
+    std::deque<std::optional<std::string>> answers;
+    std::vector<Request> requests;
+    std::function<void(std::optional<std::string>)> pending;
+};
+
+class FakeUrlOpener final : public UrlOpener
+{
+public:
+    void open(const std::string& url) override { opened.push_back(url); }
+
+    std::vector<std::string> opened;
+};
+
+// The whole application around a real session on files in a scratch
+// directory: fake timers, file notifications, clipboard, file dialogs and
+// browser, and the preferences in the scratch directory too.
+class ShellTest : public testing::Test
+{
+protected:
+    ShellTest();
+    ~ShellTest() override;
+
+    static constexpr const char* kPassword = "correct horse";
+
+    // Writes a database with a group "Work" holding "Mail", a group "Home"
+    // holding "Bank" (with a one-time password and the tag "money") and
+    // "Chat" at the root.
+    void writeSampleDatabase(const std::string& path);
+    void writeDatabase(const std::string& path, const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups);
+    // Makes the shell (and its window, shown) over the preferences as they are.
+    void start();
+    // The sample database chosen, unlocked through the window.
+    void startUnlocked();
+    // Types the password into the unlock view and waits for the outcome.
+    void unlockWith(const std::string& password);
+    bool waitForState(app::State state);
+    // Fires the session's save timer and waits for the save to end.
+    void saveNow();
+    std::optional<model::Database> readBack(const std::string& password = kPassword) const;
+
+    ui::PasswordsWindow& window() { return *shell->window(); }
+    cutefish::ui::TestDriver& driver();
+    // A driver for the window kept over the main one, such as a dialog.
+    std::unique_ptr<cutefish::ui::TestDriver> dialogDriver();
+    // Answers the open alert by its button's text.
+    void answerAlert(const std::string& button);
+    // The row titles the list shows.
+    std::vector<std::string> listedTitles();
+    model::Uuid uuidOf(const std::string& title);
+    void selectTitle(const std::string& title);
+    // The pointer over the view, as a row's actions show only then, and a
+    // click on its action.
+    bool clickInRow(const std::string& row, const std::string& action);
+    // The ticker: the newest timer the window's controllers made.
+    FakeTimer* ticker();
+
+    FakeTimer& saveTimer() { return sessionTimers.at(0); }
+    FakeTimer& reloadTimer() { return sessionTimers.at(1); }
+    FakeTimer& idleTimer() { return sessionTimers.at(2); }
+    FakeTimer& clipboardTimer() { return clipboardTimers.at(0); }
+
+    cutefish::base::ThreadPool pool{1};
+    ScratchDir scratch;
+    FakeTimers sessionTimers;
+    FakeTimers clipboardTimers;
+    FakeTimers uiTimers;
+    FakeWatches watches;
+    app::SystemEvents systemEvents;
+    model::Time now = 1'800'000'000;
+    FakeClipboard clipboard;
+    FakeFileDialogs files;
+    FakeUrlOpener urls;
+    std::string databasePath;
+    std::string preferencesPath;
+    std::unique_ptr<app::ClipboardGuard> guard;
+    std::unique_ptr<app::Preferences> preferences;
+    std::unique_ptr<app::Session> session;
+    std::unique_ptr<Services> services;
+    std::unique_ptr<Shell> shell;
+    int exits = 0;
+
+private:
+    std::unique_ptr<cutefish::ui::TestDriver> m_driver;
+    ui::PasswordsWindow* m_driven = nullptr;
+};
+
+} // namespace passwords::shell::test

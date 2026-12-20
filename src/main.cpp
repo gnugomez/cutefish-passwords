@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "app/clipboard_guard.h"
+#include "app/preferences.h"
+#include "app/service.h"
+#include "app/session.h"
+#include "app/system_events.h"
+#include "app/toolkit_clipboard.h"
+#include "shell/desktopservices.h"
+#include "shell/services.h"
+#include "shell/shell.h"
+
+#include "base/command_line.h"
+#include "base/dbus.h"
+#include "base/event_loop.h"
+#include "base/i18n.h"
+#include "base/paths.h"
+#include "base/thread_pool.h"
+#include "ui/application.h"
+#include "ui/status_item.h"
+
+#include <csignal>
+#include <cstdio>
+#include <filesystem>
+#include <sys/epoll.h>
+#include <sys/signalfd.h>
+#include <unistd.h>
+
+using namespace cutefish;
+using namespace passwords;
+
+// The application's themed icon: a padlock, as the theme has no other
+// icon for keeping secrets.
+static constexpr const char* kIcon = "system-lock-screen";
+
+int main(int argc, char** argv)
+{
+    base::CommandLineParser parser;
+    parser.setApplicationDescription("Cutefish Passwords");
+    parser.setApplicationVersion(PASSWORDS_VERSION);
+    parser.addHelpOption();
+    parser.addVersionOption();
+    parser.addOption(base::CommandLineOption("quick", "Open the quick access popup instead of the window."));
+    parser.addOption(base::CommandLineOption(
+        "config", "Use this settings file instead of the user's, as an instance of its own.", "file"));
+    parser.process(argc, argv);
+
+    // Termination becomes a quit through the session, which writes what is
+    // left first; blocked before any thread starts, so every thread has it
+    // blocked and the descriptor alone receives it.
+    sigset_t terminate;
+    sigemptyset(&terminate);
+    sigaddset(&terminate, SIGTERM);
+    sigaddset(&terminate, SIGINT);
+    sigaddset(&terminate, SIGHUP);
+    pthread_sigmask(SIG_BLOCK, &terminate, nullptr);
+
+    cutefish::ui::Application application(argc, argv);
+    application.setApplicationId("cutefish-passwords");
+    i18n::setDomain("cutefish-passwords");
+
+    std::string configPath;
+    if (parser.isSet("config"))
+        configPath = std::filesystem::absolute(parser.value("config")).lexically_normal().string();
+    const std::string serviceName = shell::instanceServiceName(configPath);
+    const bool quick = parser.isSet("quick");
+
+    base::dbus::Connection* bus = application.sessionBus();
+    app::Service service(serviceName);
+    if (bus && service.publish(bus) && !service.claim()) {
+        const app::Request request = quick ? app::Request::QuickAccess : app::Request::Activate;
+        if (app::handOffToRunningInstance(bus, request, application.arguments(), application.takeActivationToken(),
+                                          std::chrono::seconds(3), serviceName))
+            return 0;
+        std::fprintf(stderr, "cutefish-passwords: %s is taken but does not answer; running anyway\n",
+                     serviceName.c_str());
+    }
+
+    app::Preferences preferences(configPath.empty() ? base::paths::cutefishConfig("passwords") : configPath);
+    app::BusSystemEvents systemEvents(bus, base::dbus::Connection::system(&application.loop()));
+    app::SessionEnvironment environment;
+    environment.pool = &base::ThreadPool::global();
+    environment.systemEvents = &systemEvents;
+    app::Session session(std::move(environment));
+    app::ToolkitClipboard clipboard;
+    app::ClipboardGuard guard(clipboard, app::loopTimers());
+    shell::PortalFileDialogs files;
+    shell::DesktopUrlOpener urls;
+    shell::Services services{session, preferences, guard, files, urls, app::systemClock(), app::loopTimers()};
+
+    shell::ShellOptions options;
+    options.statusItems = cutefish::ui::StatusItem::isSupported();
+    options.restoresSize = true;
+    options.iconSource = kIcon;
+    options.exit = [&application] { application.quit(); };
+    shell::Shell shell(services, std::move(options));
+
+    auto activate = service.activateRequested.connect([&shell](const std::string& token) { shell.activate(token); });
+    auto showQuick =
+        service.quickAccessRequested.connect([&shell](const std::string& token) { shell.showQuickAccess(token); });
+    auto lock = service.lockRequested.connect([&shell] { shell.lock(); });
+    auto quit = service.quitRequested.connect([&shell] { shell.quit(); });
+
+    const int signals = signalfd(-1, &terminate, SFD_CLOEXEC | SFD_NONBLOCK);
+    int signalWatch = 0;
+    if (signals >= 0) {
+        signalWatch = application.loop().watch(signals, EPOLLIN, [signals, &shell](uint32_t) {
+            signalfd_siginfo info;
+            while (read(signals, &info, sizeof info) == sizeof info) {
+            }
+            shell.quit();
+        });
+    }
+
+    const std::string token = application.takeActivationToken();
+    if (quick)
+        shell.showQuickAccess(token);
+    else
+        shell.activate(token);
+    const int code = application.run();
+
+    if (signals >= 0) {
+        application.loop().unwatch(signalWatch);
+        close(signals);
+    }
+    return code;
+}

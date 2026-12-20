@@ -331,6 +331,20 @@ void PasswordsWindow::copyVerificationCode()
         entryDetail().copyVerificationCodeRequested.emit();
 }
 
+void PasswordsWindow::quit()
+{
+    if (quitRequested.isEmpty())
+        Application::instance()->quit();
+    else
+        quitRequested.emit();
+}
+
+void PasswordsWindow::setIconSource(std::string source)
+{
+    m_iconSource = std::move(source);
+    m_about.reset();
+}
+
 void PasswordsWindow::bindShortcuts()
 {
     const auto browsing = [this] { return m_content == Content::Browser; };
@@ -352,7 +366,7 @@ void PasswordsWindow::bindShortcuts()
             entryEditor().save();
     });
     m_window.addShortcut(ControlModifier, ',', [this] { preferencesRequested.emit(); });
-    m_window.addShortcut(ControlModifier, key::letter('q'), [] { Application::instance()->quit(); });
+    m_window.addShortcut(ControlModifier, key::letter('q'), [this] { quit(); });
 }
 
 void PasswordsWindow::buildMainMenu()
@@ -371,8 +385,8 @@ void PasswordsWindow::buildMainMenu()
     application->addSeparator();
     application->addItem(tr("Hide Passwords"), [this] { m_window.hideApplication(); });
     application->addSeparator();
-    const size_t quit = application->addItem(tr("Quit Passwords"), [] { Application::instance()->quit(); });
-    application->setItemKeyEquivalent(quit, "q", ctrl);
+    const size_t quitItem = application->addItem(tr("Quit Passwords"), [this] { quit(); });
+    application->setItemKeyEquivalent(quitItem, "q", ctrl);
 
     Menu* file = m_mainMenu->addSubmenu(tr("File"));
     const size_t newEntry = file->addItem(tr("New Entry"), [this] { newEntryRequested.emit(); });
@@ -447,7 +461,7 @@ void PasswordsWindow::openAbout()
         m_about = std::make_unique<AboutDialog>(&m_window);
         m_about->setName(tr("Passwords"));
         m_about->setDescription(tr("Keeps your passwords in an encrypted file that belongs to you."));
-        m_about->setIconSource("cutefish-passwords");
+        m_about->setIconSource(m_iconSource);
     }
     m_about->show();
 }

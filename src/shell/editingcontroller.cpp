@@ -1,0 +1,223 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "shell/editingcontroller.h"
+
+#include "shell/browsercontroller.h"
+#include "shell/services.h"
+#include "shell/texts.h"
+
+#include "app/clipboard_guard.h"
+#include "ui/browserview.h"
+#include "ui/entryeditor.h"
+#include "ui/generatorview.h"
+#include "ui/passwordswindow.h"
+#include "vault/generator.h"
+#include "vault/search.h"
+#include "vault/totp.h"
+
+#include "base/i18n.h"
+#include "ui/toast.h"
+
+#include <algorithm>
+
+using cutefish::i18n::tr;
+
+namespace passwords::shell {
+
+static std::string withoutSpaces(const std::string& text)
+{
+    std::string result;
+    for (char c : text) {
+        if (c != ' ' && c != '\t' && c != '-')
+            result.push_back(c);
+    }
+    return result;
+}
+
+static std::optional<std::string> bareSecret(const std::string& text)
+{
+    const std::string compact = withoutSpaces(text);
+    if (compact.empty())
+        return std::nullopt;
+    std::optional<std::string> secret = vault::base32Decode(compact);
+    if (!secret || secret->empty())
+        return std::nullopt;
+    return secret;
+}
+
+bool isValidOtpText(const std::string& text)
+{
+    if (text.empty())
+        return true;
+    return vault::parseOtpAuthUri(text).has_value() || bareSecret(text).has_value();
+}
+
+std::string otpUriFor(const std::string& text, const std::string& title)
+{
+    if (vault::parseOtpAuthUri(text))
+        return text;
+    const std::optional<std::string> secret = bareSecret(text);
+    if (!secret)
+        return text;
+    vault::TotpConfig config;
+    config.secret = *secret;
+    config.account = title;
+    return vault::toOtpAuthUri(config);
+}
+
+model::Entry newEntryDraft()
+{
+    model::Entry entry;
+    entry.setValue(model::fields::Title, {});
+    entry.setValue(model::fields::UserName, {});
+    entry.setValue(model::fields::Password, {}, true);
+    entry.setValue(model::fields::Url, {});
+    entry.setValue(model::fields::Notes, {});
+    return entry;
+}
+
+static vault::GeneratorOptions generatorOptions(const ui::GeneratorViewOptions& options)
+{
+    vault::GeneratorOptions result;
+    result.length = options.length;
+    result.upper = options.upperCase;
+    result.lower = options.lowerCase;
+    result.digits = options.digits;
+    result.symbols = options.symbols;
+    result.excludeAmbiguous = options.avoidLookAlike;
+    return result;
+}
+
+EditingController::EditingController(ui::PasswordsWindow& window, Services& services, BrowserController& browser)
+    : m_window(window)
+    , m_services(services)
+    , m_browser(browser)
+{
+    m_subscriptions.push_back(m_window.newEntryRequested.connect([this] { newEntry(); }));
+    m_subscriptions.push_back(m_browser.editRequested.connect([this](model::Uuid uuid) { editEntry(uuid); }));
+
+    ui::EntryEditor& editor = m_window.entryEditor();
+    m_subscriptions.push_back(editor.saveRequested.connect([this](ui::EntryEditData data) { save(data); }));
+    m_subscriptions.push_back(editor.cancelRequested.connect([this] { m_window.browserView().endEditing(); }));
+    m_subscriptions.push_back(editor.otpTextChanged.connect(
+        [this](std::string text) { m_window.entryEditor().setOtpValid(isValidOtpText(text)); }));
+
+    ui::GeneratorView& generator = m_window.generator().view();
+    m_options = generator.options();
+    m_subscriptions.push_back(generator.regenerateRequested.connect([this] { generate(); }));
+    m_subscriptions.push_back(generator.optionsChanged.connect([this](ui::GeneratorViewOptions options) {
+        m_options = options;
+        generate();
+    }));
+    m_subscriptions.push_back(generator.copyRequested.connect([this](std::string password) {
+        if (password.empty())
+            return;
+        m_services.clipboard.copySecret(std::move(password));
+        m_window.toast().show(
+            copiedText(model::fields::Password, true, m_services.clipboard.clearAfterSeconds()));
+    }));
+
+    m_subscriptions.push_back(
+        m_services.session.stateChanged.connect([this](app::State state) { stateChanged(state); }));
+}
+
+EditingController::~EditingController() = default;
+
+void EditingController::stateChanged(app::State state)
+{
+    if (state == app::State::Unlocked)
+        return;
+    m_window.browserView().endEditing();
+    m_window.entryEditor().setData({});
+    m_window.generator().close();
+    m_window.generator().view().setPassword({}, 0, 0);
+}
+
+void EditingController::generate()
+{
+    const vault::GeneratorOptions options = generatorOptions(m_options);
+    std::string password = vault::generatePassword(options);
+    const int level = int(vault::estimateStrength(password));
+    m_window.generator().view().setPassword(std::move(password), level, vault::entropyBits(options));
+}
+
+void EditingController::newEntry()
+{
+    if (m_services.session.state() != app::State::Unlocked)
+        return;
+    if (m_window.browserView().isEditing()) {
+        m_window.entryEditor().requestCancel([this] {
+            m_window.browserView().endEditing();
+            newEntry();
+        });
+        return;
+    }
+    ui::EntryEditData data;
+    data.group = m_browser.groupForNewEntry();
+    data.groups = ui::editGroups(m_services.session.database());
+    m_window.browserView().beginEditing(std::move(data), true);
+}
+
+void EditingController::editEntry(const model::Uuid& uuid)
+{
+    if (m_services.session.state() != app::State::Unlocked)
+        return;
+    if (m_window.browserView().isEditing()) {
+        m_window.entryEditor().requestCancel([this, uuid] {
+            m_window.browserView().endEditing();
+            editEntry(uuid);
+        });
+        return;
+    }
+    const model::Database& database = m_services.session.database();
+    const vault::ConstEntryLocation location = vault::findEntry(database, uuid);
+    if (!location || !location.parent || m_services.session.isInRecycleBin(uuid))
+        return;
+    m_browser.selectEntry(uuid);
+    m_window.browserView().beginEditing(
+        ui::entryEditData(*location.item, location.parent->uuid, ui::editGroups(database)));
+}
+
+void EditingController::save(const ui::EntryEditData& data)
+{
+    app::Session& session = m_services.session;
+    if (session.state() != app::State::Unlocked)
+        return;
+    ui::EntryEditor& editor = m_window.entryEditor();
+    if (!isValidOtpText(data.otp)) {
+        editor.setOtpValid(false);
+        return;
+    }
+    ui::EntryEditData edited = data;
+    if (!data.otp.empty() && data.otp != editor.original().otp)
+        edited.otp = otpUriFor(data.otp, data.title);
+
+    if (data.uuid.isNull()) {
+        const model::Uuid group = data.group.isNull() ? m_browser.groupForNewEntry() : data.group;
+        const std::optional<model::Uuid> added = session.addEntry(group, ui::applyEntryEdit(edited, newEntryDraft()));
+        if (!added) {
+            m_window.toast().show(tr("The entry can’t be added: its group is gone."));
+            return;
+        }
+        m_window.browserView().endEditing();
+        m_browser.selectEntry(*added);
+        return;
+    }
+
+    const model::Entry* entry = session.findEntry(data.uuid);
+    if (!entry) {
+        m_window.browserView().endEditing();
+        m_window.toast().show(tr("The entry was deleted elsewhere, so the changes can’t be saved."));
+        return;
+    }
+    const model::Uuid uuid = data.uuid;
+    session.updateEntry(uuid, ui::applyEntryEdit(edited, *entry));
+    const vault::ConstEntryLocation location = vault::findEntry(session.database(), uuid);
+    if (location && location.parent && !data.group.isNull() && location.parent->uuid != data.group)
+        session.moveEntry(uuid, data.group);
+    m_window.browserView().endEditing();
+    m_browser.selectEntry(uuid);
+}
+
+} // namespace passwords::shell

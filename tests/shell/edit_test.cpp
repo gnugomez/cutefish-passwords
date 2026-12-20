@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "fixture.h"
+
+#include "shell/editingcontroller.h"
+#include "ui/browserview.h"
+#include "ui/entrydetail.h"
+#include "ui/entryeditor.h"
+#include "ui/entrylist.h"
+#include "ui/generatorview.h"
+#include "ui/sidebar.h"
+#include "ui/sidebaritems.h"
+#include "vault/search.h"
+#include "vault/totp.h"
+
+#include "ui/keys.h"
+#include "ui/menu.h"
+#include "ui/window.h"
+
+using namespace passwords;
+using namespace passwords::shell;
+using namespace passwords::shell::test;
+using cutefish::ui::ControlModifier;
+namespace key = cutefish::ui::key;
+
+namespace {
+
+const model::Entry* entryTitled(const model::Database& database, const std::string& title)
+{
+    const model::Entry* found = nullptr;
+    vault::forEachEntry(database, [&](const model::Entry& entry, auto) {
+        if (entry.value(model::fields::Title) == title)
+            found = &entry;
+    });
+    return found;
+}
+
+} // namespace
+
+struct EditTest : ShellTest
+{
+    void retype(const std::string& name, const std::string& text)
+    {
+        driver().focus(name);
+        driver().typeKey(key::letter('a'), ControlModifier);
+        if (text.empty())
+            driver().typeKey(key::BackSpace);
+        else
+            driver().typeText(text);
+    }
+
+    bool editing() { return window().browserView().isEditing(); }
+};
+
+TEST_F(EditTest, NewEntryIsSavedToTheFileWithEveryStandardField)
+{
+    startUnlocked();
+    window().sidebar().selectByUser(ui::groupItemId(session->database().root.groups[0].uuid));
+    driver().click("header:add");
+    ASSERT_TRUE(editing());
+    EXPECT_TRUE(window().entryEditor().isNew());
+    retype("editor:input:Title", "Forum");
+    retype("editor:input:Password", "forum secret");
+    retype("editor:input:otp", "JBSW Y3DP EHPK 3PXP");
+    EXPECT_FALSE(driver().shows("editor:otpProblem"));
+    driver().click("editor:save");
+    EXPECT_FALSE(editing());
+    EXPECT_EQ(window().entryDetail().entry()->title, "Forum");
+    EXPECT_EQ(window().entryList().selected(), uuidOf("Forum"));
+
+    saveNow();
+    const std::optional<model::Database> onDisk = readBack();
+    ASSERT_TRUE(onDisk);
+    const model::Entry* forum = entryTitled(*onDisk, "Forum");
+    ASSERT_NE(forum, nullptr);
+    for (std::string_view key : {model::fields::Title, model::fields::UserName, model::fields::Password,
+                                 model::fields::Url, model::fields::Notes})
+        EXPECT_NE(forum->field(key), nullptr) << key;
+    EXPECT_TRUE(forum->field(model::fields::Password)->isProtected);
+    EXPECT_EQ(forum->value(model::fields::Password), "forum secret");
+    const std::optional<vault::TotpConfig> config = vault::totpConfig(*forum);
+    ASSERT_TRUE(config);
+    EXPECT_EQ(vault::base32Encode(config->secret), "JBSWY3DPEHPK3PXP");
+    // In the group selected when it was made.
+    EXPECT_EQ(vault::findEntry(*onDisk, forum->uuid).parent->name, "Work");
+}
+
+TEST_F(EditTest, AnInvalidOneTimePasswordIsNotSaved)
+{
+    startUnlocked();
+    driver().click("header:add");
+    retype("editor:input:Title", "Odd");
+    retype("editor:input:otp", "not a secret!");
+    EXPECT_TRUE(driver().shows("editor:otpProblem"));
+    driver().click("editor:save");
+    EXPECT_TRUE(editing());
+    EXPECT_EQ(listedTitles().size(), 3u);
+}
+
+TEST_F(EditTest, EditingChangesTheEntryAndMovesIt)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:edit");
+    ASSERT_TRUE(editing());
+    retype("editor:input:UserName", "samantha");
+    ui::EntryEditData data = window().entryEditor().data();
+    data.group = session->database().root.groups[1].uuid;
+    window().entryEditor().saveRequested.emit(data);
+    EXPECT_FALSE(editing());
+    saveNow();
+    const std::optional<model::Database> onDisk = readBack();
+    ASSERT_TRUE(onDisk);
+    const model::Entry* chat = entryTitled(*onDisk, "Chat");
+    ASSERT_NE(chat, nullptr);
+    EXPECT_EQ(chat->value(model::fields::UserName), "samantha");
+    EXPECT_EQ(vault::findEntry(*onDisk, chat->uuid).parent->name, "Home");
+    EXPECT_EQ(chat->history.size(), 1u);
+}
+
+TEST_F(EditTest, LeavingAChangedEditorAsksFirst)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:edit");
+    retype("editor:input:Title", "Chatter");
+    window().entryList().selectByUser(uuidOf("Mail"));
+    ASSERT_NE(driver().dialog(), nullptr);
+    answerAlert("Keep Editing");
+    EXPECT_TRUE(editing());
+    EXPECT_EQ(window().entryList().selected(), uuidOf("Chat"));
+
+    window().entryList().selectByUser(uuidOf("Mail"));
+    answerAlert("Discard");
+    EXPECT_FALSE(editing());
+    EXPECT_EQ(window().entryList().selected(), uuidOf("Mail"));
+    EXPECT_NE(entryTitled(session->database(), "Chat"), nullptr);
+    EXPECT_EQ(entryTitled(session->database(), "Chatter"), nullptr);
+    EXPECT_FALSE(saveTimer().isActive());
+}
+
+TEST_F(EditTest, CancelWithoutChangesLeavesAtOnce)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:edit");
+    driver().click("editor:cancel");
+    EXPECT_FALSE(editing());
+    EXPECT_EQ(driver().dialog(), nullptr);
+}
+
+TEST_F(EditTest, LockingLeavesTheEditorAndForgetsTheDraft)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:edit");
+    retype("editor:input:Password", "draft secret");
+    session->lock();
+    driver().layout();
+    EXPECT_FALSE(editing());
+    EXPECT_TRUE(window().entryEditor().data().password.empty());
+    EXPECT_TRUE(window().entryList().rows().empty());
+    EXPECT_TRUE(window().sidebar().items().empty());
+}
+
+TEST_F(EditTest, TheGeneratorFillsTheEditor)
+{
+    startUnlocked();
+    driver().click("header:add");
+    driver().click("editor:generate");
+    ASSERT_TRUE(window().generator().isOpen());
+    ui::GeneratorView& generator = window().generator().view();
+    EXPECT_EQ(generator.password().size(), 20u);
+    ui::GeneratorViewOptions options = generator.options();
+    options.length = 32;
+    options.symbols = false;
+    generator.optionsChanged.emit(options);
+    EXPECT_EQ(generator.password().size(), 32u);
+    EXPECT_EQ(generator.password().find_first_of("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"), std::string::npos);
+    EXPECT_EQ(generator.strengthLevel(), 3);
+    const std::string password = generator.password();
+    generator.usePasswordRequested.emit(password);
+    EXPECT_EQ(window().entryEditor().data().password, password);
+}
+
+TEST_F(EditTest, RecycleThenPutBackThenDeletePermanently)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:delete");
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Bank", "Mail"}));
+    EXPECT_TRUE(driver().showsText("Moved to Recently Deleted."));
+
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
+    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Chat"});
+    window().entryList().contextMenuRequested.emit(uuidOf("Chat"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Put Back"));
+    EXPECT_TRUE(listedTitles().empty());
+
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));
+    EXPECT_EQ(listedTitles().size(), 3u);
+    selectTitle("Mail");
+    driver().click("detail:delete");
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
+    selectTitle("Mail");
+    driver().click("detail:delete");
+    answerAlert("Cancel");
+    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Mail"});
+    driver().click("detail:delete");
+    answerAlert("Delete");
+    EXPECT_TRUE(listedTitles().empty());
+
+    saveNow();
+    const std::optional<model::Database> onDisk = readBack();
+    ASSERT_TRUE(onDisk);
+    EXPECT_EQ(entryTitled(*onDisk, "Mail"), nullptr);
+    EXPECT_NE(entryTitled(*onDisk, "Chat"), nullptr);
+    EXPECT_FALSE(vault::isInRecycleBin(*onDisk, entryTitled(*onDisk, "Chat")->uuid));
+}
+
+TEST_F(EditTest, EmptyingRecentlyDeletedAsksFirst)
+{
+    startUnlocked();
+    for (const char* title : {"Chat", "Bank"}) {
+        selectTitle(title);
+        driver().click("detail:delete");
+    }
+    window().sidebar().contextMenuRequested.emit(std::string(ui::sidebar_ids::RecentlyDeleted), {40, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Empty Recently Deleted…"));
+    answerAlert("Empty");
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
+    EXPECT_TRUE(listedTitles().empty());
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));
+    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Mail"});
+}
+
+TEST_F(EditTest, GroupsAreMadeRenamedAndDeleted)
+{
+    startUnlocked();
+    const std::string work = ui::groupItemId(session->database().root.groups[0].uuid);
+    window().sidebar().contextMenuRequested.emit(work, {40, 200});
+    ASSERT_TRUE(driver().choosePopupItem("New Group…"));
+    {
+        std::unique_ptr<cutefish::ui::TestDriver> dialog = dialogDriver();
+        ASSERT_NE(dialog, nullptr);
+        dialog->focus("group:name");
+        dialog->typeText("Projects");
+        dialog->click("group:accept");
+    }
+    cutefish::ui::TestDriver::waitFor([this] { return driver().dialog() == nullptr; });
+    const model::Group& created = session->database().root.groups[0].groups.at(0);
+    EXPECT_EQ(created.name, "Projects");
+    EXPECT_EQ(window().sidebar().current(), ui::groupItemId(created.uuid));
+
+    const std::string projects = ui::groupItemId(created.uuid);
+    window().sidebar().contextMenuRequested.emit(projects, {40, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Rename…"));
+    {
+        std::unique_ptr<cutefish::ui::TestDriver> dialog = dialogDriver();
+        ASSERT_NE(dialog, nullptr);
+        dialog->focus("group:name");
+        dialog->typeKey(key::letter('a'), ControlModifier);
+        dialog->typeText("Clients");
+        dialog->typeKey(key::Return);
+    }
+    cutefish::ui::TestDriver::waitFor([this] { return driver().dialog() == nullptr; });
+    EXPECT_EQ(session->database().root.groups[0].groups.at(0).name, "Clients");
+
+    window().sidebar().contextMenuRequested.emit(work, {40, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Delete…"));
+    answerAlert("Delete");
+    EXPECT_EQ(window().sidebar().current(), std::string(ui::sidebar_ids::AllItems));
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Bank", "Chat"}));
+    saveNow();
+    const std::optional<model::Database> onDisk = readBack();
+    ASSERT_TRUE(onDisk);
+    EXPECT_TRUE(vault::isInRecycleBin(*onDisk, entryTitled(*onDisk, "Mail")->uuid));
+}
+
+TEST(EditingLogic, OneTimePasswordText)
+{
+    EXPECT_TRUE(isValidOtpText(""));
+    EXPECT_TRUE(isValidOtpText("otpauth://totp/A?secret=JBSWY3DPEHPK3PXP"));
+    EXPECT_TRUE(isValidOtpText("jbsw y3dp ehpk 3pxp"));
+    EXPECT_FALSE(isValidOtpText("not a secret!"));
+    EXPECT_FALSE(isValidOtpText("otpauth://hotp/A?secret=JBSWY3DPEHPK3PXP&counter=1"));
+
+    const std::string uri = otpUriFor("JBSW Y3DP EHPK 3PXP", "Site");
+    const std::optional<vault::TotpConfig> config = vault::parseOtpAuthUri(uri);
+    ASSERT_TRUE(config);
+    EXPECT_EQ(vault::base32Encode(config->secret), "JBSWY3DPEHPK3PXP");
+    EXPECT_EQ(config->account, "Site");
+    EXPECT_EQ(otpUriFor("otpauth://totp/A?secret=JBSWY3DPEHPK3PXP", "x"), "otpauth://totp/A?secret=JBSWY3DPEHPK3PXP");
+}
+
+TEST(EditingLogic, NewEntriesHaveTheStandardFields)
+{
+    const model::Entry entry = newEntryDraft();
+    ASSERT_EQ(entry.strings.size(), 5u);
+    EXPECT_TRUE(entry.field(model::fields::Password)->isProtected);
+    EXPECT_FALSE(entry.field(model::fields::Title)->isProtected);
+}

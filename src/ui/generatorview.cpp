@@ -30,53 +30,18 @@ namespace passwords::ui {
 // The popup's content keeps a dialog's padding from its edges.
 static constexpr double kPadding = 16;
 static constexpr double kBoxPadding = 10;
-static constexpr double kBarHeight = 4;
+static constexpr double kBarHeight = StrengthBar::kHeight;
 static constexpr double kBarGap = 10;
 static constexpr double kStrengthGap = 6;
 static constexpr double kRowsGap = 8;
 static constexpr double kButtonsGap = 12;
 static constexpr double kControlRowHeight = 52;
-static constexpr int kLevels = 4;
+static constexpr int kLevels = StrengthBar::kLevels;
 
 static double smallFontSize()
 {
     return std::max(1.0, Theme::current().fontSize() - 1);
 }
-
-// How strong the password is: a track filled a quarter per level, in the
-// level's colour.
-class StrengthBar : public View
-{
-public:
-    void setLevel(int level, bool empty)
-    {
-        m_level = std::clamp(level, 0, kLevels - 1);
-        m_empty = empty;
-        requestPaint();
-    }
-
-    SizeF sizeHint() const override { return {0, kBarHeight}; }
-
-protected:
-    void paint(Painter& painter) override
-    {
-        const RectF rect = localRect();
-        const RoundedShape shape{rect.height / 2, 0, Corners::Circular};
-        painter.drawRoundedRect(rect, shape, color(PasswordsColor::CountdownTrack));
-        if (m_empty)
-            return;
-        static constexpr PasswordsColor colors[kLevels] = {
-            PasswordsColor::StrengthWeak, PasswordsColor::StrengthFair, PasswordsColor::StrengthGood,
-            PasswordsColor::StrengthStrong,
-        };
-        const double fill = snap(rect.width * (m_level + 1) / kLevels, painter.scale());
-        painter.drawRoundedRect({0, 0, fill, rect.height}, shape, color(colors[m_level]));
-    }
-
-private:
-    int m_level = 0;
-    bool m_empty = true;
-};
 
 // "Length", the slider, and the length it is at.
 class GeneratorView::LengthRow : public CardRow
@@ -250,25 +215,11 @@ void GeneratorView::updateControls()
     m_length->requestLayout();
 }
 
-static std::string levelText(int level)
-{
-    switch (level) {
-    case 0:
-        return tr("Weak");
-    case 1:
-        return tr("Fair");
-    case 2:
-        return tr("Good");
-    default:
-        return tr("Strong");
-    }
-}
-
 void GeneratorView::retranslate()
 {
     const bool empty = m_password.empty();
     m_strength->setLevel(m_level, empty);
-    m_strengthLabel->setText(empty ? std::string() : levelText(m_level));
+    m_strengthLabel->setText(empty ? std::string() : strengthLevelText(m_level));
     m_entropyLabel->setText(empty ? std::string()
                                   : format(tr("{bits} bits"), {{"bits", std::to_string(int(std::lround(m_entropy)))}}));
     m_regenerate->setToolTip(tr("New Password"));

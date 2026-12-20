@@ -5,8 +5,10 @@
 
 #include <botan/hash.h>
 
+#include <algorithm>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace passwords::vault::detail {
 
@@ -101,7 +103,43 @@ private:
 
 } // namespace
 
-static void addEntryState(Hasher& hasher, const model::Entry& entry)
+static bool isStandardField(std::string_view key)
+{
+    return key == model::fields::Title || key == model::fields::UserName || key == model::fields::Password
+        || key == model::fields::Url || key == model::fields::Notes;
+}
+
+// Programs differ in the order they write fields in and in whether they
+// write empty standard fields, neither of which makes another state.
+static void addCanonicalStrings(Hasher& hasher, const model::Entry& entry)
+{
+    std::vector<const model::StringField*> fields;
+    for (const model::StringField& field : entry.strings) {
+        if (field.value.empty() && isStandardField(field.key))
+            continue;
+        fields.push_back(&field);
+    }
+    std::sort(fields.begin(), fields.end(),
+              [](const model::StringField* a, const model::StringField* b) { return a->key < b->key; });
+    hasher.add(int64_t(fields.size()));
+    for (const model::StringField* field : fields) {
+        hasher.add(field->key);
+        hasher.add(field->value);
+        hasher.add(field->isProtected);
+    }
+}
+
+static void addExactStrings(Hasher& hasher, const model::Entry& entry)
+{
+    hasher.add(int64_t(entry.strings.size()));
+    for (const model::StringField& field : entry.strings) {
+        hasher.add(field.key);
+        hasher.add(field.value);
+        hasher.add(field.isProtected);
+    }
+}
+
+static void addEntryState(Hasher& hasher, const model::Entry& entry, bool exactStrings)
 {
     hasher.add(entry.uuid);
     hasher.add(int64_t(entry.iconId));
@@ -116,12 +154,10 @@ static void addEntryState(Hasher& hasher, const model::Entry& entry)
     hasher.add(int64_t(entry.times.expiry));
     hasher.add(entry.times.expires);
 
-    hasher.add(int64_t(entry.strings.size()));
-    for (const model::StringField& field : entry.strings) {
-        hasher.add(field.key);
-        hasher.add(field.value);
-        hasher.add(field.isProtected);
-    }
+    if (exactStrings)
+        addExactStrings(hasher, entry);
+    else
+        addCanonicalStrings(hasher, entry);
     hasher.add(int64_t(entry.attachments.size()));
     for (const model::Attachment& attachment : entry.attachments) {
         hasher.add(attachment.name);
@@ -145,14 +181,21 @@ static void addEntryState(Hasher& hasher, const model::Entry& entry)
 Digest entryStateDigest(const model::Entry& entry)
 {
     Hasher hasher;
-    addEntryState(hasher, entry);
+    addEntryState(hasher, entry, false);
+    return hasher.finish();
+}
+
+Digest entryExactDigest(const model::Entry& entry)
+{
+    Hasher hasher;
+    addEntryState(hasher, entry, true);
     return hasher.finish();
 }
 
 Digest entryFullDigest(const model::Entry& entry)
 {
     Hasher hasher;
-    addEntryState(hasher, entry);
+    addEntryState(hasher, entry, true);
     hasher.add(int64_t(entry.times.lastAccess));
     hasher.add(int64_t(entry.times.usageCount));
     hasher.add(int64_t(entry.times.locationChanged));
