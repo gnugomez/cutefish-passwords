@@ -173,8 +173,8 @@ protected:
         listCount->setColor(ColorId::DisabledText);
         listCount->setGeometry({textX, top + titleHeight, textWidth, countHeight});
 
-        // Edit, or Cancel and Save, before the search field, which gives way
-        // first in a narrow window.
+        // Edit, or Cancel and Save, at the start of the entry pane; the search
+        // field gives way to them first in a narrow window.
         // Whole device pixels wide, so the gaps between them stay whole.
         std::vector<std::pair<HeaderTextButton*, double>> actions;
         double actionsWidth = 0;
@@ -187,16 +187,15 @@ protected:
         }
         const double searchRight = snap(right - metrics::plateGap, scale);
         const double searchLeft =
-            snap(std::max(listRight + metrics::listMargin + actionsWidth, searchRight - metrics::searchMaximumWidth),
+            snap(std::max(listRight + metrics::pagePadding + actionsWidth, searchRight - metrics::searchMaximumWidth),
                  scale);
         search->setGeometry({searchLeft, snap(centre - metrics::searchHeight / 2, scale),
                              std::max(0.0, searchRight - searchLeft), metrics::searchHeight});
-        double x = std::min(searchLeft, searchRight) - metrics::plateGap;
-        for (auto action = actions.rbegin(); action != actions.rend(); ++action) {
-            const auto [button, buttonWidth] = *action;
-            x = snap(x - buttonWidth, scale);
+        // In line with the entry pane's cards.
+        double x = snap(listRight + metrics::pagePadding, scale);
+        for (const auto& [button, buttonWidth] : actions) {
             button->setGeometry({x, plateTop, buttonWidth, plate});
-            x -= metrics::plateGap;
+            x = snap(x + buttonWidth + metrics::plateGap, scale);
         }
     }
 
