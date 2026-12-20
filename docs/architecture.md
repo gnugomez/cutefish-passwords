@@ -30,7 +30,13 @@ Each layer is a static library in `src/<layer>` with tests in
 | `kdbx` | `passwords-kdbx` | model, Botan, Expat, zlib | Bytes to a database and back |
 | `vault` | `passwords-vault` | model, kdbx, Botan | Rules over a database: one-time codes, password generation, search, editing, merging, and the file on disk |
 | `app` | `passwords-app` | vault, toolkit base | The running session: lock state, background work, timers, clipboard, preferences, the D-Bus service |
+| `browser` | `passwords-browser` | app, Botan | The browser extension's protocol over the session, its socket server, and the native messaging host it starts |
 | `ui` | `passwords-ui` | app, toolkit | Views and windows |
+| `shell` | `passwords-shell` | ui, browser | The running application: controllers between the views, the session and the browser server |
+
+`passwords-browser-fields` is a small part of `browser` that only needs
+`model`: which fields hold further websites and passkeys. `ui` uses it to
+show and hide them without depending on the protocol.
 
 `src/main.cpp` wires them. Nothing below `app` knows the event loop, and
 nothing below `ui` knows a view.
@@ -84,7 +90,12 @@ Elements the model has no field for are kept as XML and written back.
   of the standard fields and attachments reset, empty fields and unknown
   XML dropped, and so on. Of two equal states the richer form is kept, the
   local one when neither is richer, so merging a file that is only a
-  rewrite of what is held changes nothing and is not saved back.
+  rewrite of what is held changes nothing and is not saved back. The
+  database's own custom data converges item by item on its timestamp; a
+  difference there alone is no change, as some programs rewrite an item on
+  every save. A group whose placements would form a cycle goes to the root,
+  moved one second after its newest placement, so merging again keeps it
+  there.
 - `vault/storage.h`: reads the file, and saves it by writing a temporary
   file in the same directory, syncing it, keeping the previous version as a
   backup and renaming over the original. The backup goes beside the file,
@@ -112,6 +123,13 @@ Elements the model has no field for are kept as XML and written back.
 - **Lock** drops the database and the key. It happens on request, after
   inactivity, and when the session locks or the machine goes to sleep.
 
+`app::CopyMerger` finds the copies beside the database that may hold edits
+it lacks (the unmerged copies a save writes, and the conflict files of sync
+services), and on the user's word merges them, reading each off the event
+loop with the keys in use; once the database is saved with what they held
+they move to the backup directory. Nothing is deleted, and a copy that
+does not open stays where it is.
+
 `app::ClipboardGuard` copies a secret, marks it as one for clipboard
 managers, and clears it after a time if the clipboard still holds it.
 `app::Preferences` is the settings file. `app::Service` owns
@@ -131,12 +149,32 @@ a database file.
 A status item in the menu bar opens a search popup over the same session;
 `cutefish-passwords --quick` opens the same popup from a keyboard shortcut.
 
+## Browsers
+
+With the Browser Integration setting on, `shell::BrowserIntegration` runs
+`browser::Server` on `<runtime directory>/cutefish-passwords/browser.socket`
+(another settings file given with `--config` gets a socket of its own,
+named by the same hash as its bus name). Each browser found under the home
+directory gets its own switch, which writes or removes the native messaging
+manifest naming `cutefish-passwords-browser-host`; another program's
+manifest is replaced only after the user confirms, and removing ours never
+puts it back. Sites match by registrable domain when the system's public
+suffix list is installed.
+
+The server never releases a secret or changes the database on its own.
+`shell::BrowserPrompter` asks the user in a small window per question
+(pairing, access to a site's logins, saving a login, a new group, saving or
+using a passkey). Each is a new toplevel kept above other windows, because
+the compositor focuses a window as it maps and gives no other way to take
+the focus from the browser; while one waits the menu bar item shows a dot,
+and a press on it brings the oldest back. A question the browser withdraws
+closes its window. When a browser asks for the locked database, the unlock
+form opens in a window of its own unless the main window is in front.
+
 ## Not built yet
 
-- Filling logins in web browsers, through a native-messaging host over the
-  session.
 - Serving the Secret Service API from the database.
-- Passkeys and unlocking with a fingerprint.
+- Unlocking with a fingerprint or a hardware key.
 
 ## Tests
 

@@ -73,6 +73,13 @@ std::unique_ptr<cutefish::ui::ConfirmDialog> emptyRecentlyDeletedConfirmation(cu
 // A group's entries and groups go to Deleted with it.
 std::unique_ptr<cutefish::ui::ConfirmDialog> deleteGroupConfirmation(cutefish::ui::Window* parent,
                                                                      const std::string& name);
+// The entry keeps its other fields; the site no longer accepts this sign-in.
+std::unique_ptr<cutefish::ui::ConfirmDialog> deletePasskeyConfirmation(cutefish::ui::Window* parent,
+                                                                       const std::string& site);
+// Another program's connection to the browser is there: taking it over
+// leaves that program unreachable from the browser.
+std::unique_ptr<cutefish::ui::ConfirmDialog> replaceBrowserConnectionConfirmation(cutefish::ui::Window* parent,
+                                                                                  const std::string& browser);
 
 // What an entry's context menu offers; an action left empty, or a field the
 // entry lacks, leaves its item disabled.
@@ -85,11 +92,17 @@ struct EntryMenuOptions
     // In Deleted: Recover and Delete Permanently in place of Edit and Delete
     // Password, which moves it to Deleted.
     bool inRecentlyDeleted = false;
+    // Add to Favourites, or Remove from Favourites.
+    bool isFavourite = false;
+    // Its recommendations were hidden: Show Security Recommendations.
+    bool recommendationsHidden = false;
 
     std::function<void()> copyUserName;
     std::function<void()> copyPassword;
     std::function<void()> copyVerificationCode;
     std::function<void()> openWebsite;
+    std::function<void()> toggleFavourite;
+    std::function<void()> showRecommendations;
     std::function<void()> edit;
     std::function<void()> moveToRecentlyDeleted;
     std::function<void()> putBack;

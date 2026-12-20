@@ -206,6 +206,24 @@ std::unique_ptr<ConfirmDialog> deleteGroupConfirmation(Window* parent, const std
     return dialog;
 }
 
+std::unique_ptr<ConfirmDialog> deletePasskeyConfirmation(Window* parent, const std::string& site)
+{
+    return destructive(parent, tr("Delete Passkey?"),
+                       format(tr("You won’t be able to sign in to {site} with this passkey. Its account may still "
+                                 "list it until you remove it there."),
+                              {{"site", site}}),
+                       tr("Delete"));
+}
+
+std::unique_ptr<ConfirmDialog> replaceBrowserConnectionConfirmation(Window* parent, const std::string& browser)
+{
+    return destructive(parent, format(tr("Connect {browser} to Passwords?"), {{"browser", browser}}),
+                       format(tr("Another app is connected to the browser extension in {browser}. Connecting "
+                                 "Passwords disconnects that app, and turning this off later does not reconnect it."),
+                              {{"browser", browser}}),
+                       tr("Connect"));
+}
+
 static void addAction(Menu& menu, std::string text, const std::function<void()>& action, bool enabled = true,
                       std::string key = {})
 {
@@ -224,6 +242,13 @@ std::unique_ptr<Menu> entryContextMenu(EntryMenuOptions options)
     menu->addSeparator();
     addAction(*menu, tr("Open Website"), options.openWebsite, options.hasUrl);
     menu->addSeparator();
+    if (!options.inRecentlyDeleted) {
+        addAction(*menu, options.isFavourite ? tr("Remove from Favourites") : tr("Add to Favourites"),
+                  options.toggleFavourite);
+        if (options.recommendationsHidden)
+            addAction(*menu, tr("Show Security Recommendations"), options.showRecommendations);
+        menu->addSeparator();
+    }
     if (options.inRecentlyDeleted) {
         addAction(*menu, tr("Recover"), options.putBack);
         addAction(*menu, tr("Delete Permanently…"), options.deletePermanently);

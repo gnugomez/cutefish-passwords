@@ -10,6 +10,7 @@
 #include "ui/color_provider.h"
 #include "ui/header_backdrop.h"
 #include "ui/keys.h"
+#include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/list_view.h"
 #include "ui/painter.h"
@@ -26,6 +27,9 @@ using cutefish::i18n::tr;
 
 namespace passwords::ui {
 
+// A favourite's star at the end of the title's line.
+static constexpr double kStar = 12;
+
 // One entry: its letter tile, its title and under it the user name or host.
 class EntryListRow : public View
 {
@@ -41,6 +45,8 @@ public:
         m_subtitle = addChild<Label>();
         m_subtitle->setFontSize(Theme::current().fontSize() - 1);
         m_subtitle->setElide(Label::Elide::Right);
+        m_star = addChild<Icon>("favourite-filled", kStar);
+        m_star->setVisible(false);
     }
 
     void bind(size_t index, const EntryRow& row, bool selected)
@@ -52,6 +58,8 @@ public:
         m_subtitle->setText(row.subtitle);
         m_subtitle->setVisible(!row.subtitle.empty());
         m_warning = row.subtitleIsWarning;
+        m_star->setVisible(row.favourite);
+        m_star->setName("entries:favourite:" + std::to_string(index));
         if (selected != m_selected) {
             m_selected = selected;
             requestPaint();
@@ -74,7 +82,9 @@ protected:
 
         const double x = padding + tile + theme.largeSpacing - 2;
         const double width = std::max(0.0, geometry().width - x - padding);
+        const double titleWidth = m_star->isVisible() ? std::max(0.0, width - kStar - theme.smallSpacing) : width;
         m_title->setColor(m_selected ? theme.highlightedText : theme.text);
+        m_star->setColor(m_selected ? ColorRecipe(theme.highlightedText) : ColorRecipe(PasswordsColor::CategoryFavourites));
         if (m_selected)
             m_subtitle->setColor(theme.highlightedText.withAlpha(0.8));
         else
@@ -82,8 +92,10 @@ protected:
         const double titleHeight = std::ceil(m_title->sizeHint().height);
         const double subtitleHeight = m_subtitle->isVisible() ? std::ceil(m_subtitle->sizeHint().height) : 0;
         const double top = snap((height - titleHeight - subtitleHeight) / 2, scale);
-        m_title->setGeometry({x, top, width, titleHeight});
+        m_title->setGeometry({x, top, titleWidth, titleHeight});
         m_subtitle->setGeometry({x, top + titleHeight, width, subtitleHeight});
+        if (m_star->isVisible())
+            m_star->setGeometry({snap(x + width - kStar, scale), snap(top + (titleHeight - kStar) / 2, scale), kStar, kStar});
     }
 
     void paint(Painter& painter) override
@@ -126,6 +138,7 @@ private:
     LetterTile* m_tile;
     Label* m_title;
     Label* m_subtitle;
+    Icon* m_star;
 };
 
 // A list that says when it has measured its rows, the first moment it can

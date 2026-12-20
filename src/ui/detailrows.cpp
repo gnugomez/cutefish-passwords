@@ -336,6 +336,17 @@ RecommendationCard::RecommendationCard(std::string heading, std::string text, st
     m_button = button;
 }
 
+void RecommendationCard::setSecondaryAction(std::string text, std::function<void()> action)
+{
+    if (!m_secondary) {
+        m_secondary = addChild<LinkLabel>();
+        m_secondary->setName("detail:hideRecommendation");
+    }
+    m_secondary->setText(std::move(text));
+    m_secondary->onClicked = std::move(action);
+    requestLayout();
+}
+
 SizeF RecommendationCard::sizeHint() const
 {
     return {0, heightForWidth(0)};
@@ -346,7 +357,8 @@ double RecommendationCard::heightForWidth(double width) const
     const double inner = std::max(1.0, width - 2 * metrics::cardHorizontalPadding);
     const double spacing = Theme::current().mediumSpacing;
     return 2 * metrics::cardVerticalPadding + 24 + spacing + std::ceil(m_heading->heightForWidth(inner)) + spacing / 2
-           + std::ceil(m_text->heightForWidth(inner)) + spacing * 1.5 + std::ceil(m_button->sizeHint().height);
+           + std::ceil(m_text->heightForWidth(inner)) + spacing * 1.5 + std::ceil(m_button->sizeHint().height)
+           + (m_secondary ? spacing + std::ceil(m_secondary->sizeHint().height) : 0);
 }
 
 void RecommendationCard::layout()
@@ -370,6 +382,12 @@ void RecommendationCard::layout()
     const SizeF button = m_button->sizeHint();
     const double buttonWidth = std::min(inner, std::ceil(button.width));
     m_button->setGeometry({snap((width - buttonWidth) / 2, scale), snap(y, scale), buttonWidth, std::ceil(button.height)});
+    if (m_secondary) {
+        y += std::ceil(button.height) + spacing;
+        const SizeF link = m_secondary->sizeHint();
+        const double linkWidth = std::min(inner, std::ceil(link.width));
+        m_secondary->setGeometry({snap((width - linkWidth) / 2, scale), snap(y, scale), linkWidth, std::ceil(link.height)});
+    }
 }
 
 void RecommendationCard::paint(Painter& painter)

@@ -9,6 +9,8 @@
 #include "ui/view.h"
 
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace cutefish::ui {
 class Button;
@@ -22,12 +24,16 @@ class Window;
 namespace passwords::ui {
 
 class Card;
+class Footnote;
 
 // The preferences' content: the database file with Change…, when to lock,
-// when to clear the clipboard and the menu bar item, in Settings' cards.
+// when to clear the clipboard and the menu bar item, in Settings' cards;
+// where backups go; and the browsers, when the integration is available.
 // Names: "preferences:path", "preferences:change", "preferences:lockAfter",
 // "preferences:lockWithScreen", "preferences:clearClipboard",
-// "preferences:menuBar".
+// "preferences:menuBar", "preferences:backups", "preferences:revealBackups",
+// "preferences:browserIntegration", "preferences:browser:<id>",
+// "preferences:browserNote", "preferences:browserStatus".
 class PreferencesView : public cutefish::ui::View
 {
 public:
@@ -45,6 +51,9 @@ public:
 
     cutefish::base::Signal<PreferencesData> changed;
     cutefish::base::Signal<> changeDatabaseRequested;
+    cutefish::base::Signal<> revealBackupsRequested;
+    // A browser's switch: whether it may start the application's host.
+    cutefish::base::Signal<std::string, bool> browserToggled;
 
 protected:
     void layout() override;
@@ -54,11 +63,21 @@ private:
 
     void change();
     void updateControls();
+    void rebuildBrowsers();
+    std::vector<cutefish::ui::View*> blocks() const;
 
     PreferencesData m_data;
     Card* m_fileCard;
     Card* m_lockCard;
     Card* m_menuCard;
+    Card* m_backupCard;
+    DatabaseRow* m_backups;
+    Card* m_browserCard;
+    Footnote* m_browserNote;
+    Footnote* m_browserStatus;
+    cutefish::ui::Switch* m_browserSwitch;
+    std::vector<PreferencesData::Browser> m_shownBrowsers;
+    std::vector<cutefish::ui::Switch*> m_browserSwitches;
     DatabaseRow* m_database;
     cutefish::ui::RowComboBox* m_lockAfter;
     cutefish::ui::Switch* m_lockWithScreen;
@@ -92,6 +111,8 @@ public:
 
     cutefish::base::Signal<PreferencesData> changed;
     cutefish::base::Signal<> changeDatabaseRequested;
+    cutefish::base::Signal<> revealBackupsRequested;
+    cutefish::base::Signal<std::string, bool> browserToggled;
 
 private:
     cutefish::ui::Window* m_parent;
@@ -100,6 +121,8 @@ private:
     PreferencesView* m_view = nullptr;
     cutefish::base::Subscription m_changed;
     cutefish::base::Subscription m_changeDatabase;
+    cutefish::base::Subscription m_revealBackups;
+    cutefish::base::Subscription m_browserToggled;
 };
 
 } // namespace passwords::ui

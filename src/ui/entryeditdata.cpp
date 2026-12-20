@@ -5,15 +5,14 @@
 
 #include "ui/entrydetaildata.h"
 
+#include "browser/entry_fields.h"
+#include "vault/totp.h"
+
 #include <algorithm>
 #include <array>
 #include <functional>
 
 namespace passwords::ui {
-
-// The older form of a one-time password, a seed and its settings.
-static constexpr std::string_view kLegacySeed = "TOTP Seed";
-static constexpr std::string_view kLegacySettings = "TOTP Settings";
 
 static char lowerAscii(char c)
 {
@@ -29,7 +28,10 @@ static bool equalIgnoringCase(std::string_view a, std::string_view b)
 static std::string otpText(const model::Entry& entry)
 {
     const std::string_view otp = entry.value(model::fields::Otp);
-    return std::string(otp.empty() ? entry.value(kLegacySeed) : otp);
+    if (!otp.empty())
+        return std::string(otp);
+    const std::optional<vault::TotpConfig> config = vault::totpConfig(entry);
+    return config ? vault::toOtpAuthUri(*config) : std::string();
 }
 
 EntryEditData entryEditData(const model::Entry& entry, const model::Uuid& group, std::vector<EditGroup> groups)
@@ -38,11 +40,16 @@ EntryEditData entryEditData(const model::Entry& entry, const model::Uuid& group,
     data.uuid = entry.uuid;
     data.title = std::string(entry.value(model::fields::Title));
     data.userName = std::string(entry.value(model::fields::UserName));
+    data.email = std::string(entry.value(kEmailField));
     data.password = std::string(entry.value(model::fields::Password));
     data.url = std::string(entry.value(model::fields::Url));
+    for (const model::StringField& field : entry.strings) {
+        if (browser::isAdditionalUrlField(field.key))
+            data.websites.push_back({field.key, field.value});
+    }
     data.notes = std::string(entry.value(model::fields::Notes));
     data.otp = otpText(entry);
-    data.tags = entry.tags;
+    data.tags = displayTags(entry.tags);
     data.group = group;
     data.groups = std::move(groups);
     for (const model::StringField& field : entry.strings) {
@@ -63,6 +70,42 @@ static void applyStandard(model::Entry& entry, std::string_view key, const std::
         return;
     if (entry.field(key) || !value.empty())
         entry.setValue(key, value, isProtected);
+}
+
+static void applyOptional(model::Entry& entry, std::string_view key, const std::string& value)
+{
+    if (entry.value(key) == value)
+        return;
+    if (value.empty()) {
+        eraseField(entry, key);
+        return;
+    }
+    const model::StringField* field = entry.field(key);
+    entry.setValue(key, value, field && field->isProtected);
+}
+
+static void applyWebsites(model::Entry& entry, const std::vector<EntryEditData::Website>& websites)
+{
+    std::erase_if(entry.strings, [&websites](const model::StringField& field) {
+        if (!browser::isAdditionalUrlField(field.key))
+            return false;
+        const auto kept = std::find_if(websites.begin(), websites.end(), [&field](const EntryEditData::Website& website) {
+            return website.key == field.key && !website.value.empty();
+        });
+        return kept == websites.end();
+    });
+    for (const EntryEditData::Website& website : websites) {
+        if (website.value.empty())
+            continue;
+        if (website.key.empty()) {
+            entry.strings.push_back({browser::nextAdditionalUrlKey(entry), website.value, false});
+            continue;
+        }
+        for (model::StringField& field : entry.strings) {
+            if (field.key == website.key)
+                field.value = website.value;
+        }
+    }
 }
 
 // Each of the entry's custom fields takes the edited one at its place among
@@ -91,19 +134,26 @@ model::Entry applyEntryEdit(const EntryEditData& data, model::Entry entry)
     const EntryEditData before = entryEditData(entry);
     applyStandard(entry, model::fields::Title, data.title, false);
     applyStandard(entry, model::fields::UserName, data.userName, false);
+    applyOptional(entry, kEmailField, data.email);
     applyStandard(entry, model::fields::Password, data.password, true);
     applyStandard(entry, model::fields::Url, data.url, false);
+    if (data.websites != before.websites)
+        applyWebsites(entry, data.websites);
     applyStandard(entry, model::fields::Notes, data.notes, false);
     if (data.otp != before.otp) {
-        eraseField(entry, kLegacySeed);
-        eraseField(entry, kLegacySettings);
-        if (data.otp.empty())
-            eraseField(entry, model::fields::Otp);
-        else
+        const std::optional<vault::TotpConfig> config = vault::parseOtpAuthUri(data.otp);
+        vault::clearTotp(entry);
+        if (config)
+            vault::setTotp(entry, *config);
+        else if (!data.otp.empty())
             entry.setValue(model::fields::Otp, data.otp, true);
     }
-    if (data.tags != entry.tags)
+    if (data.tags != before.tags) {
+        const bool favourite = isFavourite(entry);
         entry.tags = data.tags;
+        if (favourite)
+            entry.tags.emplace_back(kFavouriteTag);
+    }
     if (data.customFields != before.customFields)
         applyCustomFields(entry, data.customFields);
     return entry;
@@ -125,12 +175,12 @@ std::vector<EditGroup> editGroups(const model::Database& database)
 
 bool isReservedFieldName(std::string_view key)
 {
-    static constexpr std::array<std::string_view, 8> reserved = {
+    static constexpr std::array<std::string_view, 7> reserved = {
         model::fields::Title, model::fields::UserName, model::fields::Password, model::fields::Url,
-        model::fields::Notes, model::fields::Otp,      kLegacySeed,             kLegacySettings,
+        model::fields::Notes, model::fields::Otp,      kEmailField,
     };
-    return std::any_of(reserved.begin(), reserved.end(),
-                       [key](std::string_view name) { return equalIgnoringCase(name, key); });
+    return std::any_of(reserved.begin(), reserved.end(), [key](std::string_view name) { return equalIgnoringCase(name, key); })
+           || vault::isTotpField(key) || browser::isAdditionalUrlField(key) || browser::isPasskeyField(key);
 }
 
 std::vector<EditProblem> editProblems(const EntryEditData& data)
@@ -153,6 +203,10 @@ std::vector<EditProblem> editProblems(const EntryEditData& data)
         if (std::any_of(data.customFields.begin(), earlier,
                         [&key](const EntryEditData::CustomField& field) { return field.key == key; }))
             problems.push_back({EditProblem::Kind::KeyDuplicate, index});
+    }
+    for (size_t i = 0; i < data.tags.size(); ++i) {
+        if (!isValidTag(data.tags[i]))
+            problems.push_back({EditProblem::Kind::TagInvalid, int(i)});
     }
     return problems;
 }

@@ -30,7 +30,7 @@ struct OuterHeader
 
 size_t ivLength(model::Cipher cipher);
 
-// Throws a FormatError: NotKdbx, UnsupportedVersion, UnsupportedCipher,
+// Throws a FormatError: NotKdbx, UnsupportedVersion, NewerVersion, UnsupportedCipher,
 // UnsupportedKdf or Corrupted.
 OuterHeader parseOuterHeader(std::string_view file);
 // Everything through the end-of-header field; bytes is ignored.

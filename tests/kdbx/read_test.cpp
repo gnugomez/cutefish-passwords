@@ -205,7 +205,7 @@ TEST(ReadTest, OlderFormatIsUnsupported)
 
     std::string newer = test::fixture("password.kdbx");
     newer[10] = 5;
-    EXPECT_EQ(readKdfParameters(newer).error.code, ErrorCode::UnsupportedVersion);
+    EXPECT_EQ(readKdfParameters(newer).error.code, ErrorCode::NewerVersion);
     std::string kdb = newer;
     kdb[4] = char(0x65);
     EXPECT_EQ(readKdfParameters(kdb).error.code, ErrorCode::UnsupportedVersion);

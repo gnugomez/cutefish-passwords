@@ -71,6 +71,8 @@ OuterHeader parseOuterHeader(std::string_view file)
     OuterHeader header;
     header.minorVersion = reader.u16();
     const uint16_t major = reader.u16();
+    if (major > MajorVersion)
+        fail(ErrorCode::NewerVersion, "KDBX " + std::to_string(major) + " is not supported");
     if (major != MajorVersion)
         fail(ErrorCode::UnsupportedVersion, "KDBX " + std::to_string(major) + " is not supported");
 

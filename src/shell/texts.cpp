@@ -26,8 +26,19 @@ std::string unlockErrorText(app::UnlockError error)
         return tr("This file isn’t a database in a format Passwords can open.");
     case app::UnlockError::Corrupted:
         return tr("The database file is damaged.");
+    case app::UnlockError::OlderVersion:
+        return tr("This database was saved in an older format version. Convert it to version 4 in the app that "
+                  "wrote it, then open it here.");
     }
     return tr("The database can’t be opened.");
+}
+
+std::string unlockErrorHint(app::UnlockError error)
+{
+    if (error != app::UnlockError::WrongKey)
+        return {};
+    // Nothing in the file tells a wrong password from a missing hardware key.
+    return tr("A database that other devices also open with a hardware key can’t be opened here yet.");
 }
 
 std::string saveFailureText(vault::StorageError error)

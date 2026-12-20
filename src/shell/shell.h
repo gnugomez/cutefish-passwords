@@ -5,6 +5,7 @@
 
 #include "app/session.h"
 #include "model/model.h"
+#include "shell/browserintegration.h"
 
 #include "base/signal.h"
 
@@ -12,6 +13,11 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace passwords::app {
+class CopyMerger;
+struct CopiesMerged;
+}
 
 namespace passwords::ui {
 class PasswordsWindow;
@@ -22,6 +28,7 @@ namespace passwords::shell {
 
 class ActivityWatcher;
 class BrowserController;
+class BrowserPrompter;
 class EditingController;
 class QuickAccessController;
 class SettingsController;
@@ -37,6 +44,10 @@ struct ShellOptions
     bool restoresSize = false;
     // The application's themed icon.
     std::string iconSource;
+    // Where the session keeps the previous versions of the database, as
+    // Settings shows it; empty: none shown.
+    std::string backupDirectory;
+    BrowserOptions browser;
     // Ends the process's loop, once the session has written everything.
     std::function<void()> exit;
 };
@@ -75,6 +86,9 @@ public:
     WindowController* windowController() const;
     SettingsController* settings() const;
     ui::QuickAccess& quickAccess() const { return *m_quick; }
+    BrowserIntegration& browserIntegration() const { return *m_browser; }
+    BrowserPrompter& prompter() const { return *m_prompter; }
+    app::CopyMerger& copies() const { return *m_copies; }
     bool isQuitting() const { return m_quitting; }
 
 private:
@@ -83,6 +97,12 @@ private:
     void applyPreferences();
     void noteActivity();
     void showEntry(const model::Uuid& uuid);
+    // A browser waits for the database: the unlock form, in front.
+    void showUnlock();
+    // Unmerged copies beside the database: a toast in the window offers to
+    // merge them.
+    void offerCopies();
+    void copiesMerged(const app::CopiesMerged& result);
 
     Services& m_services;
     ShellOptions m_options;
@@ -90,6 +110,9 @@ private:
     std::unique_ptr<ui::QuickAccess> m_quick;
     std::unique_ptr<QuickAccessController> m_quickController;
     std::unique_ptr<ActivityWatcher> m_quickActivity;
+    std::unique_ptr<BrowserPrompter> m_prompter;
+    std::unique_ptr<BrowserIntegration> m_browser;
+    std::unique_ptr<app::CopyMerger> m_copies;
     // The database path last taken from the preferences.
     std::string m_appliedPath;
     bool m_quitting = false;

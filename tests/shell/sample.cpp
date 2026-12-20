@@ -11,7 +11,8 @@
 namespace passwords::shell::test {
 
 bool writeDatabase(const std::string& path, const std::string& password, model::Time now,
-                   const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups)
+                   const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups,
+                   const std::map<std::string, EntryExtras>& extras)
 {
     model::Database database = vault::createDatabase("Sample", now - 1000);
     for (const auto& [name, entries] : groups) {
@@ -31,6 +32,11 @@ bool writeDatabase(const std::string& path, const std::string& password, model::
             if (!spec.otp.empty())
                 entry.setValue(model::fields::Otp, spec.otp, true);
             entry.tags = spec.tags;
+            if (const auto extra = extras.find(spec.title); extra != extras.end()) {
+                for (const auto& [key, value] : extra->second.fields)
+                    entry.setValue(key, value);
+                entry.qualityCheck = extra->second.qualityCheck;
+            }
             if (!vault::addEntry(database, group, entry, now - 1000))
                 return false;
         }

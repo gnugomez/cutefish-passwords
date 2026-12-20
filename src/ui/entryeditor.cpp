@@ -3,6 +3,7 @@
 
 #include "ui/entryeditor.h"
 
+#include "ui/entrydetaildata.h"
 #include "ui/formrows.h"
 #include "ui/style.h"
 #include "ui/widgets.h"
@@ -195,6 +196,7 @@ void EntryEditor::setData(EntryEditData data, bool isNew)
     m_custom.clear();
     for (const EntryEditData::CustomField& field : m_original.customFields)
         m_custom.push_back({field.key, field.value, field.isProtected});
+    m_websites = m_original.websites;
     rebuild();
     m_scroll->setScrollPosition({0, 0});
 }
@@ -212,6 +214,7 @@ void EntryEditor::rebuild()
 {
     dispose(takeChildren(m_column));
     m_customRows.clear();
+    m_customCard = nullptr;
     const EntryEditData& data = m_original;
 
     m_heading = m_column->addChild<Heading>();
@@ -225,6 +228,8 @@ void EntryEditor::rebuild()
     m_title = addTextRow(fields, std::string(model::fields::Title), tr("Title"), data.title);
     m_title->field()->setInputHints(TextHint::CompletionHint);
     m_userName = addTextRow(fields, std::string(model::fields::UserName), tr("User Name"), data.userName);
+    m_email = addTextRow(fields, std::string(kEmailField), tr("Email"), data.email);
+    m_email->field()->setInputPurpose(TextPurpose::Email);
     m_password = addTextRow(fields, std::string(model::fields::Password), tr("Password"), data.password);
     m_password->field()->setInputPurpose(TextPurpose::Password);
     m_generate = m_password->addTrailing("generate");
@@ -235,12 +240,16 @@ void EntryEditor::rebuild()
     m_reveal->onClicked = [this] { setPasswordRevealed(!m_revealed); };
     m_url = addTextRow(fields, std::string(model::fields::Url), tr("Website"), data.url);
     m_url->field()->setInputPurpose(TextPurpose::Url);
+    m_websitesStart = fields->children().size();
+    m_websiteRows.clear();
+    m_addWebsite = nullptr;
     m_otp = addTextRow(fields, std::string(model::fields::Otp), tr("Verification Code"), data.otp);
     m_otp->field()->onTextEdited = [this] {
         updateState();
         otpTextChanged.emit(m_otp->field()->text());
     };
     m_otp->setSeparatorVisible(false);
+    rebuildWebsites(false);
     m_otpProblem = main->addChild<Footnote>();
     m_otpProblem->setName("editor:otpProblem");
     m_otpProblem->setProblem(true);
@@ -266,6 +275,9 @@ void EntryEditor::rebuild()
     m_group->setVisible(!data.groups.empty());
     m_tags = addTextRow(place, "tags", tr("Tags"), joinTags(data.tags));
     m_tags->setSeparatorVisible(false);
+    m_tagProblem = organize->addChild<Footnote>();
+    m_tagProblem->setName("editor:tagProblem");
+    m_tagProblem->setProblem(true);
 
     ColumnLayout* notes = addSection(m_column, tr("Notes"));
     m_notes = notes->addChild<TextAreaCard>(data.notes);
@@ -293,7 +305,7 @@ void EntryEditor::rebuild()
     retranslate();
     updateReveal();
     // Each value from its start, as the details show it.
-    for (TextFormRow* row : {m_title, m_userName, m_password, m_url, m_otp, m_tags})
+    for (TextFormRow* row : {m_title, m_userName, m_email, m_password, m_url, m_otp, m_tags})
         row->field()->setCursorPosition(0);
     m_column->requestLayout();
     requestLayout();
@@ -329,6 +341,65 @@ void EntryEditor::rebuildCustomFields()
     if (m_fieldsCard)
         alignLabels();
     updateState();
+}
+
+void EntryEditor::rebuildWebsites(bool update)
+{
+    // The further websites sit between the website and the code, so the
+    // rows from there on are made again.
+    std::vector<std::shared_ptr<View>> old;
+    for (TextFormRow* row : m_websiteRows)
+        old.push_back(m_fieldsCard->takeChild(row));
+    if (m_addWebsite)
+        old.push_back(m_fieldsCard->takeChild(m_addWebsite));
+    std::vector<std::unique_ptr<View>> after;
+    while (m_fieldsCard->children().size() > m_websitesStart)
+        after.push_back(m_fieldsCard->takeChild(m_fieldsCard->children()[m_websitesStart].get()));
+    dispose(std::move(old));
+    m_websiteRows.clear();
+    for (size_t i = 0; i < m_websites.size(); ++i) {
+        const std::string name = "website:" + std::to_string(i);
+        TextFormRow* row = addTextRow(m_fieldsCard, name, tr("Website"), m_websites[i].value);
+        row->field()->setInputPurpose(TextPurpose::Url);
+        row->field()->setPlaceholder(tr("example.com"));
+        row->field()->onTextEdited = [this] {
+            readWebsites();
+            updateState();
+        };
+        GlyphButton* remove = row->addTrailing("remove");
+        remove->setName("editor:" + name + ":remove");
+        remove->setToolTip(tr("Remove Website"));
+        remove->onClicked = [this, i] {
+            readWebsites();
+            if (i < m_websites.size())
+                m_websites.erase(m_websites.begin() + std::ptrdiff_t(i));
+            rebuildWebsites();
+        };
+        row->field()->setCursorPosition(0);
+        m_websiteRows.push_back(row);
+    }
+    m_addWebsite = m_fieldsCard->addChild<ActionRow>("add", tr("Add Website"));
+    m_addWebsite->setName("editor:addWebsite");
+    m_addWebsite->onClicked = [this] {
+        readWebsites();
+        m_websites.push_back({});
+        rebuildWebsites();
+        m_websiteRows.back()->field()->setFocus(FocusReason::Other);
+    };
+    for (std::unique_ptr<View>& view : after)
+        m_fieldsCard->addChild(std::move(view));
+    m_fieldsCard->requestLayout();
+    m_column->requestLayout();
+    if (!update)
+        return;
+    alignLabels();
+    updateState();
+}
+
+void EntryEditor::readWebsites()
+{
+    for (size_t i = 0; i < m_websiteRows.size() && i < m_websites.size(); ++i)
+        m_websites[i].value = m_websiteRows[i]->field()->text();
 }
 
 void EntryEditor::alignLabels()
@@ -373,8 +444,12 @@ EntryEditData EntryEditor::data() const
     EntryEditData data = m_original;
     data.title = m_title->field()->text();
     data.userName = m_userName->field()->text();
+    data.email = m_email->field()->text();
     data.password = m_password->field()->text();
     data.url = m_url->field()->text();
+    data.websites = m_websites;
+    for (size_t i = 0; i < m_websiteRows.size() && i < data.websites.size(); ++i)
+        data.websites[i].value = m_websiteRows[i]->field()->text();
     data.otp = m_otp->field()->text();
     data.notes = m_notes->area()->text();
     const std::string tags = m_tags->field()->text();
@@ -474,6 +549,9 @@ static std::string problemText(const EditProblem& problem, const EntryEditData& 
     case EditProblem::Kind::KeyReserved:
         return format(tr("“{name}” is the name of a standard field."),
                       {{"name", data.customFields[size_t(problem.field)].key}});
+    case EditProblem::Kind::TagInvalid:
+        return format(tr("“{tag}” can’t be a tag: other apps would split it at the colon."),
+                      {{"tag", data.tags[size_t(problem.field)]}});
     }
     return {};
 }
@@ -483,9 +561,15 @@ void EntryEditor::updateState()
     const EntryEditData current = data();
     const std::vector<EditProblem> problems = editProblems(current);
     std::string fieldProblem;
+    std::string tagProblem;
     for (CustomFieldRow* row : m_customRows)
         row->setProblem(false);
     for (const EditProblem& problem : problems) {
+        if (problem.kind == EditProblem::Kind::TagInvalid) {
+            if (tagProblem.empty())
+                tagProblem = problemText(problem, current);
+            continue;
+        }
         if (problem.field < 0 || size_t(problem.field) >= m_customRows.size())
             continue;
         m_customRows[size_t(problem.field)]->setProblem(true);
@@ -494,6 +578,9 @@ void EntryEditor::updateState()
     }
     m_fieldProblem->setText(fieldProblem);
     m_fieldProblem->setVisible(!fieldProblem.empty());
+    m_tagProblem->setText(tagProblem);
+    m_tagProblem->setVisible(!tagProblem.empty());
+    m_tags->setProblem(!tagProblem.empty());
     const bool otpProblem = !m_otpValid && !current.otp.empty();
     m_otpProblem->setVisible(otpProblem);
     m_otp->setProblem(otpProblem);
@@ -517,6 +604,7 @@ void EntryEditor::retranslate()
         m_delete->link->setText(tr("Delete Password"));
     m_title->field()->setPlaceholder(tr("Required"));
     m_userName->field()->setPlaceholder(tr("Optional"));
+    m_email->field()->setPlaceholder(tr("Optional"));
     m_password->field()->setPlaceholder(tr("Optional"));
     m_url->field()->setPlaceholder(tr("example.com"));
     m_otp->field()->setPlaceholder(tr("Setup key or otpauth:// link"));

@@ -3,6 +3,8 @@
 
 find_package(CutefishToolkit REQUIRED)
 
+include(${PROJECT_SOURCE_DIR}/src/browser/fields.cmake)
+
 # What the views show, worked out from the model: no toolkit, so the logic
 # tests reach it without a window.
 add_library(passwords-ui-data STATIC
@@ -13,7 +15,7 @@ add_library(passwords-ui-data STATIC
     preferencesdata.cpp
     sidebaritems.cpp
 )
-target_link_libraries(passwords-ui-data PUBLIC passwords-model)
+target_link_libraries(passwords-ui-data PUBLIC passwords-model passwords-vault passwords-browser-fields)
 target_compile_options(passwords-ui-data PRIVATE -Wall -Wextra)
 
 # The glyphs, built in.
@@ -28,6 +30,7 @@ add_custom_command(OUTPUT ${PASSWORDS_EMBEDDED}
     VERBATIM)
 
 add_library(passwords-ui STATIC
+    browserprompt.cpp
     browserview.cpp
     detailrows.cpp
     dialogs.cpp

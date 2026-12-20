@@ -11,6 +11,7 @@
 #include "ui/keys.h"
 #include "ui/window.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -93,6 +94,9 @@ TEST_F(ShellTest, OpenThenWrongThenRightPassword)
     EXPECT_EQ(session->state(), app::State::Locked);
     EXPECT_EQ(window().content(), Content::Unlock);
     EXPECT_EQ(driver().text("unlock:error"), "The password or key file is not correct.");
+    // A hardware key on other devices looks the same: the quieter line says so.
+    EXPECT_TRUE(driver().shows("unlock:hint"));
+    EXPECT_NE(driver().text("unlock:hint").find("hardware key"), std::string::npos);
     EXPECT_FALSE(window().unlockView().isBusy());
 
     unlockWith(kPassword);
@@ -123,6 +127,7 @@ TEST_F(ShellTest, AMissingFileGivesItsOwnSentence)
     std::filesystem::remove(databasePath);
     unlockWith(kPassword);
     EXPECT_EQ(driver().text("unlock:error"), "The database file can’t be read.");
+    EXPECT_FALSE(driver().shows("unlock:hint"));
 }
 
 TEST_F(ShellTest, TheKeyFileIsRememberedForTheDatabase)
@@ -149,4 +154,33 @@ TEST_F(ShellTest, TheKeyFileIsRememberedForTheDatabase)
     session->lock();
     driver().layout();
     EXPECT_EQ(window().unlockView().keyFile(), keyFile);
+}
+
+TEST_F(ShellTest, OtherCopiesOfTheDatabaseAreOfferedAndMerged)
+{
+    writeSampleDatabase(databasePath);
+    // A sync service's conflict file with an entry this one lacks, and one
+    // that does not open with this password.
+    const std::string copy = scratch.file("db (conflicted copy 2026-12-01).kdbx");
+    writeDatabase(copy, {{"", {{"Laptop only", "sam", "laptop secret", "", {}, {}}}}});
+    const std::string foreign = scratch.file("db.sync-conflict-20261201.kdbx");
+    ASSERT_TRUE(test::writeDatabase(foreign, "another password", now, {{"", {{"x", "", "", "", {}, {}}}}}));
+    preferences->setDatabasePath(databasePath);
+    start();
+    unlockWith(kPassword);
+    ASSERT_EQ(session->state(), app::State::Unlocked);
+    EXPECT_TRUE(driver().showsText("2 other copies of this database have changes this one may lack."));
+    EXPECT_TRUE(driver().clickText("Merge"));
+    cutefish::ui::TestDriver::waitFor([this] { return saveTimer().isActive(); });
+    saveNow();
+    cutefish::ui::TestDriver::waitFor([&copy] { return !std::filesystem::exists(copy); });
+    driver().layout();
+    const std::vector<std::string> titles = listedTitles();
+    EXPECT_NE(std::ranges::find(titles, "Laptop only"), titles.end());
+    EXPECT_FALSE(std::filesystem::exists(copy));
+    EXPECT_TRUE(std::filesystem::exists(scratch.file("backups/db (conflicted copy 2026-12-01).kdbx")));
+    EXPECT_TRUE(std::filesystem::exists(foreign));
+    EXPECT_TRUE(driver().showsText(
+        "Merged the other copy and moved it to the backups. These don’t open with this database’s password and were "
+        "left in place: db.sync-conflict-20261201.kdbx."));
 }

@@ -19,6 +19,8 @@ add_executable(cutefish-passwords-browser-host host_main.cpp)
 target_link_libraries(cutefish-passwords-browser-host PRIVATE passwords-browser-host Cutefish::ToolkitBase)
 target_compile_options(cutefish-passwords-browser-host PRIVATE -Wall -Wextra)
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/fields.cmake)
+
 # The protocol inside the application.
 add_library(passwords-browser STATIC
     cbor.cpp
@@ -38,7 +40,7 @@ add_library(passwords-browser STATIC
     url_match.cpp
 )
 target_link_libraries(passwords-browser
-    PUBLIC passwords-app passwords-browser-host Cutefish::ToolkitBase PkgConfig::BROWSER_BOTAN
+    PUBLIC passwords-app passwords-browser-host passwords-browser-fields Cutefish::ToolkitBase PkgConfig::BROWSER_BOTAN
 )
 target_compile_options(passwords-browser PRIVATE -Wall -Wextra)
 

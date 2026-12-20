@@ -41,6 +41,8 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::StrengthStrong] = accent::green;
     mixer[PasswordsColor::CategoryTile] = dark ? withAlpha(ColorId::Text, 0.08) : withAlpha(ColorId::SecondBackground, 0.8);
     mixer[PasswordsColor::CategoryAll] = ColorId::Highlight;
+    // The stars' yellow; the accent palette has none.
+    mixer[PasswordsColor::CategoryFavourites] = Color::rgb(0xF0A800);
     mixer[PasswordsColor::CategoryPasskeys] = accent::green;
     mixer[PasswordsColor::CategoryCodes] = accent::orange;
     mixer[PasswordsColor::CategorySecurity] = ColorId::DestructiveAction;

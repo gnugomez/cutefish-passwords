@@ -28,6 +28,7 @@ namespace passwords::ui {
 static constexpr double kBarGap = 6;
 static constexpr double kItemWidth = 26;
 static constexpr double kGlyph = 16;
+static constexpr double kAttentionDot = 6;
 
 // The item's artwork: a key in the bar's own colour. A primary press opens
 // the popup, a secondary one the menu.
@@ -39,6 +40,8 @@ public:
     {
         setName("quick:item");
         m_icon = addChild<Icon>("key", kGlyph);
+        m_dot = addChild<Dot>();
+        m_dot->setName("quick:attention");
     }
 
     bool acceptsPointer() const override { return true; }
@@ -51,19 +54,36 @@ protected:
             m_icon->setColor(item->foregroundColor());
         m_icon->setGeometry({snap((geometry().width - kGlyph) / 2, scale), snap((geometry().height - kGlyph) / 2, scale),
                              kGlyph, kGlyph});
+        const RectF icon = m_icon->geometry();
+        m_dot->setVisible(m_owner.hasAttention());
+        m_dot->setGeometry({snap(icon.x + icon.width - kAttentionDot * 0.6, scale), snap(icon.y - kAttentionDot * 0.3, scale),
+                            kAttentionDot, kAttentionDot});
     }
 
     void pointerPress(const PointerEvent& event) override
     {
-        if (event.button == MouseButton::Left)
+        if (event.button == MouseButton::Left && m_owner.hasAttention())
+            m_owner.attentionRequested.emit();
+        else if (event.button == MouseButton::Left)
             m_owner.toggle();
         else if (event.button == MouseButton::Right)
             m_owner.openMenu();
     }
 
 private:
+    // The pending question's mark, in the accent colour.
+    class Dot : public View
+    {
+    protected:
+        void paint(Painter& painter) override
+        {
+            painter.fillRoundedRect(localRect(), kAttentionDot / 2, Theme::current().highlight);
+        }
+    };
+
     QuickAccess& m_owner;
     Icon* m_icon;
+    Dot* m_dot;
 };
 
 // The popup's body: the menus' glass, or an opaque fill without it, and
@@ -189,6 +209,27 @@ void QuickAccess::updateSize()
 
 void QuickAccess::open()
 {
+    show(false);
+}
+
+void QuickAccess::openCentred()
+{
+    if (m_window && m_fromItem)
+        close();
+    show(true);
+}
+
+void QuickAccess::setAttention(bool attention)
+{
+    if (attention == m_attention)
+        return;
+    m_attention = attention;
+    if (m_item)
+        m_item->window().requestLayout();
+}
+
+void QuickAccess::show(bool centred)
+{
     aboutToOpen.emit();
     if (m_window) {
         m_view->prepare();
@@ -197,7 +238,7 @@ void QuickAccess::open()
         return;
     }
     m_menu.reset();
-    m_fromItem = m_item != nullptr;
+    m_fromItem = m_item != nullptr && !centred;
     if (m_fromItem) {
         m_window = Window::createPopup(&m_item->window(), m_item->popupPlacement(kBarGap), true);
     } else {

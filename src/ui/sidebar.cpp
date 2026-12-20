@@ -31,6 +31,8 @@ static std::string shownTitle(const SidebarItem& item)
     switch (item.kind) {
     case SidebarItem::Kind::AllItems:
         return tr("All");
+    case SidebarItem::Kind::Favourites:
+        return tr("Favourites");
     case SidebarItem::Kind::Passkeys:
         return tr("Passkeys");
     case SidebarItem::Kind::OneTimeCodes:
@@ -61,6 +63,8 @@ static std::string countText(const SidebarItem& item)
 static ColorRecipe categoryColor(const SidebarItem& item)
 {
     switch (item.kind) {
+    case SidebarItem::Kind::Favourites:
+        return PasswordsColor::CategoryFavourites;
     case SidebarItem::Kind::Passkeys:
         return PasswordsColor::CategoryPasskeys;
     case SidebarItem::Kind::OneTimeCodes:

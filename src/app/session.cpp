@@ -72,6 +72,7 @@ Session::~Session()
         });
     }
     m_job.cancel();
+    m_copiesJob.cancel();
     dropDatabase();
 }
 
@@ -205,6 +206,7 @@ void Session::becomeUnlocked(work::Opened& opened)
 
 void Session::dropDatabase()
 {
+    m_copiesJob.cancel();
     if (m_database) {
         wipe(*m_database);
         m_database.reset();
@@ -767,6 +769,78 @@ void Session::reloadDone(work::ReloadOutcome outcome)
     }
     }
     runPending();
+}
+
+// Unmerged copies ---------------------------------------------------------
+
+namespace {
+
+struct CopiesRead
+{
+    CopiesRead() = default;
+    CopiesRead(CopiesRead&&) = default;
+    CopiesRead& operator=(CopiesRead&&) = default;
+    ~CopiesRead()
+    {
+        for (model::Database& database : databases)
+            wipe(database);
+    }
+
+    std::vector<std::string> merged;
+    std::vector<model::Database> databases;
+    std::vector<std::string> unreadable;
+};
+
+} // namespace
+
+bool Session::mergeCopies(std::vector<std::string> paths,
+                          std::function<void(std::vector<std::string>, std::vector<std::string>)> done)
+{
+    if (!isUnlocked() || m_copiesJob.isPending())
+        return false;
+    std::vector<work::Keys> keys{*m_key};
+    if (m_previousKey)
+        keys.push_back(*m_previousKey);
+    auto result = std::make_shared<std::function<void(std::vector<std::string>, std::vector<std::string>)>>(
+        std::move(done));
+    m_copiesJob = m_environment.pool->run(
+        [paths = std::move(paths), keys = std::move(keys)]() {
+            CopiesRead read;
+            for (const std::string& path : paths) {
+                const vault::FileRead file = vault::readFile(path);
+                std::optional<model::Database> opened;
+                if (file.error == vault::StorageError::None) {
+                    for (const work::Keys& key : keys) {
+                        kdbx::Result<model::Database> database = work::decrypt(file.bytes, key);
+                        if (database) {
+                            opened = std::move(*database.value);
+                            break;
+                        }
+                    }
+                }
+                if (opened) {
+                    read.merged.push_back(path);
+                    read.databases.push_back(std::move(*opened));
+                } else {
+                    read.unreadable.push_back(path);
+                }
+            }
+            return read;
+        },
+        [this, result](CopiesRead read) {
+            if (!isUnlocked())
+                return;
+            bool changed = false;
+            for (const model::Database& copy : read.databases)
+                changed = vault::merge(*m_database, copy).changed || changed;
+            if (changed) {
+                databaseChanged.emit(DatabaseChange{DatabaseChange::Source::Merge, {}});
+                ++m_editGeneration;
+                scheduleSave();
+            }
+            (*result)(std::move(read.merged), std::move(read.unreadable));
+        });
+    return true;
 }
 
 // Credentials -------------------------------------------------------------

@@ -9,6 +9,7 @@
 #include "shell/texts.h"
 
 #include "app/preferences.h"
+#include "browser/entry_fields.h"
 #include "ui/browserview.h"
 #include "ui/dialogs.h"
 #include "ui/entrydetail.h"
@@ -57,8 +58,10 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
         m_search = std::move(text);
         refreshRows();
     }));
+    m_sort = ui::sortOrderFromPreference(m_services.preferences.sortOrder());
     m_subscriptions.push_back(m_window.sortOrderChanged.connect([this](ui::SortOrder order) {
         m_sort = order;
+        m_services.preferences.setSortOrder(ui::sortOrderPreference(order));
         refreshRows();
     }));
     m_window.setSortOrder(m_sort);
@@ -83,7 +86,12 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
     m_subscriptions.push_back(
         detail.copyRequested.connect([this, shown](std::string key) { copyField(shown(), key); }));
     m_subscriptions.push_back(detail.copyVerificationCodeRequested.connect([this, shown] { copyCode(shown()); }));
-    m_subscriptions.push_back(detail.openUrlRequested.connect([this, shown](std::string) { openWebsite(shown()); }));
+    m_subscriptions.push_back(detail.openUrlRequested.connect([this](std::string url) { openAddress(url); }));
+    m_subscriptions.push_back(
+        detail.favouriteRequested.connect([this, shown](bool favourite) { setFavourite(shown(), favourite); }));
+    m_subscriptions.push_back(
+        detail.hideRecommendationRequested.connect([this, shown] { setQualityCheck(shown(), false); }));
+    m_subscriptions.push_back(detail.deletePasskeyRequested.connect([this, shown] { deletePasskey(shown()); }));
     m_subscriptions.push_back(
         detail.saveAttachmentRequested.connect([this](std::string name) { saveAttachment(name); }));
     m_subscriptions.push_back(detail.editRequested.connect([this, shown] {
@@ -164,16 +172,25 @@ std::vector<ui::SidebarItem> BrowserController::sidebarItems() const
 {
     ui::SidebarCounts counts;
     counts.securityRecommendations = m_security.issues.size();
-    counts.passkeys = m_passkeys;
+    size_t passkeys = 0;
+    for (const model::Entry* entry : m_services.session.search({}, {}))
+        passkeys += browser::hasPasskey(*entry) ? 1 : 0;
+    counts.passkeys = passkeys;
     return ui::buildSidebarItems(m_services.session.database(), counts);
 }
 
-void BrowserController::setPasskeyCount(std::optional<size_t> count)
+bool BrowserController::matchesSelection(const model::Entry& entry) const
 {
-    if (count == m_passkeys)
-        return;
-    m_passkeys = count;
-    refresh();
+    const std::string& id = m_window.sidebar().current();
+    if (id == ids::Favourites)
+        return ui::isFavourite(entry);
+    if (id == ids::Passkeys)
+        return browser::hasPasskey(entry);
+    if (const std::optional<std::string> tag = ui::tagOfItemId(id)) {
+        const std::vector<std::string> tags = ui::displayTags(entry.tags);
+        return std::find(tags.begin(), tags.end(), *tag) != tags.end();
+    }
+    return true;
 }
 
 std::optional<vault::SearchOptions> BrowserController::searchOptions() const
@@ -190,8 +207,6 @@ std::optional<vault::SearchOptions> BrowserController::searchOptions() const
         options.includeRecycleBin = true;
     } else if (const std::optional<model::Uuid> group = ui::groupOfItemId(id)) {
         options.group = *group;
-    } else if (const std::optional<std::string> tag = ui::tagOfItemId(id)) {
-        options.tag = *tag;
     }
     return options;
 }
@@ -205,6 +220,8 @@ void BrowserController::refreshRows()
     std::vector<ui::EntryRow> rows;
     if (const std::optional<vault::SearchOptions> options = searchOptions()) {
         for (const model::Entry* entry : m_services.session.search(m_search, *options)) {
+            if (!matchesSelection(*entry))
+                continue;
             if (!security) {
                 rows.push_back(ui::entryRowFor(*entry));
                 continue;
@@ -248,6 +265,9 @@ void BrowserController::updateHeading(size_t count)
         switch (item.kind) {
         case ui::SidebarItem::Kind::AllItems:
             title = tr("All");
+            break;
+        case ui::SidebarItem::Kind::Favourites:
+            title = tr("Favourites");
             break;
         case ui::SidebarItem::Kind::Passkeys:
             title = tr("Passkeys");
@@ -350,10 +370,58 @@ void BrowserController::openWebsite(const model::Uuid& uuid)
     const model::Entry* entry = m_services.session.findEntry(uuid);
     if (!entry)
         return;
-    if (const std::optional<std::string> address = websiteAddress(std::string(entry->value(model::fields::Url))))
+    openAddress(std::string(entry->value(model::fields::Url)));
+}
+
+void BrowserController::openAddress(const std::string& url)
+{
+    if (const std::optional<std::string> address = websiteAddress(url))
         m_services.urls.open(*address);
     else
         toast(tr("Only web addresses can be opened."));
+}
+
+void BrowserController::setFavourite(const model::Uuid& uuid, bool favourite)
+{
+    const model::Entry* entry = uuid.isNull() ? nullptr : m_services.session.findEntry(uuid);
+    if (!entry || ui::isFavourite(*entry) == favourite)
+        return;
+    model::Entry edited = *entry;
+    if (favourite)
+        edited.tags.emplace_back(ui::kFavouriteTag);
+    else
+        std::erase(edited.tags, std::string(ui::kFavouriteTag));
+    m_services.session.updateEntry(uuid, edited);
+}
+
+void BrowserController::setQualityCheck(const model::Uuid& uuid, bool check)
+{
+    const model::Entry* entry = uuid.isNull() ? nullptr : m_services.session.findEntry(uuid);
+    if (!entry || entry->qualityCheck == check)
+        return;
+    model::Entry edited = *entry;
+    edited.qualityCheck = check;
+    if (m_services.session.updateEntry(uuid, edited))
+        toast(check ? tr("Security recommendations shown again.") : tr("Recommendation hidden."));
+}
+
+void BrowserController::deletePasskey(const model::Uuid& uuid)
+{
+    const model::Entry* entry = uuid.isNull() ? nullptr : m_services.session.findEntry(uuid);
+    if (!entry)
+        return;
+    const std::optional<browser::PasskeySummary> passkey = browser::passkeySummary(*entry);
+    if (!browser::hasPasskey(*entry))
+        return;
+    showConfirmation(ui::deletePasskeyConfirmation(&m_window.window(), passkey ? passkey->relyingParty : std::string()),
+                     [this, uuid] {
+                         const model::Entry* current = m_services.session.findEntry(uuid);
+                         if (!current)
+                             return;
+                         model::Entry edited = *current;
+                         if (browser::removePasskey(edited) && m_services.session.updateEntry(uuid, edited))
+                             toast(tr("Passkey deleted."));
+                     });
 }
 
 void BrowserController::saveAttachment(const std::string& name)
@@ -471,6 +539,11 @@ void BrowserController::entryMenu(const model::Uuid& uuid, PointF position)
     options.hasVerificationCode = m_services.session.oneTimeCode(uuid).has_value();
     options.hasUrl = websiteAddress(std::string(entry->value(model::fields::Url))).has_value();
     options.inRecentlyDeleted = m_services.session.isInRecycleBin(uuid);
+    options.isFavourite = ui::isFavourite(*entry);
+    options.recommendationsHidden = !entry->qualityCheck;
+    const bool favourite = options.isFavourite;
+    options.toggleFavourite = [this, uuid, favourite] { setFavourite(uuid, !favourite); };
+    options.showRecommendations = [this, uuid] { setQualityCheck(uuid, true); };
     options.copyUserName = [this, uuid] { copyField(uuid, std::string(model::fields::UserName)); };
     options.copyPassword = [this, uuid] { copyField(uuid, std::string(model::fields::Password)); };
     options.copyVerificationCode = [this, uuid] { copyCode(uuid); };

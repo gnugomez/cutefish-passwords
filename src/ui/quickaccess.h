@@ -52,6 +52,10 @@ public:
     // Under the item while it shows, else centred; open already, it comes
     // to the front and starts over.
     void open();
+    // A small window of its own in the middle of the screen even while the
+    // item shows: a new window takes the focus as it maps, where a popup
+    // needs the user's press. Open under the item, it moves there.
+    void openCentred();
     void close();
     // Open when closed, as a press on the item does.
     void toggle();
@@ -61,6 +65,12 @@ public:
     // The item's menu while open.
     cutefish::ui::Menu* menu() const { return m_menu.get(); }
     void openMenu();
+
+    // A dot on the item while something waits for the user, as a browser's
+    // question; a press then asks for it instead of opening the popup.
+    void setAttention(bool attention);
+    bool hasAttention() const { return m_attention; }
+    cutefish::base::Signal<> attentionRequested;
 
     // Before each opening, also of one already open, while the content can
     // still change without being seen.
@@ -77,6 +87,7 @@ private:
     class Glyph;
     class Surface;
 
+    void show(bool centred);
     void updateSize();
     cutefish::ui::SizeF contentSize() const;
 
@@ -89,6 +100,7 @@ private:
     QuickAccessView* m_view;
     Surface* m_surface = nullptr;
     bool m_fromItem = false;
+    bool m_attention = false;
     cutefish::base::Subscription m_closeRequested;
     cutefish::base::Subscription m_openRequested;
 };

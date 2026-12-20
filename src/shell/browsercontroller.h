@@ -70,10 +70,6 @@ public:
     bool isTickerRunning() const;
     const vault::SecurityReport& securityReport() const { return m_security; }
 
-    // How many entries the Passkeys category lists, once something can tell;
-    // nullopt, the default, leaves the category out of the sidebar.
-    void setPasskeyCount(std::optional<size_t> count);
-
     // Delete Password in the editor: asks, then leaves the editor and
     // removes the entry.
     void deleteFromEditor(const model::Uuid& uuid);
@@ -98,6 +94,12 @@ private:
     void copyField(const model::Uuid& uuid, const std::string& key);
     void copyCode(const model::Uuid& uuid);
     void openWebsite(const model::Uuid& uuid);
+    void openAddress(const std::string& url);
+    void setFavourite(const model::Uuid& uuid, bool favourite);
+    void setQualityCheck(const model::Uuid& uuid, bool check);
+    void deletePasskey(const model::Uuid& uuid);
+    // The sidebar's categories and tags the search options cannot express.
+    bool matchesSelection(const model::Entry& entry) const;
     void saveAttachment(const std::string& name);
     void removeEntry(const model::Uuid& uuid);
     void recycleEntry(const model::Uuid& uuid);
@@ -117,7 +119,6 @@ private:
     std::string m_search;
     ui::SortOrder m_sort;
     vault::SecurityReport m_security;
-    std::optional<size_t> m_passkeys;
     std::unique_ptr<app::Timer> m_ticker;
     std::unique_ptr<cutefish::ui::Menu> m_menu;
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_confirmation;

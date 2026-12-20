@@ -67,7 +67,38 @@ std::vector<BrowserLocation> defaultBrowserLocations(const std::string& home)
         {"brave", BrowserFamily::Chromium, config + "/BraveSoftware/Brave-Browser/NativeMessagingHosts"},
         {"vivaldi", BrowserFamily::Chromium, config + "/vivaldi/NativeMessagingHosts"},
         {"microsoft-edge", BrowserFamily::Chromium, config + "/microsoft-edge/NativeMessagingHosts"},
+        {"helium", BrowserFamily::Chromium, config + "/net.imput.helium/NativeMessagingHosts"},
     };
+}
+
+std::string browserConfigDirectory(const BrowserLocation& location)
+{
+    const size_t slash = location.directory.find_last_of('/');
+    return slash == std::string::npos ? std::string() : location.directory.substr(0, slash);
+}
+
+std::string browserDisplayName(const std::string& id)
+{
+    static constexpr std::pair<const char*, const char*> kNames[] = {
+        {"mozilla", "Firefox"},
+        {"torbrowser", "Tor Browser"},
+        {"chromium", "Chromium"},
+        {"google-chrome", "Google Chrome"},
+        {"brave", "Brave"},
+        {"vivaldi", "Vivaldi"},
+        {"microsoft-edge", "Microsoft Edge"},
+        {"helium", "Helium"},
+    };
+    for (const auto& [key, name] : kNames) {
+        if (id == key)
+            return name;
+    }
+    return id;
+}
+
+std::string extensionDisplayName()
+{
+    return "KeePassXC-Browser";
 }
 
 static std::string manifestPath(const std::string& directory)

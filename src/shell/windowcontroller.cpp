@@ -36,7 +36,7 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
     m_subscriptions.push_back(session.unlockFailed.connect([this](app::UnlockError error) {
         m_unlockKeyFile.reset();
         m_window.unlockView().setBusy(false);
-        m_window.unlockView().showError(unlockErrorText(error));
+        m_window.unlockView().showError(unlockErrorText(error), unlockErrorHint(error));
     }));
     m_subscriptions.push_back(session.createFailed.connect([this](const app::CreateFailure& failure) {
         m_creating.clear();

@@ -36,6 +36,7 @@ ShellTest::ShellTest()
     environment.watches = watches.factory();
     environment.systemEvents = &systemEvents;
     environment.newKdfParameters = &app::test::fastKdf;
+    environment.backupDirectory = scratch.file("backups");
     session = std::make_unique<app::Session>(std::move(environment));
     services = std::make_unique<Services>(
         Services{*session, *preferences, *guard, files, urls, [this] { return now; }, uiTimers.factory()});
@@ -52,9 +53,10 @@ ShellTest::~ShellTest()
 }
 
 void ShellTest::writeDatabase(const std::string& path,
-                              const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups)
+                              const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups,
+                              const std::map<std::string, EntryExtras>& extras)
 {
-    ASSERT_TRUE(test::writeDatabase(path, kPassword, now, groups));
+    ASSERT_TRUE(test::writeDatabase(path, kPassword, now, groups, extras));
 }
 
 void ShellTest::writeSampleDatabase(const std::string& path)
@@ -68,6 +70,8 @@ void ShellTest::start()
     options.statusItems = true;
     options.iconSource = "system-lock-screen";
     options.exit = [this] { ++exits; };
+    options.browser = browserOptions;
+    options.backupDirectory = scratch.file("backups");
     shell = std::make_unique<Shell>(*services, std::move(options));
     shell->activate();
     driver();

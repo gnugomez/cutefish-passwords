@@ -8,6 +8,7 @@
 #include "ui/style.h"
 #include "ui/widgets.h"
 
+#include "base/event_loop.h"
 #include "base/i18n.h"
 #include "ui/button.h"
 #include "ui/color_provider.h"
@@ -29,6 +30,7 @@ using cutefish::i18n::tr;
 namespace passwords::ui {
 
 static constexpr double kDialogWidth = 440;
+static constexpr double kNoteSpacing = 6;
 
 static std::string durationText(int seconds)
 {
@@ -152,6 +154,28 @@ PreferencesView::PreferencesView()
         change();
     };
 
+    m_backupCard = addChild<Card>();
+    m_backups = m_backupCard->addChild<DatabaseRow>();
+    m_backups->setName("preferences:backupRow");
+    m_backups->path->setName("preferences:backups");
+    m_backups->change->setName("preferences:revealBackups");
+    m_backups->change->onClicked = [this] { revealBackupsRequested.emit(); };
+
+    m_browserCard = addChild<Card>();
+    m_browserCard->setName("preferences:browsers");
+    auto* integration = m_browserCard->addChild<SettingRow>(std::string());
+    integration->setSeparatorVisible(false);
+    m_browserSwitch = integration->setControl<Switch>();
+    m_browserSwitch->setName("preferences:browserIntegration");
+    m_browserSwitch->onToggled = [this](bool on) {
+        m_data.browserIntegration = on;
+        change();
+    };
+    m_browserNote = addChild<Footnote>();
+    m_browserNote->setName("preferences:browserNote");
+    m_browserStatus = addChild<Footnote>();
+    m_browserStatus->setName("preferences:browserStatus");
+
     retranslate();
 }
 
@@ -175,8 +199,73 @@ void PreferencesView::updateControls()
     m_lockWithScreen->setChecked(m_data.lockWithScreen);
     m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), m_data.clearClipboardSeconds)));
     m_menuBar->setChecked(m_data.showInMenuBar);
+
+    m_backupCard->setVisible(!m_data.backupDirectory.empty());
+    m_backups->path->setText(m_data.backupDirectory);
+    m_backups->change->setVisible(m_data.canRevealBackups);
+
+    const bool browsers = m_data.browsersAvailable;
+    m_browserCard->setVisible(browsers);
+    m_browserSwitch->setChecked(m_data.browserIntegration);
+    if (m_data.browsers != m_shownBrowsers || m_browserSwitches.size() != m_data.browsers.size())
+        rebuildBrowsers();
+    for (size_t i = 0; i < m_browserSwitches.size(); ++i) {
+        m_browserSwitches[i]->setChecked(m_data.browsers[i].connected);
+        m_browserSwitches[i]->parent()->setVisible(m_data.browserIntegration);
+    }
+    m_browserNote->setVisible(browsers);
+    m_browserNote->setText(format(tr("Install the “{extension}” extension in your browser, then connect it here. "
+                                     "Each site asks you before it gets a login."),
+                                  {{"extension", m_data.extensionName}}));
+    std::string status;
+    if (m_data.browserIntegration && !m_data.browserError.empty())
+        status = format(tr("Browsers can’t connect: {reason}"), {{"reason", m_data.browserError}});
+    else if (m_data.browserIntegration && m_data.missingSuffixList)
+        status = tr("Install the package “publicsuffix-list” so that logins also match the other addresses of the "
+                    "same site.");
+    else if (m_data.browserIntegration && m_data.browsers.empty())
+        status = tr("No supported browser was found.");
+    m_browserStatus->setText(status);
+    m_browserStatus->setProblem(!m_data.browserError.empty());
+    m_browserStatus->setVisible(browsers && !status.empty());
     requestLayout();
     m_database->requestLayout();
+    m_backups->requestLayout();
+    m_browserCard->requestLayout();
+}
+
+void PreferencesView::rebuildBrowsers()
+{
+    // A switch may be telling of its own toggle: the rows go after.
+    auto old = std::make_shared<std::vector<std::unique_ptr<View>>>();
+    for (Switch* control : m_browserSwitches)
+        old->push_back(m_browserCard->takeChild(control->parent()));
+    if (!old->empty()) {
+        if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
+            loop->post([old] {});
+    }
+    m_browserSwitches.clear();
+    m_shownBrowsers = m_data.browsers;
+    static_cast<CardRow*>(m_browserSwitch->parent())->setSeparatorVisible(!m_shownBrowsers.empty());
+    for (size_t i = 0; i < m_shownBrowsers.size(); ++i) {
+        const PreferencesData::Browser& browser = m_shownBrowsers[i];
+        const std::string label = browser.ownedByAnother && !browser.connected
+                                      ? format(tr("{browser} (used by another app)"), {{"browser", browser.name}})
+                                      : browser.name;
+        auto* row = m_browserCard->addChild<SettingRow>(label);
+        row->setName("preferences:browserRow:" + browser.id);
+        row->setSeparatorVisible(i + 1 < m_shownBrowsers.size());
+        Switch* control = row->setControl<Switch>();
+        control->setName("preferences:browser:" + browser.id);
+        const std::string id = browser.id;
+        control->onToggled = [this, id](bool on) { browserToggled.emit(id, on); };
+        m_browserSwitches.push_back(control);
+    }
+}
+
+std::vector<View*> PreferencesView::blocks() const
+{
+    return {m_fileCard, m_lockCard, m_menuCard, m_backupCard, m_browserCard, m_browserNote, m_browserStatus};
 }
 
 void PreferencesView::retranslate()
@@ -187,6 +276,9 @@ void PreferencesView::retranslate()
     static_cast<SettingRow*>(m_lockWithScreen->parent())->label()->setText(tr("Lock When the Screen Locks"));
     static_cast<SettingRow*>(m_clearClipboard->parent())->label()->setText(tr("Clear Copied Passwords"));
     static_cast<SettingRow*>(m_menuBar->parent())->label()->setText(tr("Show in Menu Bar"));
+    static_cast<SettingRow*>(m_browserSwitch->parent())->label()->setText(tr("Browser Integration"));
+    m_backups->label->setText(tr("Backups"));
+    m_backups->change->setText(tr("Show in Files"));
     m_lockAfter->setItems(durationTexts(lockAfterChoices()));
     m_clearClipboard->setItems(durationTexts(clearClipboardChoices()));
     m_lockWithScreen->setToolTip(tr("Also when the computer goes to sleep."));
@@ -199,22 +291,38 @@ SizeF PreferencesView::sizeHint() const
     return {width, heightForWidth(width)};
 }
 
+// A note sits close under the card it is about.
+static double gapBefore(const View* view)
+{
+    return dynamic_cast<const Footnote*>(view) ? kNoteSpacing : metrics::cardSpacing;
+}
+
 double PreferencesView::heightForWidth(double width) const
 {
     double height = 0;
-    for (const Card* card : {m_fileCard, m_lockCard, m_menuCard})
-        height += std::ceil(card->heightForWidth(width));
-    return height + 2 * metrics::cardSpacing;
+    bool first = true;
+    for (const View* block : blocks()) {
+        if (!block->isVisible())
+            continue;
+        height += (first ? 0 : gapBefore(block)) + std::ceil(block->heightForWidth(width));
+        first = false;
+    }
+    return height;
 }
 
 void PreferencesView::layout()
 {
     const double width = geometry().width;
     double y = 0;
-    for (Card* card : {m_fileCard, m_lockCard, m_menuCard}) {
-        const double height = std::ceil(card->heightForWidth(width));
-        card->setGeometry({0, y, width, height});
-        y += height + metrics::cardSpacing;
+    bool first = true;
+    for (View* block : blocks()) {
+        if (!block->isVisible())
+            continue;
+        y += first ? 0 : gapBefore(block);
+        first = false;
+        const double height = std::ceil(block->heightForWidth(width));
+        block->setGeometry({0, y, width, height});
+        y += height;
     }
 }
 
@@ -227,6 +335,8 @@ PreferencesDialog::~PreferencesDialog()
 {
     m_changed.reset();
     m_changeDatabase.reset();
+    m_revealBackups.reset();
+    m_browserToggled.reset();
     m_dialog.reset();
 }
 
@@ -251,11 +361,17 @@ void PreferencesDialog::show()
         changed.emit(std::move(data));
     });
     m_changeDatabase = m_view->changeDatabaseRequested.connect([this] { changeDatabaseRequested.emit(); });
+    m_revealBackups = m_view->revealBackupsRequested.connect([this] { revealBackupsRequested.emit(); });
+    m_browserToggled = m_view->browserToggled.connect([this](std::string id, bool on) {
+        browserToggled.emit(std::move(id), on);
+    });
     m_dialog->window()->setBackgroundColor(ColorId::Background);
     m_dialog->window()->addShortcut(NoModifier, key::Escape, [this] { close(); });
     m_dialog->onClosed = [this] {
         m_changed.reset();
         m_changeDatabase.reset();
+        m_revealBackups.reset();
+        m_browserToggled.reset();
         m_view = nullptr;
     };
     m_dialog->show();

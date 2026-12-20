@@ -39,7 +39,12 @@ class FieldRow;
 // "detail:label:" and "detail:value:" parts, "detail:field:otp",
 // "detail:info:group", "detail:recommendation", "detail:changePassword",
 // "detail:notes", "detail:attachment:<name>", "detail:edit",
-// "detail:recover", "detail:delete", "detail:empty".
+// "detail:recover", "detail:delete", "detail:empty", "detail:favourite",
+// "detail:hideRecommendation", the passkey's "detail:field::passkey"
+// (kPasskeyRowKey), "detail:info:passkeyUser" and "detail:info:passkeySite".
+// The passkey row's key, after "detail:field:" in its name.
+inline constexpr std::string_view kPasskeyRowKey = ":passkey";
+
 class EntryDetail : public cutefish::ui::View
 {
 public:
@@ -73,6 +78,12 @@ public:
     // An entry in Deleted: put back where it was, or deleted for good.
     cutefish::base::Signal<> recoverRequested;
     cutefish::base::Signal<> deleteRequested;
+    // The star: true to make the entry a favourite.
+    cutefish::base::Signal<bool> favouriteRequested;
+    // The recommendation's Hide: no more recommendations for the entry.
+    cutefish::base::Signal<> hideRecommendationRequested;
+    // The passkey row's Delete Passkey…; the caller confirms.
+    cutefish::base::Signal<> deletePasskeyRequested;
 
 protected:
     void layout() override;
@@ -81,6 +92,7 @@ protected:
 private:
     void rebuild();
     void openFieldMenu(const std::string& key, cutefish::ui::PointF position);
+    void openPasskeyMenu(cutefish::ui::PointF position);
 
     std::optional<EntryDetailData> m_entry;
     std::set<std::string> m_revealed;

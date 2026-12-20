@@ -5,6 +5,7 @@
 
 #include "model/model.h"
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,11 +23,20 @@ struct EntrySpec
     std::vector<std::string> tags;
 };
 
+// What some entries have besides, by their title.
+struct EntryExtras
+{
+    // Further fields, by name, unprotected.
+    std::vector<std::pair<std::string, std::string>> fields;
+    bool qualityCheck = true;
+};
+
 // Writes a database of the groups (the root for an empty name) and their
 // entries, encrypted with the password and cheap key derivation; false
 // when that failed.
 bool writeDatabase(const std::string& path, const std::string& password, model::Time now,
-                   const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups);
+                   const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups,
+                   const std::map<std::string, EntryExtras>& extras = {});
 // A group "Work" holding "Mail", a group "Home" holding "Bank" (with a
 // one-time password and the tag "money") and "Chat" at the root.
 bool writeSampleDatabase(const std::string& path, const std::string& password, model::Time now);

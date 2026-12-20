@@ -10,13 +10,6 @@ namespace passwords::browser {
 // The entry icon the other program gives passkey entries.
 static constexpr int kPasskeyIcon = 13;
 
-bool hasPasskey(const model::Entry& entry)
-{
-    return std::any_of(entry.strings.begin(), entry.strings.end(), [](const model::StringField& field) {
-        return field.key.starts_with(passkey_fields::Prefix);
-    });
-}
-
 static bool flagValue(const model::Entry& entry, std::string_view key)
 {
     const model::StringField* field = entry.field(key);

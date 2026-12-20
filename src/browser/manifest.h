@@ -38,6 +38,15 @@ std::string manifestJson(BrowserFamily family, const std::string& hostPath);
 // under the given home directory.
 std::vector<BrowserLocation> defaultBrowserLocations(const std::string& home);
 
+// The directory whose presence shows the browser is used here: the one
+// holding the manifest directory.
+std::string browserConfigDirectory(const BrowserLocation& location);
+// The browser's name as its users know it, for a location's identifier.
+std::string browserDisplayName(const std::string& id);
+// The browser extension the user installs for this, by the name it is found
+// under in the browsers' extension stores.
+std::string extensionDisplayName();
+
 enum class InstallResult {
     Installed,
     // Already there, as it would be written.

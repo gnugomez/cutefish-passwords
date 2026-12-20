@@ -60,7 +60,18 @@ UnlockView::UnlockView()
 
     m_form = std::make_unique<UnlockForm>(*this, "unlock");
     m_form->onSubmit = [this](const std::string& password) { unlockRequested.emit(password, m_keyFile); };
-    m_form->onStateChanged = [this] { requestLayout(); };
+    m_form->onStateChanged = [this] {
+        if (m_form->isBusy() || !m_form->error()->isVisible())
+            m_hint->setVisible(false);
+        requestLayout();
+    };
+    m_hint = addChild<Label>();
+    m_hint->setName("unlock:hint");
+    m_hint->setColor(ColorId::DisabledText);
+    m_hint->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
+    m_hint->setTextAlignment(Label::TextAlignment::Center);
+    m_hint->setWrap(true);
+    m_hint->setVisible(false);
 
     m_chooseKeyFile = addChild<LinkLabel>();
     m_chooseKeyFile->setName("unlock:keyFile");
@@ -112,15 +123,18 @@ TextField* UnlockView::passwordField() const
     return m_form->password();
 }
 
-void UnlockView::showError(std::string message)
+void UnlockView::showError(std::string message, std::string hint)
 {
     m_form->showError(std::move(message));
+    m_hint->setText(std::move(hint));
+    m_hint->setVisible(!m_hint->text().empty());
     updateState();
 }
 
 void UnlockView::reset()
 {
     m_form->reset();
+    m_hint->setVisible(false);
     updateState();
 }
 
@@ -178,8 +192,10 @@ void UnlockView::layout()
     const double keyHeight = std::ceil(std::max(m_chooseKeyFile->sizeHint().height, m_keyFileName->sizeHint().height));
     const double buttonHeight = std::ceil(submit->sizeHint().height);
     const double otherHeight = std::ceil(m_other->sizeHint().height);
+    const double hintHeight = m_hint->isVisible() ? std::ceil(m_hint->heightForWidth(wide)) : 0;
     const double total = kGlyph + kGlyphGap + nameHeight + kPathGap + pathHeight + kFormGap + fieldHeight + kLineGap
-                         + kStatusHeight + kLineGap + buttonHeight + kLineGap + keyHeight + kFormGap + otherHeight;
+                         + kStatusHeight + hintHeight + kLineGap + buttonHeight + kLineGap + keyHeight + kFormGap
+                         + otherHeight;
     const double room = std::max(0.0, geometry().height - metrics::headerHeight);
     double y = metrics::headerHeight + snap(std::max(0.0, (room - total) / 2 - metrics::headerHeight / 2), scale);
 
@@ -196,7 +212,9 @@ void UnlockView::layout()
     error->setGeometry({wideLeft, y + snap((kStatusHeight - errorHeight) / 2, scale), wide, errorHeight});
     m_form->busy()->setGeometry({snap((width - kBusySize) / 2, scale), y + snap((kStatusHeight - kBusySize) / 2, scale),
                                   kBusySize, kBusySize});
-    y = snap(y + kStatusHeight + kLineGap, scale);
+    y = snap(y + kStatusHeight, scale);
+    m_hint->setGeometry({wideLeft, y, wide, hintHeight});
+    y = snap(y + hintHeight + kLineGap, scale);
 
     submit->setGeometry({left, y, inner, buttonHeight});
     y = snap(y + buttonHeight + kLineGap, scale);

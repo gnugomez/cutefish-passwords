@@ -55,6 +55,19 @@ public:
     std::vector<int> columnWidths() const;
     void setColumnWidths(const std::vector<int>& widths);
 
+    // The entry list's order, as the user interface spells it; empty for
+    // its default.
+    std::string sortOrder() const;
+    void setSortOrder(const std::string& order);
+
+    // Serve the browser extension; off until the user turns it on.
+    bool browserIntegration() const;
+    void setBrowserIntegration(bool enabled);
+    // The browsers (by their location's identifier) whose native messaging
+    // manifest the user asked for, sorted.
+    std::vector<std::string> browserManifests() const;
+    void setBrowserManifests(std::vector<std::string> browsers);
+
     // The key file last used with the database at `databasePath`; empty
     // for none. An empty `keyFilePath` forgets it.
     std::string keyFilePath(const std::string& databasePath) const;

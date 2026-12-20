@@ -17,6 +17,7 @@ class Label;
 namespace passwords::ui {
 
 class GlyphButton;
+class LinkLabel;
 
 // The glyph inside a glyph button's box is this far from the box's edge.
 double glyphInset();
@@ -150,6 +151,9 @@ class RecommendationCard : public cutefish::ui::View
 public:
     RecommendationCard(std::string heading, std::string text, std::string action);
 
+    // A quieter link under the button.
+    void setSecondaryAction(std::string text, std::function<void()> action);
+
     std::function<void()> onAction;
 
     cutefish::ui::SizeF sizeHint() const override;
@@ -164,6 +168,7 @@ private:
     cutefish::ui::Label* m_heading;
     cutefish::ui::Label* m_text;
     cutefish::ui::View* m_button;
+    LinkLabel* m_secondary = nullptr;
 };
 
 // An attachment: its glyph, its name, its size, and the save action while

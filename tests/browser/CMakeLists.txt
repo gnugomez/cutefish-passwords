@@ -28,3 +28,12 @@ target_compile_options(passwords-browser-session-tests PRIVATE -Wall -Wextra)
 set_target_properties(passwords-browser-session-tests PROPERTIES TEST_LAUNCHER
     "${DBUS_RUN_SESSION_EXECUTABLE};--config-file=${PROJECT_SOURCE_DIR}/tests/app/dbus-session.conf;--")
 gtest_discover_tests(passwords-browser-session-tests PROPERTIES LABELS logic)
+
+# The relay program itself, started as a browser starts it.
+add_executable(passwords-browser-host-tests host_binary_test.cpp)
+target_link_libraries(passwords-browser-host-tests PRIVATE passwords-browser-host GTest::gtest_main)
+target_compile_options(passwords-browser-host-tests PRIVATE -Wall -Wextra)
+target_compile_definitions(passwords-browser-host-tests PRIVATE
+    PASSWORDS_TEST_HOST_BINARY="$<TARGET_FILE:cutefish-passwords-browser-host>")
+add_dependencies(passwords-browser-host-tests cutefish-passwords-browser-host)
+gtest_discover_tests(passwords-browser-host-tests PROPERTIES LABELS logic)

@@ -61,6 +61,9 @@ public:
 
     // Only ever given http and https addresses.
     virtual void open(const std::string& url) = 0;
+    // Whether the desktop's file manager can be asked to show a folder.
+    virtual bool canRevealFolders() { return false; }
+    virtual void revealFolder(const std::string&) {}
 };
 
 struct Services
@@ -79,6 +82,9 @@ struct Services
 // that file's alone, so that a run with other settings, as a test's, never
 // reaches or stands in for the user's instance.
 std::string instanceServiceName(const std::string& configPath);
+// What tells the instance's names apart, as its bus name's ending; empty
+// for the default settings file.
+std::string instanceSuffix(const std::string& configPath);
 
 // The address to open for an entry's URL field: http and https as they
 // are, a bare host given https, anything else (another scheme, a blank
