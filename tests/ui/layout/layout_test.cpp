@@ -112,14 +112,15 @@ TEST(Layout, HeaderToolsShareTheButtonsLine)
     }
 }
 
-TEST(Layout, HeaderEditSitsBeforeTheSearchField)
+TEST(Layout, HeaderEditSitsAtTheEntryPanesStart)
 {
     for (const double scale : kScales) {
         Fixture fixture(scale);
         fixture.browse();
         const RectF edit = fixture.frame("header:edit");
         const RectF search = fixture.frame("header:search");
-        EXPECT_NEAR(search.x - edit.right(), metrics::plateGap, 1 / scale) << scale;
+        EXPECT_NEAR(edit.x - fixture.frame("detail").x, metrics::pagePadding, 1 / scale) << scale;
+        EXPECT_GE(search.x - edit.right(), metrics::plateGap - 1e-6) << scale;
         EXPECT_EQ(edit.height, HeaderButtonGroup::kSegment);
         EXPECT_NEAR(edit.y + edit.height / 2, buttonsCentre(fixture), 0.5 / scale + 1e-6) << scale;
         EXPECT_GE(edit.x, fixture.frame("detail").x);
@@ -433,15 +434,18 @@ TEST(Layout, EditorRowsLineUp)
         const RectF heading = fixture.frame("editor:heading");
         EXPECT_NEAR(heading.x, fields.x + metrics::cardHorizontalPadding, 1 / scale);
         EXPECT_NEAR(heading.right(), fields.right() - metrics::cardHorizontalPadding, 1 / scale);
-        // In the header, Save before the search field and Cancel before it,
-        // a plate's gap apart.
+        // In the header, Cancel at the cards' edge and Save a plate's gap
+        // after it.
         const RectF cancel = fixture.frame("header:cancel");
         const RectF save = fixture.frame("header:save");
         const RectF search = fixture.frame("header:search");
         EXPECT_FALSE(fixture.driver.shows("header:edit"));
-        EXPECT_NEAR(search.x - save.right(), metrics::plateGap, 1 / scale);
+        EXPECT_NEAR(cancel.x, fields.x, 1 / scale);
+        EXPECT_GE(search.x - save.right(), metrics::plateGap - 1e-6);
         EXPECT_NEAR(save.x - cancel.right(), metrics::plateGap, 1 / scale);
-        EXPECT_EQ(search.width, metrics::searchMaximumWidth);
+        // The search field gives way to them, a little at this size.
+        EXPECT_LE(search.width, metrics::searchMaximumWidth);
+        EXPECT_GT(search.width, metrics::searchMaximumWidth / 2);
         const double centre = buttonsCentre(fixture);
         for (const RectF& button : {cancel, save}) {
             EXPECT_NEAR(button.y + button.height / 2, centre, 0.5 / scale + 1e-6);
