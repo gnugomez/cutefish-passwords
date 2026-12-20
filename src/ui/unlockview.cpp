@@ -4,6 +4,7 @@
 #include "ui/unlockview.h"
 
 #include "ui/style.h"
+#include "ui/unlockform.h"
 #include "ui/widgets.h"
 
 #include "base/i18n.h"
@@ -57,22 +58,9 @@ UnlockView::UnlockView()
     m_path->setElide(Label::Elide::Middle);
     m_path->setTextAlignment(Label::TextAlignment::Center);
 
-    m_password = addChild<TextField>();
-    m_password->setName("unlock:password");
-    m_password->setEchoMode(TextField::EchoMode::Password);
-    m_password->setInputPurpose(TextPurpose::Password);
-    m_password->onAccepted = [this] { submit(); };
-    m_password->onTextChanged = [this] { updateState(); };
-
-    m_error = addChild<Label>();
-    m_error->setName("unlock:error");
-    m_error->setColor(ColorId::DestructiveAction);
-    m_error->setTextAlignment(Label::TextAlignment::Center);
-    m_error->setVisible(false);
-    m_busyIndicator = addChild<BusyIndicator>();
-    m_busyIndicator->setName("unlock:busy");
-    m_busyIndicator->setRunning(false);
-    m_busyIndicator->setVisible(false);
+    m_form = std::make_unique<UnlockForm>(*this, "unlock");
+    m_form->onSubmit = [this](const std::string& password) { unlockRequested.emit(password, m_keyFile); };
+    m_form->onStateChanged = [this] { requestLayout(); };
 
     m_chooseKeyFile = addChild<LinkLabel>();
     m_chooseKeyFile->setName("unlock:keyFile");
@@ -85,10 +73,6 @@ UnlockView::UnlockView()
     m_clearKeyFile->setName("unlock:clearKeyFile");
     m_clearKeyFile->setColor(ColorId::DisabledText);
     m_clearKeyFile->onClicked = [this] { setKeyFile({}); };
-
-    m_submit = addChild<DialogButton>(std::string(), true);
-    m_submit->setName("unlock:submit");
-    m_submit->onClicked = [this] { submit(); };
 
     m_other = addChild<LinkLabel>();
     m_other->setName("unlock:other");
@@ -114,52 +98,44 @@ void UnlockView::setKeyFile(std::string path)
 
 void UnlockView::setBusy(bool busy)
 {
-    if (busy == m_busy)
-        return;
-    m_busy = busy;
-    if (busy)
-        m_error->setVisible(false);
+    m_form->setBusy(busy);
     updateState();
+}
+
+bool UnlockView::isBusy() const
+{
+    return m_form->isBusy();
+}
+
+TextField* UnlockView::passwordField() const
+{
+    return m_form->password();
 }
 
 void UnlockView::showError(std::string message)
 {
-    setBusy(false);
-    m_password->clear();
-    m_error->setText(std::move(message));
-    m_error->setVisible(true);
-    focusPassword();
+    m_form->showError(std::move(message));
     updateState();
 }
 
 void UnlockView::reset()
 {
-    setBusy(false);
-    m_password->clear();
-    m_error->setText({});
-    m_error->setVisible(false);
+    m_form->reset();
     updateState();
 }
 
 void UnlockView::focusPassword()
 {
-    m_password->setFocus(FocusReason::Other);
+    m_form->focus();
 }
 
 void UnlockView::retranslate()
 {
-    m_password->setPlaceholder(tr("Password"));
+    m_form->retranslate();
     m_chooseKeyFile->setText(tr("Use a Key File…"));
     m_clearKeyFile->setToolTip(tr("Remove Key File"));
     m_other->setText(tr("Open Another Database…"));
     updateState();
-}
-
-void UnlockView::submit()
-{
-    if (m_busy || (m_password->text().empty() && m_keyFile.empty()))
-        return;
-    unlockRequested.emit(m_password->text(), m_keyFile);
 }
 
 void UnlockView::updateState()
@@ -171,14 +147,11 @@ void UnlockView::updateState()
     m_clearKeyFile->setVisible(hasKeyFile);
     m_chooseKeyFile->setVisible(!hasKeyFile);
 
-    m_password->setEnabled(!m_busy);
-    m_chooseKeyFile->setEnabled(!m_busy);
-    m_clearKeyFile->setEnabled(!m_busy);
-    m_other->setEnabled(!m_busy);
-    m_submit->setText(m_busy ? tr("Unlocking…") : tr("Unlock"));
-    m_submit->setEnabled(!m_busy && (!m_password->text().empty() || hasKeyFile));
-    m_busyIndicator->setVisible(m_busy);
-    m_busyIndicator->setRunning(m_busy);
+    const bool busy = m_form->isBusy();
+    m_chooseKeyFile->setEnabled(!busy);
+    m_clearKeyFile->setEnabled(!busy);
+    m_other->setEnabled(!busy);
+    m_form->setAllowsEmpty(hasKeyFile);
     requestLayout();
 }
 
@@ -193,9 +166,12 @@ void UnlockView::layout()
 
     const double nameHeight = std::ceil(m_name->sizeHint().height);
     const double pathHeight = std::ceil(m_path->sizeHint().height);
-    const double fieldHeight = std::ceil(m_password->sizeHint().height);
+    TextField* password = m_form->password();
+    Label* error = m_form->error();
+    DialogButton* submit = m_form->submit();
+    const double fieldHeight = std::ceil(password->sizeHint().height);
     const double keyHeight = std::ceil(std::max(m_chooseKeyFile->sizeHint().height, m_keyFileName->sizeHint().height));
-    const double buttonHeight = std::ceil(m_submit->sizeHint().height);
+    const double buttonHeight = std::ceil(submit->sizeHint().height);
     const double otherHeight = std::ceil(m_other->sizeHint().height);
     const double total = kGlyph + kGlyphGap + nameHeight + kPathGap + pathHeight + kFormGap + fieldHeight + kLineGap
                          + kStatusHeight + kLineGap + buttonHeight + kLineGap + keyHeight + kFormGap + otherHeight;
@@ -209,15 +185,15 @@ void UnlockView::layout()
     m_path->setGeometry({wideLeft, y, wide, pathHeight});
     y = snap(y + pathHeight + kFormGap, scale);
 
-    m_password->setGeometry({left, y, inner, fieldHeight});
+    password->setGeometry({left, y, inner, fieldHeight});
     y = snap(y + fieldHeight + kLineGap, scale);
-    const double errorHeight = std::ceil(m_error->sizeHint().height);
-    m_error->setGeometry({wideLeft, y + snap((kStatusHeight - errorHeight) / 2, scale), wide, errorHeight});
-    m_busyIndicator->setGeometry({snap((width - kBusySize) / 2, scale), y + snap((kStatusHeight - kBusySize) / 2, scale),
+    const double errorHeight = std::ceil(error->sizeHint().height);
+    error->setGeometry({wideLeft, y + snap((kStatusHeight - errorHeight) / 2, scale), wide, errorHeight});
+    m_form->busy()->setGeometry({snap((width - kBusySize) / 2, scale), y + snap((kStatusHeight - kBusySize) / 2, scale),
                                   kBusySize, kBusySize});
     y = snap(y + kStatusHeight + kLineGap, scale);
 
-    m_submit->setGeometry({left, y, inner, buttonHeight});
+    submit->setGeometry({left, y, inner, buttonHeight});
     y = snap(y + buttonHeight + kLineGap, scale);
 
     // The key file: a link to choose one, or its name and a button to remove it.

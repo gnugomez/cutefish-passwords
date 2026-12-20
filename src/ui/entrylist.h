@@ -8,6 +8,7 @@
 #include "base/signal.h"
 #include "ui/view.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -58,6 +59,13 @@ public:
 
     // Moves the selection by rows, as the arrow keys do, from the search field.
     void moveSelection(int rows);
+    // Selects the entry as the user's hand does, brought into sight and told,
+    // asking canSelect first.
+    void selectByUser(const model::Uuid& uuid);
+
+    // Asked before the user's hand selects another entry; false keeps the
+    // selection as it is, and the press or key does nothing more.
+    std::function<bool(const model::Uuid& uuid)> canSelect;
 
     void retranslate();
 
@@ -80,8 +88,9 @@ private:
     friend class EntryListRow;
 
     void rowPressed(size_t index, const cutefish::ui::PointerEvent& event, cutefish::ui::PointF windowPosition);
-    // Selects the row by the user's hand: brought into sight, and told.
-    void selectIndex(size_t index);
+    // Selects the row by the user's hand: brought into sight, and told;
+    // false when canSelect kept it from moving.
+    bool selectIndex(size_t index);
     void updateEmpty();
     size_t pageRows() const;
 

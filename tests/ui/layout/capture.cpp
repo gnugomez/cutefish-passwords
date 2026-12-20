@@ -4,6 +4,7 @@
 // Renders every state of the window headless, with its layout:
 //   passwords-ui-capture DIR [SCALE [dark]]
 // The window keeps nothing of the user's: its size is neither read nor saved.
+#include "layout/capture.h"
 #include "support/browserfill.h"
 #include "support/sampledatabase.h"
 #include "ui/entrydetail.h"
@@ -12,15 +13,11 @@
 #include "ui/unlockview.h"
 
 #include "ui/application.h"
-#include "ui/test_driver.h"
-#include "ui/test_input.h"
 #include "ui/theme.h"
-#include "ui/window.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <string>
 
 namespace ui = cutefish::ui;
@@ -28,43 +25,6 @@ namespace model = passwords::model;
 using passwords::ui::PasswordsWindow;
 using passwords::ui::UnlockView;
 using namespace passwords::ui::testing;
-
-namespace {
-
-struct Capture
-{
-    Capture(std::string directory, double scale, bool dark)
-        : m_prefix(std::move(directory) + "/passwords" + (dark ? "-dark" : "") + "@" + std::to_string(int(scale * 100)))
-    {
-        window.window().setScale(scale);
-        window.window().show();
-        driver.setKeyboardFocus(true);
-        driver.setActive(true);
-        driver.layout();
-    }
-
-    void save(const std::string& state)
-    {
-        driver.layout();
-        window.window().grab().savePng(m_prefix + "-" + state + ".png");
-        std::ofstream(m_prefix + "-" + state + ".txt") << window.window().layoutDump();
-    }
-
-    void hover(const std::string& name)
-    {
-        const ui::RectF frame = driver.frame(name);
-        ui::TestInput::movePointer(window.window(), {frame.x + frame.width / 2, frame.y + frame.height / 2});
-        driver.layout();
-    }
-
-    std::string m_prefix;
-    PasswordsWindow window;
-    ui::TestDriver driver{window.window(), [](const std::string& message) {
-                              std::fprintf(stderr, "capture: %s\n", message.c_str());
-                          }};
-};
-
-} // namespace
 
 int main(int argc, char** argv)
 {
@@ -132,5 +92,7 @@ int main(int argc, char** argv)
         showDatabase(capture.window, empty);
         capture.save("browser-empty");
     }
+    captureEditor(directory, scale, dark, database);
+    captureViews(directory, scale, dark, database);
     return 0;
 }

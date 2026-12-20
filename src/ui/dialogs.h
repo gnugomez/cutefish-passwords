@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "base/signal.h"
+
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace cutefish::ui {
+class ConfirmDialog;
+class DialogWindow;
+class Menu;
+class Window;
+}
+
+namespace passwords::ui {
+
+// Asks for a group's name, for a new group or a renamed one. Return or the
+// confirming button accepts a name that is not blank; Escape or Cancel
+// rejects. Names: "group:name", "group:place", "group:cancel",
+// "group:accept".
+class GroupNameDialog
+{
+public:
+    enum class Mode {
+        New,
+        Rename,
+    };
+
+    // The parent group's name says where a new group goes.
+    GroupNameDialog(cutefish::ui::Window* parent, Mode mode, std::string name = {}, std::string parentName = {});
+    ~GroupNameDialog();
+
+    GroupNameDialog(const GroupNameDialog&) = delete;
+    GroupNameDialog& operator=(const GroupNameDialog&) = delete;
+
+    void show();
+    void close();
+    bool isOpen() const;
+    cutefish::ui::Window* window() const;
+
+    // The name, trimmed; the dialog has closed.
+    cutefish::base::Signal<std::string> accepted;
+    cutefish::base::Signal<> rejected;
+
+private:
+    class Content;
+
+    void finish(bool accept);
+
+    cutefish::ui::Window* m_parent;
+    Mode m_mode;
+    std::string m_name;
+    std::string m_parentName;
+    std::unique_ptr<cutefish::ui::DialogWindow> m_dialog;
+    Content* m_content = nullptr;
+};
+
+// The alerts that confirm what cannot be undone, red and with Cancel
+// focused; the caller sets onAccepted and shows them.
+std::unique_ptr<cutefish::ui::ConfirmDialog> deleteEntryConfirmation(cutefish::ui::Window* parent,
+                                                                     const std::string& title);
+std::unique_ptr<cutefish::ui::ConfirmDialog> emptyRecentlyDeletedConfirmation(cutefish::ui::Window* parent,
+                                                                              size_t count);
+// A group's entries and groups go to Recently Deleted with it.
+std::unique_ptr<cutefish::ui::ConfirmDialog> deleteGroupConfirmation(cutefish::ui::Window* parent,
+                                                                     const std::string& name);
+
+// What an entry's context menu offers; an action left empty, or a field the
+// entry lacks, leaves its item disabled.
+struct EntryMenuOptions
+{
+    bool hasUserName = false;
+    bool hasPassword = false;
+    bool hasVerificationCode = false;
+    bool hasUrl = false;
+    // In Recently Deleted: Put Back and Delete Permanently in place of Edit
+    // and Move to Recently Deleted.
+    bool inRecentlyDeleted = false;
+
+    std::function<void()> copyUserName;
+    std::function<void()> copyPassword;
+    std::function<void()> copyVerificationCode;
+    std::function<void()> openWebsite;
+    std::function<void()> edit;
+    std::function<void()> moveToRecentlyDeleted;
+    std::function<void()> putBack;
+    std::function<void()> deletePermanently;
+};
+
+std::unique_ptr<cutefish::ui::Menu> entryContextMenu(EntryMenuOptions options);
+
+// A sidebar group's menu; the root group can be neither renamed nor deleted
+// where the caller says so.
+struct GroupMenuOptions
+{
+    bool canRename = true;
+    bool canDelete = true;
+
+    std::function<void()> newGroup;
+    std::function<void()> rename;
+    std::function<void()> remove;
+};
+
+std::unique_ptr<cutefish::ui::Menu> groupContextMenu(GroupMenuOptions options);
+
+// Recently Deleted's line: Empty Recently Deleted, disabled while empty.
+std::unique_ptr<cutefish::ui::Menu> recentlyDeletedContextMenu(bool isEmpty, std::function<void()> empty);
+
+} // namespace passwords::ui

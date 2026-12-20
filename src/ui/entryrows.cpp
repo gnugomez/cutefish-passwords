@@ -46,6 +46,8 @@ EntryRow entryRowFor(const model::Entry& entry)
     row.uuid = entry.uuid;
     row.title = std::string(trimmed(entry.value(model::fields::Title)));
     row.iconId = entry.iconId;
+    row.hasUserName = !entry.value(model::fields::UserName).empty();
+    row.hasVerificationCode = !entry.value(model::fields::Otp).empty() || !entry.value("TOTP Seed").empty();
     const std::string_view userName = trimmed(entry.value(model::fields::UserName));
     if (!userName.empty())
         row.subtitle = std::string(userName);

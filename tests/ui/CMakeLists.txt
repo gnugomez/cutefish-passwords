@@ -11,7 +11,9 @@ target_compile_options(passwords-ui-sample PRIVATE -Wall -Wextra)
 add_executable(passwords-ui-logic-tests
     logic/main.cpp
     logic/entrydetaildata_test.cpp
+    logic/entryeditdata_test.cpp
     logic/entryrows_test.cpp
+    logic/options_test.cpp
     logic/sidebaritems_test.cpp
 )
 target_link_libraries(passwords-ui-logic-tests PRIVATE passwords-ui-data passwords-ui-sample GTest::gtest)
@@ -26,7 +28,10 @@ add_executable(passwords-ui-scenario-tests
     scenarios/main.cpp
     scenarios/browser_test.cpp
     scenarios/detail_test.cpp
+    scenarios/editor_test.cpp
+    scenarios/quickaccess_test.cpp
     scenarios/unlock_test.cpp
+    scenarios/views_test.cpp
     scenarios/window_test.cpp
 )
 target_link_libraries(passwords-ui-scenario-tests PRIVATE passwords-ui-fill GTest::gtest)
@@ -39,6 +44,7 @@ target_link_libraries(passwords-ui-layout-tests PRIVATE passwords-ui-fill GTest:
 target_compile_options(passwords-ui-layout-tests PRIVATE -Wall -Wextra)
 gtest_discover_tests(passwords-ui-layout-tests PROPERTIES LABELS layout RESOURCE_LOCK passwords-ui)
 
-add_executable(passwords-ui-capture layout/capture.cpp)
+add_executable(passwords-ui-capture layout/capture.cpp layout/capture_views.cpp)
 target_link_libraries(passwords-ui-capture PRIVATE passwords-ui-fill)
+target_include_directories(passwords-ui-capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(passwords-ui-capture PRIVATE -Wall -Wextra)

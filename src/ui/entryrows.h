@@ -20,6 +20,9 @@ struct EntryRow
     // The user name, or the website's host when there is none.
     std::string subtitle;
     int iconId = 0;
+    // What the quick access popup offers to copy besides the password.
+    bool hasUserName = false;
+    bool hasVerificationCode = false;
 };
 
 EntryRow entryRowFor(const model::Entry& entry);

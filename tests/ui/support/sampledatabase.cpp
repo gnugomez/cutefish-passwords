@@ -209,4 +209,13 @@ std::vector<const model::Entry*> allEntries(const model::Database& database)
     return entries;
 }
 
+const model::Entry* findEntry(const model::Database& database, const model::Uuid& uuid)
+{
+    for (const model::Entry* entry : allEntries(database)) {
+        if (entry->uuid == uuid)
+            return entry;
+    }
+    return nullptr;
+}
+
 } // namespace passwords::ui::testing

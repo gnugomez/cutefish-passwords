@@ -1,0 +1,245 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "ui/dialogs.h"
+
+#include "ui/style.h"
+
+#include "base/i18n.h"
+#include "ui/color_provider.h"
+#include "ui/dialog_window.h"
+#include "ui/keys.h"
+#include "ui/label.h"
+#include "ui/menu.h"
+#include "ui/text_field.h"
+#include "ui/theme.h"
+#include "ui/window.h"
+
+#include <algorithm>
+#include <cmath>
+
+using namespace cutefish::ui;
+using cutefish::i18n::format;
+using cutefish::i18n::tr;
+
+namespace passwords::ui {
+
+static constexpr double kDialogWidth = 340;
+// Between the blocks of a dialog.
+static constexpr double kBlockSpacing = 16;
+static constexpr double kCaptionGap = 6;
+
+static std::string trimmed(const std::string& text)
+{
+    const size_t first = text.find_first_not_of(" \t");
+    if (first == std::string::npos)
+        return {};
+    const size_t last = text.find_last_not_of(" \t");
+    return text.substr(first, last - first + 1);
+}
+
+// The name field, where the group goes, and the buttons at the end.
+class GroupNameDialog::Content : public View
+{
+public:
+    Content(GroupNameDialog& dialog, const std::string& name, const std::string& place, const std::string& accept)
+    {
+        field = addChild<TextField>(name);
+        field->setName("group:name");
+        field->setPlaceholder(tr("Name"));
+        field->selectAll();
+        field->onTextChanged = [this] { accepting->setEnabled(!trimmed(field->text()).empty()); };
+        field->onAccepted = [&dialog] { dialog.finish(true); };
+        caption = addChild<Label>(place);
+        caption->setName("group:place");
+        caption->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
+        caption->setElide(Label::Elide::Middle);
+        caption->setVisible(!place.empty());
+        cancel = addChild<DialogButton>(tr("Cancel"));
+        cancel->setName("group:cancel");
+        cancel->onClicked = [&dialog] { dialog.finish(false); };
+        accepting = addChild<DialogButton>(accept, true);
+        accepting->setName("group:accept");
+        accepting->onClicked = [&dialog] { dialog.finish(true); };
+        accepting->setEnabled(!trimmed(name).empty());
+    }
+
+    TextField* field;
+    Label* caption;
+    DialogButton* cancel;
+    DialogButton* accepting;
+
+    double heightForWidth(double) const override
+    {
+        double height = std::ceil(field->sizeHint().height);
+        if (caption->isVisible())
+            height += kCaptionGap + std::ceil(caption->sizeHint().height);
+        return height + kBlockSpacing + std::ceil(accepting->sizeHint().height);
+    }
+
+protected:
+    void layout() override
+    {
+        const double scale = scaleOf(this);
+        const double width = geometry().width;
+        double y = 0;
+        const double fieldHeight = std::ceil(field->sizeHint().height);
+        field->setGeometry({0, y, width, fieldHeight});
+        y += fieldHeight;
+        if (caption->isVisible()) {
+            y += kCaptionGap;
+            const double height = std::ceil(caption->sizeHint().height);
+            caption->setColor(ColorId::DisabledText);
+            caption->setGeometry({0, y, width, height});
+            y += height;
+        }
+        y += kBlockSpacing;
+        double right = width;
+        for (DialogButton* button : {accepting, cancel}) {
+            const SizeF size = button->sizeHint();
+            right = snap(right - std::ceil(size.width), scale);
+            button->setGeometry({right, y, std::ceil(size.width), size.height});
+            right -= metrics::buttonSpacing;
+        }
+    }
+};
+
+GroupNameDialog::GroupNameDialog(Window* parent, Mode mode, std::string name, std::string parentName)
+    : m_parent(parent)
+    , m_mode(mode)
+    , m_name(std::move(name))
+    , m_parentName(std::move(parentName))
+{
+}
+
+GroupNameDialog::~GroupNameDialog() = default;
+
+void GroupNameDialog::show()
+{
+    if (isOpen()) {
+        m_dialog->window()->activate();
+        return;
+    }
+    const bool isNew = m_mode == Mode::New;
+    m_dialog = std::make_unique<DialogWindow>(m_parent, isNew ? tr("New Group") : tr("Rename Group"), kDialogWidth);
+    m_dialog->setCloseVisible(false);
+    const std::string place = isNew && !m_parentName.empty()
+                                  ? format(tr("Inside “{group}”"), {{"group", m_parentName}})
+                                  : std::string();
+    m_content = m_dialog->setContent<Content>(*this, m_name, place, isNew ? tr("Create") : tr("Rename"));
+    m_dialog->window()->addShortcut(NoModifier, key::Escape, [this] { finish(false); });
+    m_dialog->onClosed = [this] { m_content = nullptr; };
+    m_content->field->setFocus(FocusReason::Other);
+    m_dialog->show();
+}
+
+void GroupNameDialog::finish(bool accept)
+{
+    if (!m_content)
+        return;
+    const std::string name = trimmed(m_content->field->text());
+    if (accept && name.empty())
+        return;
+    close();
+    if (accept)
+        accepted.emit(name);
+    else
+        rejected.emit();
+}
+
+void GroupNameDialog::close()
+{
+    if (isOpen())
+        m_dialog->close();
+}
+
+bool GroupNameDialog::isOpen() const
+{
+    return m_dialog && m_dialog->window();
+}
+
+Window* GroupNameDialog::window() const
+{
+    return m_dialog ? m_dialog->window() : nullptr;
+}
+
+static std::unique_ptr<ConfirmDialog> destructive(Window* parent, std::string title, std::string text,
+                                                  std::string confirm)
+{
+    auto dialog = std::make_unique<ConfirmDialog>(parent, std::move(title), std::move(text));
+    dialog->setConfirmText(std::move(confirm));
+    dialog->setDestructive(true);
+    return dialog;
+}
+
+std::unique_ptr<ConfirmDialog> deleteEntryConfirmation(Window* parent, const std::string& title)
+{
+    const std::string shown = title.empty() ? std::string(tr("Untitled")) : title;
+    return destructive(parent, format(tr("Delete “{title}” Permanently?"), {{"title", shown}}),
+                       tr("You can’t undo this action."), tr("Delete"));
+}
+
+std::unique_ptr<ConfirmDialog> emptyRecentlyDeletedConfirmation(Window* parent, size_t count)
+{
+    const std::string text = count == 1 ? std::string(tr("The entry in it will be deleted. You can’t undo this action."))
+                                        : format(tr("The {count} entries in it will be deleted. You can’t undo this "
+                                                    "action."),
+                                                 {{"count", std::to_string(count)}});
+    return destructive(parent, tr("Empty Recently Deleted?"), text, tr("Empty"));
+}
+
+std::unique_ptr<ConfirmDialog> deleteGroupConfirmation(Window* parent, const std::string& name)
+{
+    auto dialog = std::make_unique<ConfirmDialog>(parent, format(tr("Delete “{group}”?"), {{"group", name}}),
+                                                  tr("Its entries and groups move to Recently Deleted."));
+    dialog->setConfirmText(tr("Delete"));
+    dialog->setDestructive(true);
+    return dialog;
+}
+
+static void addAction(Menu& menu, std::string text, const std::function<void()>& action, bool enabled = true,
+                      std::string key = {})
+{
+    const size_t index = menu.addItem(std::move(text), action ? action : [] {});
+    menu.setItemEnabled(index, enabled && bool(action));
+    if (!key.empty())
+        menu.setItemKeyEquivalent(index, std::move(key), ControlModifier);
+}
+
+std::unique_ptr<Menu> entryContextMenu(EntryMenuOptions options)
+{
+    auto menu = std::make_unique<Menu>();
+    addAction(*menu, tr("Copy User Name"), options.copyUserName, options.hasUserName, "b");
+    addAction(*menu, tr("Copy Password"), options.copyPassword, options.hasPassword, "c");
+    addAction(*menu, tr("Copy Verification Code"), options.copyVerificationCode, options.hasVerificationCode, "t");
+    menu->addSeparator();
+    addAction(*menu, tr("Open Website"), options.openWebsite, options.hasUrl);
+    menu->addSeparator();
+    if (options.inRecentlyDeleted) {
+        addAction(*menu, tr("Put Back"), options.putBack);
+        addAction(*menu, tr("Delete Permanently…"), options.deletePermanently);
+    } else {
+        addAction(*menu, tr("Edit"), options.edit);
+        addAction(*menu, tr("Move to Recently Deleted"), options.moveToRecentlyDeleted);
+    }
+    return menu;
+}
+
+std::unique_ptr<Menu> groupContextMenu(GroupMenuOptions options)
+{
+    auto menu = std::make_unique<Menu>();
+    addAction(*menu, tr("New Group…"), options.newGroup);
+    menu->addSeparator();
+    addAction(*menu, tr("Rename…"), options.rename, options.canRename);
+    addAction(*menu, tr("Delete…"), options.remove, options.canDelete);
+    return menu;
+}
+
+std::unique_ptr<Menu> recentlyDeletedContextMenu(bool isEmpty, std::function<void()> empty)
+{
+    auto menu = std::make_unique<Menu>();
+    addAction(*menu, tr("Empty Recently Deleted…"), empty, !isEmpty);
+    return menu;
+}
+
+} // namespace passwords::ui

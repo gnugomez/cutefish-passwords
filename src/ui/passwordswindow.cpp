@@ -5,11 +5,14 @@
 
 #include "ui/browserview.h"
 #include "ui/entrydetail.h"
+#include "ui/entryeditor.h"
+#include "ui/generatorview.h"
 #include "ui/entrylist.h"
 #include "ui/sidebar.h"
 #include "ui/style.h"
 #include "ui/unlockview.h"
 #include "ui/welcomeview.h"
+#include "ui/widgets.h"
 
 #include "base/i18n.h"
 #include "ui/about_dialog.h"
@@ -180,6 +183,12 @@ PasswordsWindow::PasswordsWindow(Options options)
     m_root = root.get();
     m_window.setContentView(std::move(root));
     m_toast = std::make_unique<Toast>(&m_window);
+    m_generator = std::make_unique<GeneratorPopup>();
+    m_generatorUse = m_generator->view().usePasswordRequested.connect([this](const std::string& password) {
+        if (browserView().isEditing())
+            entryEditor().setPassword(password);
+    });
+    m_generateRequested = entryEditor().generateRequested.connect([this] { openGenerator(); });
 
     m_root->onLayout = [this] { updateBackground(); };
     m_window.onActiveChanged = [this] {
@@ -242,6 +251,21 @@ EntryDetail& PasswordsWindow::entryDetail() const
     return m_root->browser->entryDetail();
 }
 
+EntryEditor& PasswordsWindow::entryEditor() const
+{
+    return m_root->browser->entryEditor();
+}
+
+void PasswordsWindow::openGenerator()
+{
+    if (m_content != Content::Browser)
+        return;
+    const bool editing = browserView().isEditing();
+    m_generator->view().setUseVisible(editing);
+    View* anchor = editing ? static_cast<View*>(entryEditor().generateButton()) : m_root->bar->menuPlate;
+    m_generator->popupFor(anchor);
+}
+
 void PasswordsWindow::showContent(Content content)
 {
     m_content = content;
@@ -285,7 +309,7 @@ void PasswordsWindow::focusSearch()
 
 void PasswordsWindow::copyField(const std::string& key)
 {
-    if (m_content != Content::Browser)
+    if (m_content != Content::Browser || browserView().isEditing())
         return;
     const auto& entry = entryDetail().entry();
     if (!entry)
@@ -300,7 +324,7 @@ void PasswordsWindow::copyField(const std::string& key)
 
 void PasswordsWindow::copyVerificationCode()
 {
-    if (m_content != Content::Browser)
+    if (m_content != Content::Browser || browserView().isEditing())
         return;
     const auto& entry = entryDetail().entry();
     if (entry && entry->hasVerificationCode)
@@ -323,6 +347,10 @@ void PasswordsWindow::bindShortcuts()
     m_window.addShortcut(ControlModifier, key::letter('b'), [this] { copyField(std::string(model::fields::UserName)); });
     m_window.addShortcut(ControlModifier, key::letter('c'), [this] { copyField(std::string(model::fields::Password)); });
     m_window.addShortcut(ControlModifier, key::letter('t'), [this] { copyVerificationCode(); });
+    m_window.addShortcut(ControlModifier, key::letter('s'), [this, browsing] {
+        if (browsing() && browserView().isEditing())
+            entryEditor().save();
+    });
     m_window.addShortcut(ControlModifier, ',', [this] { preferencesRequested.emit(); });
     m_window.addShortcut(ControlModifier, key::letter('q'), [] { Application::instance()->quit(); });
 }
@@ -338,7 +366,7 @@ void PasswordsWindow::buildMainMenu()
     application->setRole(MenuRole::Application);
     application->addItem(tr("About Passwords"), [this] { openAbout(); });
     application->addSeparator();
-    const size_t preferences = application->addItem(tr("Preferences…"), [this] { preferencesRequested.emit(); });
+    const size_t preferences = application->addItem(tr("Settings…"), [this] { preferencesRequested.emit(); });
     application->setItemKeyEquivalent(preferences, ",", ctrl);
     application->addSeparator();
     application->addItem(tr("Hide Passwords"), [this] { m_window.hideApplication(); });
@@ -401,8 +429,10 @@ void PasswordsWindow::openHeaderMenu()
     const size_t lock = m_headerMenu->addItem(tr("Lock"), [this] { lockRequested.emit(); });
     m_headerMenu->setItemKeyEquivalent(lock, "l", ControlModifier);
     m_headerMenu->setItemEnabled(lock, browsing);
+    const size_t generator = m_headerMenu->addItem(tr("Password Generator"), [this] { openGenerator(); });
+    m_headerMenu->setItemEnabled(generator, browsing);
     m_headerMenu->addSeparator();
-    const size_t preferences = m_headerMenu->addItem(tr("Preferences…"), [this] { preferencesRequested.emit(); });
+    const size_t preferences = m_headerMenu->addItem(tr("Settings…"), [this] { preferencesRequested.emit(); });
     m_headerMenu->setItemKeyEquivalent(preferences, ",", ControlModifier);
     m_headerMenu->addItem(tr("About Passwords"), [this] { openAbout(); });
     HeaderButton* button = m_root->bar->menu;
@@ -434,6 +464,8 @@ void PasswordsWindow::retranslate()
     sidebar().retranslate();
     entryList().retranslate();
     entryDetail().retranslate();
+    entryEditor().retranslate();
+    m_generator->view().retranslate();
     buildMainMenu();
     const bool about = m_about && m_about->isShown();
     m_about.reset();

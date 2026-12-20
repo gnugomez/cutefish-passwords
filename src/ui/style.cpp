@@ -35,6 +35,10 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::CountdownTrack] = withAlpha(ColorId::Text, dark ? 0.16 : 0.1);
     // Settings' and Disk Utility's header titles and section labels.
     mixer[PasswordsColor::TitleText] = withAlpha(ColorId::Text, 0.85);
+    mixer[PasswordsColor::StrengthWeak] = ColorId::DestructiveAction;
+    mixer[PasswordsColor::StrengthFair] = accent::orange;
+    mixer[PasswordsColor::StrengthGood] = withAlpha(accent::green, 0.75);
+    mixer[PasswordsColor::StrengthStrong] = accent::green;
 }
 
 double scaleOf(const View* view)
@@ -56,6 +60,12 @@ void paintColumnEdge(Painter& painter, double x, double height)
     const Color separator = color(ColorId::HeaderSeparator);
     painter.drawRoundedRect({x - lineWidth, 0, lineWidth, height}, {0},
                             separator.withAlpha(separator.a / 255.0 * 0.5 * scale / devicePixels));
+}
+
+std::string monospaceFamily()
+{
+    const std::string& family = Theme::current().fixedFontFamily;
+    return family.empty() ? std::string("monospace") : family;
 }
 
 void registerGlyphs()
