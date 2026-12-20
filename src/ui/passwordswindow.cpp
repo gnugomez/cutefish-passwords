@@ -31,6 +31,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 using namespace cutefish::ui;
 using cutefish::i18n::tr;
@@ -38,8 +40,10 @@ using cutefish::i18n::tr;
 namespace passwords::ui {
 
 // The header's tools over the window buttons' line: the list's heading,
-// Sort By and New Password over the entry list, the search field and the main
-// menu's button at the end. It lies in a WindowHeader, under its buttons.
+// Sort By and New Password over the entry list; over the entry, Edit (Recover
+// for an entry in Deleted, Cancel and Save while editing), the search field
+// and the main menu's button at the end. It lies in a WindowHeader, under its
+// buttons.
 class PasswordsWindow::HeaderBar : public View
 {
 public:
@@ -60,6 +64,11 @@ public:
         sort->setName("header:sort");
         add = listPlate->addButton("add");
         add->setName("header:add");
+        edit = addChild<HeaderTextButton>();
+        cancel = addChild<HeaderTextButton>();
+        cancel->setName("header:cancel");
+        save = addChild<HeaderTextButton>(std::string(), true);
+        save->setName("header:save");
         search = addChild<SearchField>();
         search->setName("header:search");
         // Settings' search field: its glyphs 8 from the ends and 4 from the text.
@@ -76,6 +85,21 @@ public:
         listPlate->setVisible(browsing);
         listTitle->setVisible(browsing);
         listCount->setVisible(browsing);
+        updateEditing();
+    }
+
+    // Edit for the entry shown, or Cancel and Save while it is edited.
+    void updateEditing()
+    {
+        const bool editing = m_browsing && m_browser->isEditing();
+        const auto& entry = m_browser->entryDetail().entry();
+        const bool deleted = entry && entry->inRecentlyDeleted;
+        edit->setVisible(m_browsing && !editing && entry.has_value());
+        edit->setName(deleted ? "header:recover" : "header:edit");
+        edit->setText(deleted ? tr("Recover") : tr("Edit"));
+        cancel->setVisible(editing);
+        save->setVisible(editing);
+        save->setEnabled(m_browser->entryEditor().canSave());
         requestLayout();
     }
 
@@ -84,6 +108,9 @@ public:
     HeaderButtonGroup* listPlate;
     HeaderButton* sort;
     HeaderButton* add;
+    HeaderTextButton* edit;
+    HeaderTextButton* cancel;
+    HeaderTextButton* save;
     SearchField* search;
     HeaderButtonGroup* menuPlate;
     HeaderButton* menu;
@@ -146,11 +173,31 @@ protected:
         listCount->setColor(ColorId::DisabledText);
         listCount->setGeometry({textX, top + titleHeight, textWidth, countHeight});
 
+        // Edit, or Cancel and Save, before the search field, which gives way
+        // first in a narrow window.
+        // Whole device pixels wide, so the gaps between them stay whole.
+        std::vector<std::pair<HeaderTextButton*, double>> actions;
+        double actionsWidth = 0;
+        for (HeaderTextButton* button : {edit, cancel, save}) {
+            if (!button->isVisible())
+                continue;
+            const double buttonWidth = std::ceil(button->sizeHint().width * scale) / scale;
+            actions.emplace_back(button, buttonWidth);
+            actionsWidth += buttonWidth + metrics::plateGap;
+        }
         const double searchRight = snap(right - metrics::plateGap, scale);
         const double searchLeft =
-            snap(std::max(listRight + metrics::listMargin, searchRight - metrics::searchMaximumWidth), scale);
+            snap(std::max(listRight + metrics::listMargin + actionsWidth, searchRight - metrics::searchMaximumWidth),
+                 scale);
         search->setGeometry({searchLeft, snap(centre - metrics::searchHeight / 2, scale),
                              std::max(0.0, searchRight - searchLeft), metrics::searchHeight});
+        double x = std::min(searchLeft, searchRight) - metrics::plateGap;
+        for (auto action = actions.rbegin(); action != actions.rend(); ++action) {
+            const auto [button, buttonWidth] = *action;
+            x = snap(x - buttonWidth, scale);
+            button->setGeometry({x, plateTop, buttonWidth, plate});
+            x -= metrics::plateGap;
+        }
     }
 
 private:
@@ -171,6 +218,7 @@ public:
         header->setContentUnderButtons(true);
         bar = header->setContent<HeaderBar>(browser);
         browser->onColumnsMoved = [this] { bar->requestLayout(); };
+        browser->onEditStateChanged = [this] { bar->updateEditing(); };
     }
 
     bool acceptsPointer() const override { return false; }
@@ -243,6 +291,9 @@ PasswordsWindow::PasswordsWindow(Options options)
     bar->add->onClicked = [this] { newEntryRequested.emit(); };
     bar->sort->onClicked = [this] { openSortMenu(); };
     bar->menu->onClicked = [this] { openHeaderMenu(); };
+    bar->edit->onClicked = [this] { entryDetail().requestEdit(); };
+    bar->cancel->onClicked = [this] { entryEditor().requestCancel(); };
+    bar->save->onClicked = [this] { entryEditor().save(); };
 
     bindShortcuts();
     retranslate();
@@ -462,6 +513,12 @@ void PasswordsWindow::bindShortcuts()
         if (browsing() && browserView().isEditing())
             entryEditor().save();
     });
+    // The editor takes Escape itself while it has focus, which a click on the
+    // header's Cancel or Save leaves.
+    m_window.addShortcut(NoModifier, key::Escape, [this, browsing] {
+        if (browsing() && browserView().isEditing())
+            entryEditor().requestCancel();
+    });
     m_window.addShortcut(ControlModifier, ',', [this] { preferencesRequested.emit(); });
     m_window.addShortcut(ControlModifier, key::letter('q'), [this] { quit(); });
 }
@@ -580,6 +637,9 @@ void PasswordsWindow::retranslate()
     m_root->bar->add->setToolTip(tr("New Password"));
     m_root->bar->sort->setToolTip(tr("Sort By"));
     m_root->bar->menu->setToolTip(tr("Menu"));
+    m_root->bar->cancel->setText(tr("Cancel"));
+    m_root->bar->save->setText(tr("Save"));
+    m_root->bar->updateEditing();
     m_root->welcome->retranslate();
     m_root->unlock->retranslate();
     sidebar().retranslate();

@@ -77,6 +77,12 @@ BrowserView::BrowserView()
         return false;
     };
 
+    m_detail->onEntryChanged = [this] {
+        if (onEditStateChanged)
+            onEditStateChanged();
+    };
+    m_editor->onCanSaveChanged = m_detail->onEntryChanged;
+
     m_listDivider->onResized = [this](double width) { setListWidth(width); };
     m_listDivider->onFinished = [this](double width) {
         setListWidth(width);
@@ -94,6 +100,8 @@ void BrowserView::beginEditing(EntryEditData data, bool isNew)
     m_detail->setVisible(false);
     m_editor->focusTitle();
     requestLayout();
+    if (onEditStateChanged)
+        onEditStateChanged();
 }
 
 void BrowserView::endEditing()
@@ -108,6 +116,8 @@ void BrowserView::endEditing()
     if (focused)
         m_list->setFocus();
     requestLayout();
+    if (onEditStateChanged)
+        onEditStateChanged();
 }
 
 void BrowserView::setSidebarWidth(double width)

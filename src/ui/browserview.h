@@ -58,6 +58,9 @@ public:
     cutefish::base::Signal<> columnsResized;
     // While an edge is dragged, for the header above the columns.
     std::function<void()> onColumnsMoved;
+    // The entry shown changed, editing began or ended, or the editor's
+    // canSave() changed: for the header's Edit, Cancel and Save.
+    std::function<void()> onEditStateChanged;
 
 protected:
     void layout() override;

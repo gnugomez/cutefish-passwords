@@ -36,8 +36,7 @@ namespace passwords::ui {
 // A space as wide as the font's size, for a group's depth in the list.
 static constexpr const char* kIndent = "\u2003";
 
-// The entry's title, or what it is while it has none, and Cancel and Save
-// where the details have Edit.
+// The entry's title, or what it is while it has none.
 class EntryEditor::Heading : public View
 {
 public:
@@ -50,20 +49,11 @@ public:
         title->setFontSize(metrics::titleSize);
         title->setWeight(600);
         title->setElide(Label::Elide::Right);
-        cancel = addChild<DialogButton>();
-        cancel->setName("editor:cancel");
-        save = addChild<DialogButton>(std::string(), true);
-        save->setName("editor:save");
     }
 
     Label* title;
-    DialogButton* cancel;
-    DialogButton* save;
 
-    SizeF sizeHint() const override
-    {
-        return {0, std::max(std::ceil(title->sizeHint().height), std::ceil(save->sizeHint().height))};
-    }
+    SizeF sizeHint() const override { return {0, std::ceil(title->sizeHint().height)}; }
 
 protected:
     void layout() override
@@ -71,18 +61,11 @@ protected:
         const double scale = scaleOf(this);
         const double width = geometry().width;
         const double height = geometry().height;
-        double right = width - metrics::cardHorizontalPadding;
-        for (DialogButton* button : {save, cancel}) {
-            const SizeF size = button->sizeHint();
-            right = snap(right - std::ceil(size.width), scale);
-            button->setGeometry({right, snap((height - size.height) / 2, scale), std::ceil(size.width), size.height});
-            right -= metrics::buttonSpacing;
-        }
         const double x = metrics::cardHorizontalPadding;
         const double titleHeight = std::ceil(title->sizeHint().height);
         title->setColor(ColorId::Text);
         title->setGeometry({x, snap((height - titleHeight) / 2, scale),
-                            std::max(0.0, right + metrics::buttonSpacing - metrics::rowSpacing - x), titleHeight});
+                            std::max(0.0, width - metrics::cardHorizontalPadding - x), titleHeight});
     }
 };
 
@@ -218,8 +201,6 @@ void EntryEditor::rebuild()
     const EntryEditData& data = m_original;
 
     m_heading = m_column->addChild<Heading>();
-    m_heading->cancel->onClicked = [this] { requestCancel(); };
-    m_heading->save->onClicked = [this] { save(); };
 
     ColumnLayout* main = addSection(m_column, {});
     auto* fields = main->addChild<FormCard>();
@@ -584,7 +565,11 @@ void EntryEditor::updateState()
     const bool otpProblem = !m_otpValid && !current.otp.empty();
     m_otpProblem->setVisible(otpProblem);
     m_otp->setProblem(otpProblem);
-    m_heading->save->setEnabled(problems.empty());
+    if (problems.empty() != m_canSave) {
+        m_canSave = problems.empty();
+        if (onCanSaveChanged)
+            onCanSaveChanged();
+    }
     const std::string title = current.title.empty() ? std::string(m_isNew ? tr("New Password") : tr("Untitled"))
                                                     : current.title;
     if (title != m_heading->title->text()) {
@@ -598,8 +583,6 @@ void EntryEditor::retranslate()
 {
     if (!m_heading)
         return;
-    m_heading->cancel->setText(tr("Cancel"));
-    m_heading->save->setText(tr("Save"));
     if (m_delete)
         m_delete->link->setText(tr("Delete Password"));
     m_title->field()->setPlaceholder(tr("Required"));

@@ -64,7 +64,7 @@ TEST_F(EditTest, NewEntryIsSavedToTheFileWithEveryStandardField)
     retype("editor:input:Password", "forum secret");
     retype("editor:input:otp", "JBSW Y3DP EHPK 3PXP");
     EXPECT_FALSE(driver().shows("editor:otpProblem"));
-    driver().click("editor:save");
+    driver().click("header:save");
     EXPECT_FALSE(editing());
     EXPECT_EQ(window().entryDetail().entry()->title, "Forum");
     EXPECT_EQ(window().entryList().selected(), uuidOf("Forum"));
@@ -93,7 +93,7 @@ TEST_F(EditTest, AnInvalidOneTimePasswordIsNotSaved)
     retype("editor:input:Title", "Odd");
     retype("editor:input:otp", "not a secret!");
     EXPECT_TRUE(driver().shows("editor:otpProblem"));
-    driver().click("editor:save");
+    driver().click("header:save");
     EXPECT_TRUE(editing());
     EXPECT_EQ(listedTitles().size(), 3u);
 }
@@ -102,7 +102,7 @@ TEST_F(EditTest, EditingChangesTheEntryAndMovesIt)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:edit");
+    driver().click("header:edit");
     ASSERT_TRUE(editing());
     retype("editor:input:UserName", "samantha");
     ui::EntryEditData data = window().entryEditor().data();
@@ -123,7 +123,7 @@ TEST_F(EditTest, LeavingAChangedEditorAsksFirst)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:edit");
+    driver().click("header:edit");
     retype("editor:input:Title", "Chatter");
     window().entryList().selectByUser(uuidOf("Mail"));
     ASSERT_NE(driver().dialog(), nullptr);
@@ -144,8 +144,8 @@ TEST_F(EditTest, CancelWithoutChangesLeavesAtOnce)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:edit");
-    driver().click("editor:cancel");
+    driver().click("header:edit");
+    driver().click("header:cancel");
     EXPECT_FALSE(editing());
     EXPECT_EQ(driver().dialog(), nullptr);
 }
@@ -154,7 +154,7 @@ TEST_F(EditTest, LockingLeavesTheEditorAndForgetsTheDraft)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:edit");
+    driver().click("header:edit");
     retype("editor:input:Password", "draft secret");
     session->lock();
     driver().layout();
@@ -231,8 +231,8 @@ TEST_F(EditTest, RecoverFromTheDetail)
     ASSERT_TRUE(driver().choosePopupItem("Delete Password"));
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::RecentlyDeleted));
     selectTitle("Chat");
-    EXPECT_FALSE(driver().shows("detail:edit"));
-    driver().click("detail:recover");
+    EXPECT_FALSE(driver().shows("header:edit"));
+    driver().click("header:recover");
     EXPECT_TRUE(listedTitles().empty());
     EXPECT_TRUE(driver().showsText("Recovered."));
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));
@@ -243,7 +243,7 @@ TEST_F(EditTest, DeletingFromTheEditorAsksFirst)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:edit");
+    driver().click("header:edit");
     driver().layout();
     // At the end of the form.
     cutefish::ui::ScrollEvent toTheEnd;
@@ -357,7 +357,7 @@ TEST_F(EditTest, EmailAndFurtherWebsitesAreEdited)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:edit");
+    driver().click("header:edit");
     ASSERT_TRUE(editing());
     ASSERT_TRUE(driver().shows("editor:input:Email"));
     EXPECT_LT(driver().frame("editor:input:UserName").y, driver().frame("editor:input:Email").y);
@@ -372,7 +372,7 @@ TEST_F(EditTest, EmailAndFurtherWebsitesAreEdited)
     EXPECT_TRUE(driver().click("editor:addWebsite"));
     driver().layout();
     driver().typeText("two.example.org");
-    driver().click("editor:save");
+    driver().click("header:save");
     EXPECT_FALSE(editing());
     const model::Entry* chat = session->findEntry(uuidOf("Chat"));
     ASSERT_TRUE(chat);
@@ -380,13 +380,13 @@ TEST_F(EditTest, EmailAndFurtherWebsitesAreEdited)
     EXPECT_EQ(chat->value("URL-2"), "one.example.org");
     EXPECT_EQ(chat->value("URL-3"), "two.example.org");
 
-    driver().click("detail:edit");
+    driver().click("header:edit");
     driver().layout();
     ASSERT_TRUE(driver().shows("editor:website:0:remove"));
     EXPECT_TRUE(driver().click("editor:website:0:remove"));
     driver().layout();
     EXPECT_EQ(driver().text("editor:input:website:0"), "two.example.org");
-    driver().click("editor:save");
+    driver().click("header:save");
     chat = session->findEntry(uuidOf("Chat"));
     EXPECT_EQ(chat->field("URL-2"), nullptr);
     EXPECT_EQ(chat->value("URL-3"), "two.example.org");
@@ -398,7 +398,7 @@ TEST_F(EditTest, ATagWithAColonIsRefused)
 {
     startUnlocked();
     selectTitle("Chat");
-    driver().click("detail:edit");
+    driver().click("header:edit");
     cutefish::ui::ScrollEvent toTheEnd;
     toTheEnd.deltaY = 2000;
     driver().scroll("editor:scroll", toTheEnd);
@@ -408,14 +408,14 @@ TEST_F(EditTest, ATagWithAColonIsRefused)
     cutefish::ui::ScrollEvent toTheTop;
     toTheTop.deltaY = -2000;
     driver().scroll("editor:scroll", toTheTop);
-    driver().click("editor:save");
+    driver().click("header:save");
     EXPECT_TRUE(editing());
     driver().scroll("editor:scroll", toTheEnd);
     retype("editor:input:tags", "home");
     driver().layout();
     EXPECT_FALSE(driver().shows("editor:tagProblem"));
     driver().scroll("editor:scroll", toTheTop);
-    driver().click("editor:save");
+    driver().click("header:save");
     EXPECT_FALSE(editing());
     EXPECT_EQ(session->findEntry(uuidOf("Chat"))->tags, std::vector<std::string>{"home"});
 }

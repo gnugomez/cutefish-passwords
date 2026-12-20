@@ -4,6 +4,7 @@
 #include "scenarios/scenario.h"
 #include "support/browserfill.h"
 #include "support/sampledatabase.h"
+#include "ui/browserview.h"
 #include "ui/detailrows.h"
 #include "ui/entrydetail.h"
 #include "ui/entrydetaildata.h"
@@ -50,6 +51,33 @@ TEST(DetailScenario, NothingSelected)
     EXPECT_TRUE(scenario.driver.shows("detail:empty"));
     EXPECT_TRUE(scenario.driver.showsText("No Item Selected"));
     EXPECT_FALSE(scenario.driver.shows("detail:title"));
+    EXPECT_FALSE(scenario.driver.shows("header:edit"));
+    EXPECT_FALSE(scenario.driver.shows("header:recover"));
+}
+
+TEST(DetailScenario, HeaderOffersEditThenCancelAndSave)
+{
+    DetailScenario scenario;
+    EXPECT_EQ(scenario.driver.text("header:edit"), "Edit");
+    EXPECT_FALSE(scenario.driver.shows("header:cancel"));
+    EXPECT_FALSE(scenario.driver.shows("header:save"));
+    editEntry(scenario.window, scenario.database, fullEntryUuid());
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("header:edit"));
+    EXPECT_EQ(scenario.driver.text("header:cancel"), "Cancel");
+    EXPECT_EQ(scenario.driver.text("header:save"), "Save");
+    scenario.window.browserView().endEditing();
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("header:edit"));
+    EXPECT_FALSE(scenario.driver.shows("header:save"));
+
+    // Not on the welcome or unlock screens.
+    scenario.window.showContent(PasswordsWindow::Content::Unlock);
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("header:edit"));
+    scenario.window.showContent(PasswordsWindow::Content::Welcome);
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("header:edit"));
 }
 
 TEST(DetailScenario, ShowsEveryField)
@@ -199,7 +227,7 @@ TEST(DetailScenario, ActionsAsk)
     scenario.hover("detail:attachment:contract.pdf");
     scenario.driver.click("detail:save:contract.pdf");
     EXPECT_EQ(saved, std::vector<std::string>{"contract.pdf"});
-    scenario.driver.click("detail:edit");
+    scenario.driver.click("header:edit");
     EXPECT_EQ(edits, 1);
 }
 
@@ -239,15 +267,15 @@ TEST(DetailScenario, DeletedOffersRecoverAndDelete)
     data.weakPassword = true;
     scenario.detail().setEntry(data);
     scenario.driver.layout();
-    EXPECT_FALSE(scenario.driver.shows("detail:edit"));
+    EXPECT_FALSE(scenario.driver.shows("header:edit"));
     // Nothing to change about an entry that is gone.
     EXPECT_FALSE(scenario.driver.shows("detail:recommendation"));
     int recovers = 0;
     int deletes = 0;
     auto a = scenario.detail().recoverRequested.connect([&] { ++recovers; });
     auto b = scenario.detail().deleteRequested.connect([&] { ++deletes; });
-    EXPECT_EQ(scenario.driver.text("detail:recover"), "Recover");
-    scenario.driver.click("detail:recover");
+    EXPECT_EQ(scenario.driver.text("header:recover"), "Recover");
+    scenario.driver.click("header:recover");
     EXPECT_EQ(recovers, 1);
     EXPECT_EQ(scenario.driver.text("detail:delete"), "Delete Permanently…");
     scenario.driver.click("detail:delete");
