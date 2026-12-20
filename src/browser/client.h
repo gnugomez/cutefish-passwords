@@ -1,0 +1,169 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "app/environment.h"
+#include "browser/envelope.h"
+#include "browser/entry_access.h"
+#include "browser/prompter.h"
+#include "browser/protocol.h"
+#include "browser/store.h"
+#include "model/model.h"
+#include "vault/generator.h"
+
+#include "base/json.h"
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+// One browser client of the protocol: its key exchange, its association
+// with the database and the requests it makes.
+namespace passwords::browser {
+
+class PublicSuffixList;
+
+struct ClientPolicy
+{
+    const PublicSuffixList* suffixes = nullptr;
+    vault::GeneratorOptions generator;
+    // Passkeys for http://localhost and names under "localhost".
+    bool allowLocalhostPasskeys = false;
+    // Offer entries past their expiry date.
+    bool allowExpiredEntries = false;
+    // How long a question waits for the user before it is withdrawn;
+    // passkey questions wait as long as the page said, within 15 s-2 min.
+    std::chrono::milliseconds promptTimeout{120000};
+    // Questions waiting for the user at once, across all clients.
+    size_t maxPendingPrompts = 4;
+    // The server's loop's timers when unset.
+    app::TimerFactory timers;
+};
+
+// What the clients of one server share.
+struct ClientContext
+{
+    Store& store;
+    Prompter& prompter;
+    const ClientPolicy& policy;
+    // Raised at most once while the database stays locked.
+    std::function<void()> requestUnlock;
+    size_t pendingPrompts = 0;
+    bool unlockRequested = false;
+};
+
+// The hex SHA-256 of the root group's UUID in hex: what the protocol calls
+// the database hash. Empty when locked.
+std::string databaseHash(const Store& store);
+
+// The custom data keys of an association named `name`.
+std::string associationKey(std::string_view name);
+std::string associationCreatedKey(std::string_view name);
+
+class ClientSession
+{
+public:
+    using Send = std::function<void(const cutefish::base::json::Value&)>;
+
+    ClientSession(ClientContext& context, Send send);
+    // Withdraws a question still waiting; its request is not answered.
+    ~ClientSession();
+
+    ClientSession(const ClientSession&) = delete;
+    ClientSession& operator=(const ClientSession&) = delete;
+
+    // One message from the browser; every one gets exactly one reply
+    // through `send`, now or once the user has answered.
+    void handle(const cutefish::base::json::Value& message);
+
+    // The database locked: the association must be tested again, and a
+    // waiting question is withdrawn and its request refused.
+    void databaseLocked();
+
+    bool hasKeys() const { return m_keys != nullptr; }
+    bool isWaiting() const { return m_pending != nullptr; }
+
+private:
+    struct Association
+    {
+        std::string name;
+        std::string key;
+        std::string databaseHash;
+    };
+
+    struct Request
+    {
+        std::string action;
+        envelope::Nonce replyNonce{};
+        std::string requestId;
+        cutefish::base::json::Value body;
+    };
+
+    struct Pending;
+
+    void changePublicKeys(const cutefish::base::json::Value& message);
+    std::optional<Request> open(const cutefish::base::json::Value& message, std::string_view action);
+
+    void reply(const cutefish::base::json::Value& message);
+    void replyError(const std::string& action, protocol::Error error, const std::string& requestId = {});
+    void replyError(const Request& request, protocol::Error error);
+    // An encrypted success: version, success and nonce plus `params`.
+    void respond(const Request& request, cutefish::base::json::Value params);
+
+    bool isAssociated() const;
+    // The names of the associations among the request's "keys" that this
+    // database holds.
+    std::vector<std::string> provenAssociations(const cutefish::base::json::Value& keys) const;
+    Visibility visibility(std::vector<std::string> associations) const;
+
+    // Asks the user, unless another question of this client is waiting or
+    // too many are; false then, and nothing is asked.
+    template<typename Decision, typename Start>
+    bool ask(const Request& request, std::chrono::milliseconds timeout, Start start,
+             std::function<void(Decision)> decided, std::function<void()> abandoned);
+    void finishPending();
+    void abandonPending();
+
+    void getDatabaseHash(const Request& request);
+    void associate(const Request& request);
+    void testAssociate(const Request& request);
+    void generatePassword(const Request& request);
+    void lockDatabase(const Request& request);
+
+    // client_logins.cpp
+    void getLogins(const Request& request);
+    void finishGetLogins(const Request& request, const std::vector<model::Uuid>& allowed);
+    void setLogin(const Request& request);
+    void saveNewLogin(const Request& request);
+    void getDatabaseGroups(const Request& request);
+    void createNewGroup(const Request& request);
+    void getTotp(const Request& request);
+
+    // client_passkeys.cpp
+    void passkeysRegister(const Request& request);
+    void passkeysGet(const Request& request);
+    void respondPasskeyError(const Request& request, protocol::Error error);
+
+    ClientContext& m_context;
+    Send m_send;
+    std::unique_ptr<envelope::KeyPair> m_keys;
+    envelope::PublicKey m_clientKey{};
+    // Every nonce this key pair has been used with, either way: a request
+    // repeating one, or whose answer would, is refused.
+    std::set<envelope::Nonce> m_usedNonces;
+    std::optional<Association> m_association;
+    // Entries this client was given by get-logins since it associated.
+    std::set<model::Uuid> m_released;
+    std::unique_ptr<Pending> m_pending;
+    uint64_t m_promptGeneration = 0;
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+};
+
+} // namespace passwords::browser

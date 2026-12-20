@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "browser/client.h"
+
+#include "base/signal.h"
+
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace cutefish::base {
+class EventLoop;
+class LocalServer;
+}
+
+// The browser integration inside the application: a Unix socket the
+// native messaging host connects to, one protocol session per browser
+// client on it, all on the event loop's thread.
+namespace passwords::browser {
+
+class Prompter;
+class Store;
+
+struct ServerOptions
+{
+    // See socket_location.h. Its directory is created owner-only when
+    // missing, and must be a directory of this user's with no access for
+    // anyone else.
+    std::string socketPath;
+    ClientPolicy policy;
+    size_t maxConnections = 16;
+    // Browser clients on one connection; the oldest goes when another comes.
+    size_t maxClientsPerConnection = 4;
+    // A peer that reads nothing while this much waits for it is dropped.
+    size_t maxQueuedOutput = 4 * 1024 * 1024;
+    // Who may connect. Null: processes of this user, by SO_PEERCRED.
+    std::function<bool(int fd)> acceptPeer;
+};
+
+// True when the process at the other end of the connected Unix socket runs
+// as this process's effective user.
+bool isSameUser(int fd);
+
+class Server
+{
+public:
+    // The loop is the calling thread's when none is given.
+    Server(Store& store, Prompter& prompter, ServerOptions options, cutefish::base::EventLoop* loop = nullptr);
+    // Closes every connection, withdrawing their questions, and removes the
+    // socket.
+    ~Server();
+
+    Server(const Server&) = delete;
+    Server& operator=(const Server&) = delete;
+
+    // False, with errorText(), when the directory is unsafe or another
+    // server listens at the path.
+    bool start();
+    void stop();
+    bool isListening() const;
+    const std::string& errorText() const { return m_error; }
+    size_t connectionCount() const { return m_connections.size(); }
+
+    // A browser asked for the database while it is locked and wants the
+    // user to unlock it. Raised at most once until the database locks or
+    // unlocks again.
+    cutefish::base::Signal<> unlockRequested;
+
+private:
+    class Connection;
+
+    void accept(int fd);
+    void remove(Connection* connection);
+    void lockStateChanged(bool unlocked);
+
+    Store& m_store;
+    Prompter& m_prompter;
+    ServerOptions m_options;
+    cutefish::base::EventLoop* m_loop;
+    ClientContext m_context;
+    std::unique_ptr<cutefish::base::LocalServer> m_listener;
+    std::vector<std::unique_ptr<Connection>> m_connections;
+    std::string m_error;
+    cutefish::base::Subscription m_lockState;
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+};
+
+} // namespace passwords::browser
