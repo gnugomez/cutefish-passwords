@@ -82,8 +82,10 @@ Elements the model has no field for are kept as XML and written back.
 - **Save** serializes on the event loop's thread and encrypts and writes on
   the thread pool. If the file changed on disk since it was read, the two
   versions are merged first.
-- **External change**, from the file watcher, reloads with the kept key and
-  merges.
+- **External change**, from the file watcher, reloads and merges. The
+  session keeps the composite key beside the transformed one, because
+  another program may give the file a new key-derivation seed when it
+  saves; the key is then derived again, off the event loop.
 - **Lock** drops the database and the key. It happens on request, after
   inactivity, and when the session locks or the machine goes to sleep.
 

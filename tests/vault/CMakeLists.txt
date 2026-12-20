@@ -8,6 +8,7 @@ add_executable(passwords-vault-tests
     merge_test.cpp
     merge_property_test.cpp
     search_test.cpp
+    storage_test.cpp
     totp_test.cpp
 )
 target_link_libraries(passwords-vault-tests PRIVATE passwords-vault GTest::gtest_main)
