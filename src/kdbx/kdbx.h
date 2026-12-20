@@ -124,7 +124,4 @@ Result<model::Database> read(std::string_view file, const TransformedKey& key);
 // derived already. The transformed key's KDF parameters go into the header.
 Result<std::string> write(const model::Database& database, const TransformedKey& key);
 
-// 16 random bytes from the system.
-model::Uuid randomUuid();
-
 } // namespace passwords::kdbx

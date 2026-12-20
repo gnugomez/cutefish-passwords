@@ -30,6 +30,8 @@ using Time = int64_t;
 
 struct Times
 {
+    bool operator==(const Times&) const = default;
+
     Time creation = 0;
     Time lastModification = 0;
     Time lastAccess = 0;
@@ -43,11 +45,15 @@ struct Times
 // written back where it stood, after the known children of its parent.
 struct UnknownElement
 {
+    bool operator==(const UnknownElement&) const = default;
+
     std::string xml;
 };
 
 struct CustomDataItem
 {
+    bool operator==(const CustomDataItem&) const = default;
+
     std::string key;
     std::string value;
     std::optional<Time> lastModification;
@@ -66,6 +72,8 @@ inline constexpr std::string_view Otp = "otp";
 
 struct StringField
 {
+    bool operator==(const StringField&) const = default;
+
     std::string key;
     std::string value;
     // Kept encrypted inside the file's XML, and shown masked.
@@ -74,6 +82,13 @@ struct StringField
 
 struct Attachment
 {
+    // By content: two attachments with equal bytes are equal.
+    bool operator==(const Attachment& other) const
+    {
+        const bool sameData = data == other.data || (data && other.data && *data == *other.data);
+        return name == other.name && sameData && isProtected == other.isProtected;
+    }
+
     std::string name;
     // Shared between the entries, and the history items, that hold the same bytes.
     std::shared_ptr<const std::string> data;
@@ -82,12 +97,16 @@ struct Attachment
 
 struct AutoTypeAssociation
 {
+    bool operator==(const AutoTypeAssociation&) const = default;
+
     std::string window;
     std::string keystrokeSequence;
 };
 
 struct AutoType
 {
+    bool operator==(const AutoType&) const = default;
+
     bool enabled = true;
     int dataTransferObfuscation = 0;
     std::string defaultSequence;
@@ -96,6 +115,8 @@ struct AutoType
 
 struct Entry
 {
+    bool operator==(const Entry&) const = default;
+
     Uuid uuid;
     int iconId = 0;
     Uuid customIconUuid;
@@ -151,6 +172,8 @@ enum class TriState { Inherit, Enabled, Disabled };
 
 struct Group
 {
+    bool operator==(const Group&) const = default;
+
     Uuid uuid;
     std::string name;
     std::string notes;
@@ -172,6 +195,8 @@ struct Group
 
 struct CustomIcon
 {
+    bool operator==(const CustomIcon&) const = default;
+
     Uuid uuid;
     // The image file's bytes, usually a PNG.
     std::string data;
@@ -181,6 +206,8 @@ struct CustomIcon
 
 struct MemoryProtection
 {
+    bool operator==(const MemoryProtection&) const = default;
+
     bool title = false;
     bool userName = false;
     bool password = true;
@@ -190,6 +217,8 @@ struct MemoryProtection
 
 struct Meta
 {
+    bool operator==(const Meta&) const = default;
+
     std::string generator;
     std::optional<Time> settingsChanged;
     std::string databaseName;
@@ -221,6 +250,8 @@ struct Meta
 
 struct DeletedObject
 {
+    bool operator==(const DeletedObject&) const = default;
+
     Uuid uuid;
     Time deletionTime = 0;
 };
@@ -230,6 +261,8 @@ enum class Compression { None, Gzip };
 
 struct Database
 {
+    bool operator==(const Database&) const = default;
+
     Meta meta;
     Group root;
     std::vector<DeletedObject> deletedObjects;
