@@ -159,8 +159,7 @@ void ClientSession::getLogins(const Request& request)
                                                                         : vault::ConstEntryLocation();
                     if (!location)
                         continue;
-                    model::Entry edited = *location.item;
-                    SitePermissions permissions = sitePermissions(edited).value_or(SitePermissions());
+                    SitePermissions permissions = sitePermissions(*location.item).value_or(SitePermissions());
                     for (const std::string& site : {question.pageHost, question.formHost}) {
                         if (site.empty())
                             continue;
@@ -169,14 +168,8 @@ void ClientSession::getLogins(const Request& request)
                         else
                             denySite(permissions, site);
                     }
-                    const std::string value = serializeSitePermissions(permissions);
-                    auto item = std::find_if(edited.customData.begin(), edited.customData.end(),
-                                             [](const model::CustomDataItem& data) { return data.key == kSitePermissionsKey; });
-                    if (item == edited.customData.end())
-                        edited.customData.push_back({std::string(kSitePermissionsKey), value, m_context.store.now()});
-                    else
-                        *item = {std::string(kSitePermissionsKey), value, m_context.store.now()};
-                    m_context.store.updateEntry(asked.uuid, edited);
+                    m_context.store.setEntryCustomData(asked.uuid, std::string(kSitePermissionsKey),
+                                                       serializeSitePermissions(permissions));
                 }
                 finishGetLogins(request, allowed);
             },

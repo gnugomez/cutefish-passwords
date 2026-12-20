@@ -38,6 +38,18 @@ inline constexpr int kTotpMaxPeriod = 24 * 60 * 60;
 inline constexpr std::string_view kTotpSeedField = "TOTP Seed";
 inline constexpr std::string_view kTotpSettingsField = "TOTP Settings";
 
+// The fields of the native convention of another family of programs, all
+// of them protected: the key as UTF-8 text, hex, base 32 or base 64 (the
+// first present is used), and the code length, period and HMAC algorithm
+// ("HMAC-SHA-1", "HMAC-SHA-256" or "HMAC-SHA-512") when not the defaults.
+inline constexpr std::string_view kTimeOtpSecretField = "TimeOtp-Secret";
+inline constexpr std::string_view kTimeOtpSecretHexField = "TimeOtp-Secret-Hex";
+inline constexpr std::string_view kTimeOtpSecretBase32Field = "TimeOtp-Secret-Base32";
+inline constexpr std::string_view kTimeOtpSecretBase64Field = "TimeOtp-Secret-Base64";
+inline constexpr std::string_view kTimeOtpLengthField = "TimeOtp-Length";
+inline constexpr std::string_view kTimeOtpPeriodField = "TimeOtp-Period";
+inline constexpr std::string_view kTimeOtpAlgorithmField = "TimeOtp-Algorithm";
+
 // RFC 4648 base 32 in either case, with spaces anywhere and the padding
 // optional; nullopt for any other character or an impossible length.
 std::optional<std::string> base32Decode(std::string_view text);
@@ -53,10 +65,24 @@ std::string base32Encode(std::string_view bytes);
 std::optional<TotpConfig> parseOtpAuthUri(std::string_view uri);
 std::string toOtpAuthUri(const TotpConfig& config);
 
-// From the entry's otp field holding an otpauth URI, else from the older
-// seed and settings pair. Nullopt when neither gives a valid key, and when
-// the settings ask for anything but a period and a digit count.
+// From the entry's otp field holding an otpauth URI, else from the TimeOtp
+// fields, else from the older seed and settings pair; the issuer and
+// account of the last two are the entry's title and user name. Nullopt
+// when none gives a valid key: a form whose key, length, period or
+// algorithm is invalid gives way to the next, and settings that ask for
+// anything but a period and a digit count give none.
 std::optional<TotpConfig> totpConfig(const model::Entry& entry);
+
+// Every field any of the conventions above keeps a key or its settings in.
+bool isTotpField(std::string_view key);
+
+// Writes the configuration as an otpauth URI into the protected otp field,
+// and removes every other field of the conventions, so that no stale key
+// in another form outlives it. Other programs that want their own form
+// derive it from the otp field.
+void setTotp(model::Entry& entry, const TotpConfig& config);
+// Removes every field of the conventions.
+void clearTotp(model::Entry& entry);
 
 // RFC 4226, zero-padded; empty for an empty key or digits outside 1-9.
 std::string hotpCode(std::string_view secret, TotpConfig::Algorithm algorithm, int digits, uint64_t counter);

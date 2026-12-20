@@ -68,7 +68,7 @@ protected:
         const MergeReport forwardReport = merge(forward, remote);
         model::Database backward = remote;
         merge(backward, local);
-        EXPECT_EQ(canonical(forward), canonical(backward));
+        EXPECT_EQ(canonical(forward), canonical(backward)) << test::differences(canonical(forward), canonical(backward));
 
         for (const model::Database* other : {&local, &remote, static_cast<const model::Database*>(&forward)}) {
             model::Database again = forward;

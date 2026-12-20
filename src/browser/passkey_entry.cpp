@@ -78,6 +78,9 @@ void writePasskey(model::Entry& entry, const passkey::Credential& credential)
     setField(entry, passkey_fields::UserHandle, credential.userHandle, true);
     setField(entry, passkey_fields::BackupEligible, credential.backupEligible ? "1" : "0", false);
     setField(entry, passkey_fields::BackupState, credential.backupState ? "1" : "0", false);
+    setField(entry, passkey_fields::AlternativeUserName, credential.userName, false);
+    if (entry.value(model::fields::UserName).empty())
+        entry.setValue(model::fields::UserName, credential.userName);
     if (std::find(entry.tags.begin(), entry.tags.end(), kPasskeyTag) == entry.tags.end())
         entry.tags.emplace_back(kPasskeyTag);
 }

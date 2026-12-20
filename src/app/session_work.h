@@ -35,7 +35,9 @@ struct Credentials
 };
 
 enum class UnlockError {
-    // The password or key file does not open the database.
+    // The password or key file does not open the database. Also what a
+    // database looks like that other devices protect with a hardware key's
+    // challenge-response besides: nothing in the file tells the two apart.
     WrongKey,
     // The database file cannot be read: missing, refused or failing.
     UnreadableFile,
@@ -142,6 +144,8 @@ struct SaveRequest
     std::optional<vault::FileIdentity> base;
     // For a conflict copy's name.
     model::Time now = 0;
+    // Where the previous version goes; empty: beside the file.
+    std::string backupDirectory;
     // Nobody is left to merge or retry: if the file cannot take the
     // snapshot, it goes to a conflict copy, or failing that comes back
     // encrypted in `unwritten`.

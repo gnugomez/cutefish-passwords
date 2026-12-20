@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <memory>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace passwords::vault::detail {
@@ -109,8 +110,84 @@ static bool isStandardField(std::string_view key)
         || key == model::fields::Url || key == model::fields::Notes;
 }
 
-// Programs differ in the order they write fields in and in whether they
-// write empty standard fields, neither of which makes another state.
+static bool isTagSpace(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+
+std::vector<std::string> canonicalTags(const std::vector<std::string>& tags)
+{
+    std::vector<std::string> out;
+    for (const std::string& tag : tags) {
+        std::string_view rest = tag;
+        while (true) {
+            const size_t separator = rest.find_first_of(";,:");
+            std::string_view piece = rest.substr(0, separator);
+            while (!piece.empty() && isTagSpace(piece.front()))
+                piece.remove_prefix(1);
+            while (!piece.empty() && isTagSpace(piece.back()))
+                piece.remove_suffix(1);
+            if (!piece.empty())
+                out.emplace_back(piece);
+            if (separator == std::string_view::npos)
+                break;
+            rest.remove_prefix(separator + 1);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+static bool hasOwnTagForm(const std::vector<std::string>& tags)
+{
+    std::vector<std::string> sorted = tags;
+    std::sort(sorted.begin(), sorted.end());
+    return sorted != canonicalTags(tags);
+}
+
+// An item some programs keep beside the others with the time they last
+// changed, and write anew whenever they save the file.
+static constexpr std::string_view kLastModifiedItem = "_LAST_MODIFIED";
+
+// In key order, without the item above and without the items' times, which
+// a program writing the older format drops.
+static void addCanonicalCustomData(Hasher& hasher, const std::vector<model::CustomDataItem>& items)
+{
+    std::vector<const model::CustomDataItem*> sorted;
+    for (const model::CustomDataItem& item : items) {
+        if (item.key != kLastModifiedItem)
+            sorted.push_back(&item);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const model::CustomDataItem* a, const model::CustomDataItem* b) {
+        return a->key < b->key;
+    });
+    hasher.add(int64_t(sorted.size()));
+    for (const model::CustomDataItem* item : sorted) {
+        hasher.add(item->key);
+        hasher.add(item->value);
+    }
+}
+
+static int64_t customDataTimes(const std::vector<model::CustomDataItem>& items)
+{
+    return std::count_if(items.begin(), items.end(), [](const model::CustomDataItem& item) {
+        return item.lastModification.has_value();
+    });
+}
+
+static int64_t iconOf(int iconId, const model::Uuid& customIcon)
+{
+    return customIcon.isNull() ? int64_t(iconId) : -1;
+}
+
+static model::Time expiryOf(const model::Times& times)
+{
+    return times.expires ? times.expiry : 0;
+}
+
+// Fields in key order, empty standard fields left out, and the protection
+// of the standard fields, which some programs rewrite, ignored.
 static void addCanonicalStrings(Hasher& hasher, const model::Entry& entry)
 {
     std::vector<const model::StringField*> fields;
@@ -125,22 +202,103 @@ static void addCanonicalStrings(Hasher& hasher, const model::Entry& entry)
     for (const model::StringField* field : fields) {
         hasher.add(field->key);
         hasher.add(field->value);
-        hasher.add(field->isProtected);
+        hasher.add(!isStandardField(field->key) && field->isProtected);
     }
 }
 
-static void addExactStrings(Hasher& hasher, const model::Entry& entry)
+static void addAttachments(Hasher& hasher, std::vector<const model::Attachment*> attachments)
 {
-    hasher.add(int64_t(entry.strings.size()));
-    for (const model::StringField& field : entry.strings) {
-        hasher.add(field.key);
-        hasher.add(field.value);
-        hasher.add(field.isProtected);
+    hasher.add(int64_t(attachments.size()));
+    for (const model::Attachment* attachment : attachments) {
+        hasher.add(attachment->name);
+        hasher.add(attachment->data != nullptr);
+        hasher.add(attachment->data ? std::string_view(*attachment->data) : std::string_view());
+        hasher.add(attachment->isProtected);
     }
 }
 
-static void addEntryState(Hasher& hasher, const model::Entry& entry, bool exactStrings)
+// In name order, and without their protection, which programs set as
+// they please.
+static void addCanonicalAttachments(Hasher& hasher, const model::Entry& entry)
 {
+    std::vector<const model::Attachment*> attachments;
+    for (const model::Attachment& attachment : entry.attachments)
+        attachments.push_back(&attachment);
+    const auto bytes = [](const model::Attachment* attachment) {
+        return attachment->data ? std::string_view(*attachment->data) : std::string_view();
+    };
+    std::sort(attachments.begin(), attachments.end(), [&](const model::Attachment* a, const model::Attachment* b) {
+        return a->name < b->name || (a->name == b->name && bytes(a) < bytes(b));
+    });
+    hasher.add(int64_t(attachments.size()));
+    for (const model::Attachment* attachment : attachments) {
+        hasher.add(attachment->name);
+        hasher.add(attachment->data != nullptr);
+        hasher.add(bytes(attachment));
+    }
+}
+
+static void addAutoType(Hasher& hasher, const model::AutoType& autoType)
+{
+    hasher.add(autoType.enabled);
+    hasher.add(int64_t(autoType.dataTransferObfuscation));
+    hasher.add(autoType.defaultSequence);
+    hasher.add(int64_t(autoType.associations.size()));
+    for (const model::AutoTypeAssociation& association : autoType.associations) {
+        hasher.add(association.window);
+        hasher.add(association.keystrokeSequence);
+    }
+}
+
+enum class Part { State, Content };
+
+static void addCanonicalEntry(Hasher& hasher, const model::Entry& entry, Part part)
+{
+    hasher.add(entry.uuid);
+    hasher.add(iconOf(entry.iconId, entry.customIconUuid));
+    hasher.add(entry.customIconUuid);
+    hasher.add(entry.foregroundColor);
+    hasher.add(entry.backgroundColor);
+    hasher.add(entry.overrideUrl);
+    hasher.add(entry.qualityCheck);
+    hasher.add(canonicalTags(entry.tags));
+    hasher.add(int64_t(entry.times.creation));
+    if (part == Part::State)
+        hasher.add(int64_t(entry.times.lastModification));
+    hasher.add(int64_t(expiryOf(entry.times)));
+    hasher.add(entry.times.expires);
+    addCanonicalStrings(hasher, entry);
+    addCanonicalAttachments(hasher, entry);
+    addAutoType(hasher, entry.autoType);
+    if (part == Part::State)
+        addCanonicalCustomData(hasher, entry.customData);
+}
+
+Digest entryStateDigest(const model::Entry& entry)
+{
+    Hasher hasher;
+    addCanonicalEntry(hasher, entry, Part::State);
+    return hasher.finish();
+}
+
+Digest entryContentDigest(const model::Entry& entry)
+{
+    Hasher hasher;
+    addCanonicalEntry(hasher, entry, Part::Content);
+    return hasher.finish();
+}
+
+static void addUsage(Hasher& hasher, const model::Times& times, const model::Uuid& previousParent)
+{
+    hasher.add(int64_t(times.lastAccess));
+    hasher.add(int64_t(times.usageCount));
+    hasher.add(int64_t(times.locationChanged));
+    hasher.add(previousParent);
+}
+
+Digest entryFullDigest(const model::Entry& entry)
+{
+    Hasher hasher;
     hasher.add(entry.uuid);
     hasher.add(int64_t(entry.iconId));
     hasher.add(entry.customIconUuid);
@@ -153,53 +311,28 @@ static void addEntryState(Hasher& hasher, const model::Entry& entry, bool exactS
     hasher.add(int64_t(entry.times.lastModification));
     hasher.add(int64_t(entry.times.expiry));
     hasher.add(entry.times.expires);
-
-    if (exactStrings)
-        addExactStrings(hasher, entry);
-    else
-        addCanonicalStrings(hasher, entry);
-    hasher.add(int64_t(entry.attachments.size()));
-    for (const model::Attachment& attachment : entry.attachments) {
-        hasher.add(attachment.name);
-        hasher.add(attachment.data != nullptr);
-        hasher.add(attachment.data ? std::string_view(*attachment.data) : std::string_view());
-        hasher.add(attachment.isProtected);
+    hasher.add(int64_t(entry.strings.size()));
+    for (const model::StringField& field : entry.strings) {
+        hasher.add(field.key);
+        hasher.add(field.value);
+        hasher.add(field.isProtected);
     }
-
-    hasher.add(entry.autoType.enabled);
-    hasher.add(int64_t(entry.autoType.dataTransferObfuscation));
-    hasher.add(entry.autoType.defaultSequence);
-    hasher.add(int64_t(entry.autoType.associations.size()));
-    for (const model::AutoTypeAssociation& association : entry.autoType.associations) {
-        hasher.add(association.window);
-        hasher.add(association.keystrokeSequence);
-    }
+    std::vector<const model::Attachment*> attachments;
+    for (const model::Attachment& attachment : entry.attachments)
+        attachments.push_back(&attachment);
+    addAttachments(hasher, std::move(attachments));
+    addAutoType(hasher, entry.autoType);
     hasher.add(entry.customData);
     hasher.add(entry.unknown);
-}
-
-Digest entryStateDigest(const model::Entry& entry)
-{
-    Hasher hasher;
-    addEntryState(hasher, entry, false);
+    addUsage(hasher, entry.times, entry.previousParentGroup);
     return hasher.finish();
 }
 
-Digest entryExactDigest(const model::Entry& entry)
+Digest entryCanonicalDigest(const model::Entry& entry)
 {
     Hasher hasher;
-    addEntryState(hasher, entry, true);
-    return hasher.finish();
-}
-
-Digest entryFullDigest(const model::Entry& entry)
-{
-    Hasher hasher;
-    addEntryState(hasher, entry, true);
-    hasher.add(int64_t(entry.times.lastAccess));
-    hasher.add(int64_t(entry.times.usageCount));
-    hasher.add(int64_t(entry.times.locationChanged));
-    hasher.add(entry.previousParentGroup);
+    addCanonicalEntry(hasher, entry, Part::State);
+    addUsage(hasher, entry.times, entry.previousParentGroup);
     return hasher.finish();
 }
 
@@ -208,27 +341,81 @@ static int64_t triState(model::TriState state)
     return int64_t(state);
 }
 
-Digest groupStateDigest(const model::Group& group)
+static void addCanonicalGroup(Hasher& hasher, const model::Group& group)
 {
-    Hasher hasher;
     hasher.add(group.uuid);
     hasher.add(group.name);
     hasher.add(group.notes);
-    hasher.add(int64_t(group.iconId));
+    hasher.add(iconOf(group.iconId, group.customIconUuid));
     hasher.add(group.customIconUuid);
     hasher.add(int64_t(group.times.creation));
     hasher.add(int64_t(group.times.lastModification));
-    hasher.add(int64_t(group.times.expiry));
+    hasher.add(int64_t(expiryOf(group.times)));
     hasher.add(group.times.expires);
     hasher.add(group.isExpanded);
     hasher.add(group.defaultAutoTypeSequence);
     hasher.add(triState(group.enableAutoType));
     hasher.add(triState(group.enableSearching));
     hasher.add(group.lastTopVisibleEntry);
-    hasher.add(group.tags);
-    hasher.add(group.customData);
-    hasher.add(group.unknown);
+    hasher.add(canonicalTags(group.tags));
+    addCanonicalCustomData(hasher, group.customData);
+}
+
+Digest groupStateDigest(const model::Group& group)
+{
+    Hasher hasher;
+    addCanonicalGroup(hasher, group);
     return hasher.finish();
+}
+
+Digest groupCanonicalDigest(const model::Group& group)
+{
+    Hasher hasher;
+    addCanonicalGroup(hasher, group);
+    addUsage(hasher, group.times, group.previousParentGroup);
+    return hasher.finish();
+}
+
+static int64_t unknownBytes(const std::vector<model::UnknownElement>& elements)
+{
+    int64_t bytes = 0;
+    for (const model::UnknownElement& element : elements)
+        bytes += int64_t(element.xml.size());
+    return bytes;
+}
+
+Richness entryRichness(const model::Entry& entry)
+{
+    int64_t emptyFields = 0;
+    int64_t ownProtection = 0;
+    for (const model::StringField& field : entry.strings) {
+        if (!isStandardField(field.key))
+            continue;
+        if (field.value.empty())
+            ++emptyFields;
+        if (field.isProtected != (field.key == model::fields::Password))
+            ++ownProtection;
+    }
+    return {int64_t(entry.unknown.size()),
+            unknownBytes(entry.unknown),
+            emptyFields,
+            ownProtection,
+            customDataTimes(entry.customData),
+            !entry.times.expires && entry.times.expiry != 0,
+            !entry.customIconUuid.isNull() && entry.iconId != 0,
+            hasOwnTagForm(entry.tags)};
+}
+
+Richness groupRichness(const model::Group& group)
+{
+    return {int64_t(group.unknown.size()),
+            unknownBytes(group.unknown),
+            0,
+            0,
+            customDataTimes(group.customData),
+            !group.times.expires && group.times.expiry != 0,
+            !group.customIconUuid.isNull() && group.iconId != 48,
+            hasOwnTagForm(group.tags)};
 }
 
 } // namespace passwords::vault::detail

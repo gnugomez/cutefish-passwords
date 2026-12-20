@@ -66,6 +66,12 @@ public:
             data.meta.customData.push_back({key, *value, clock});
         return true;
     }
+    bool setEntryCustomData(const model::Uuid& entry, const std::string& key,
+                            const std::optional<std::string>& value) override
+    {
+        ++edits;
+        return unlocked && vault::setEntryCustomData(data, entry, key, value, clock);
+    }
     void lock() override { setUnlocked(false); }
 
     void setUnlocked(bool value)

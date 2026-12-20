@@ -185,7 +185,8 @@ Parsed<CreationOptions> parseCreationOptions(const Value& publicKey, std::string
     const std::optional<std::string> userBytes = decodeBase64Url(userId);
     if (!user.isObject() || !userBytes || userBytes->empty() || userBytes->size() > kMaxUserIdBytes)
         return {std::nullopt, Error::PasskeysInvalidUserId};
-    options.userId = userId;
+    // Stored as other programs expect it: unpadded.
+    options.userId = encodeBase64Url(*userBytes);
     options.userName = user["name"].toString();
     options.userDisplayName = user["displayName"].toString();
     if (options.userName.size() > kMaxNameBytes || options.userDisplayName.size() > kMaxNameBytes
@@ -219,6 +220,10 @@ Parsed<CreationOptions> parseCreationOptions(const Value& publicKey, std::string
     }
     if (options.algorithms.empty())
         return {std::nullopt, Error::PasskeysNoSupportedAlgorithms};
+    // Some devices that open the same file use only ES256 credentials.
+    const auto es256 = std::find(options.algorithms.begin(), options.algorithms.end(), Algorithm::Es256);
+    if (es256 != options.algorithms.end())
+        std::rotate(options.algorithms.begin(), es256, es256 + 1);
 
     const Value& selection = publicKey["authenticatorSelection"];
     options.authenticatorAttachment = selection["authenticatorAttachment"].toString();

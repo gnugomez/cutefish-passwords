@@ -3,11 +3,13 @@
 
 #include "vault/editing.h"
 
+#include "vault/digest.h"
 #include "vault/search.h"
 
 #include <botan/system_rng.h>
 
 #include <algorithm>
+#include <tuple>
 
 namespace passwords::vault {
 
@@ -152,13 +154,71 @@ bool updateEntry(model::Database& database, const model::Uuid& uuid, const model
         return false;
     }
 
-    history.push_back(std::move(*current));
+    // A change of form alone (digest.h) is not another version, and a
+    // state the history holds already is not kept twice: merging would
+    // fold either into one.
+    model::Entry probe = next;
+    probe.times.lastModification = current->times.lastModification;
+    const detail::Digest state = detail::entryStateDigest(*current);
+    const bool formOnly = detail::entryStateDigest(probe) == state;
+    const bool held = std::any_of(history.begin(), history.end(), [&](const model::Entry& item) {
+        return detail::entryStateDigest(item) == state;
+    });
+    if (!formOnly && !held) {
+        // In the order merging gives a history, which clocks that disagree
+        // would otherwise break.
+        const auto position = std::upper_bound(history.begin(), history.end(), current->times.lastModification,
+                                               [&](model::Time time, const model::Entry& item) {
+            return std::make_tuple(time, state) < std::make_tuple(item.times.lastModification, detail::entryStateDigest(item));
+        });
+        history.insert(position, std::move(*current));
+    }
     next.history = std::move(history);
     next.times.lastModification = now;
     next.times.lastAccess = now;
     *current = std::move(next);
     trimHistory(*current, database.meta);
     return true;
+}
+
+// Sets or removes the item; false when the items already hold that.
+static bool setCustomDataItem(std::vector<model::CustomDataItem>& items, const std::string& key,
+                              const std::optional<std::string>& value, model::Time now)
+{
+    const auto found = std::find_if(items.begin(), items.end(), [&](const model::CustomDataItem& item) {
+        return item.key == key;
+    });
+    if (!value) {
+        if (found == items.end())
+            return false;
+        items.erase(found);
+        return true;
+    }
+    if (found == items.end()) {
+        items.push_back({key, *value, now});
+        return true;
+    }
+    if (found->value == *value)
+        return false;
+    found->value = *value;
+    found->lastModification = now;
+    return true;
+}
+
+bool setEntryCustomData(model::Database& database, const model::Uuid& uuid, const std::string& key,
+                        const std::optional<std::string>& value, model::Time now)
+{
+    model::Entry* entry = findEntry(database, uuid).item;
+    if (!entry || !setCustomDataItem(entry->customData, key, value, now))
+        return false;
+    entry->times.lastModification = std::max(entry->times.lastModification, now);
+    return true;
+}
+
+bool setDatabaseCustomData(model::Database& database, const std::string& key, const std::optional<std::string>& value,
+                           model::Time now)
+{
+    return setCustomDataItem(database.meta.customData, key, value, now);
 }
 
 bool touchEntry(model::Database& database, const model::Uuid& uuid, model::Time now)

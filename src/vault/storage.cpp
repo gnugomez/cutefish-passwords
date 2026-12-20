@@ -12,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <filesystem>
 #include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -262,14 +263,60 @@ private:
 
 using Verify = std::function<bool(std::string_view bytes)>;
 
-// Writes a 0600 copy of `bytes` as the backup, through a temporary file of
-// its own so a reader never sees half of it.
-bool writeBackupCopy(const std::string& directory, const std::string& name, std::string_view bytes)
+// Creates the directory and any missing parent, each 0700; true when it is
+// there afterwards.
+bool ensureDirectory(const std::string& directory)
 {
-    TemporaryFile file(directory, name + ".bak");
+    struct stat status{};
+    if (::stat(directory.c_str(), &status) == 0)
+        return S_ISDIR(status.st_mode);
+    if (errno != ENOENT)
+        return false;
+    const std::string parent = directoryOf(directory);
+    if (parent != directory && !ensureDirectory(parent))
+        return false;
+    return ::mkdir(directory.c_str(), 0700) == 0 || errno == EEXIST;
+}
+
+// "<name>.<12 hex digits of the SHA-256 of the file's absolute path>.bak":
+// two databases of one name in different places keep apart.
+std::string backupName(const std::string& target)
+{
+    std::error_code error;
+    std::filesystem::path absolute = std::filesystem::weakly_canonical(target, error);
+    if (error)
+        absolute = std::filesystem::absolute(target, error).lexically_normal();
+    const std::array<uint8_t, 32> digest = sha256(absolute.string());
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string hash;
+    for (size_t i = 0; i < 6; ++i) {
+        hash.push_back(digits[digest[i] >> 4]);
+        hash.push_back(digits[digest[i] & 0x0F]);
+    }
+    return nameOf(target) + "." + hash + ".bak";
+}
+
+std::string backupFor(const std::string& target, const std::string& backupDirectory)
+{
+    if (backupDirectory.empty())
+        return target + ".bak";
+    std::string directory = backupDirectory;
+    while (directory.size() > 1 && directory.back() == '/')
+        directory.pop_back();
+    return directory + "/" + backupName(target);
+}
+
+// Writes a 0600 copy of `bytes` as the backup, through a temporary file of
+// its own beside it, so a reader never sees half of it.
+bool writeBackupCopy(const std::string& backup, std::string_view bytes)
+{
+    const std::string directory = directoryOf(backup);
+    if (!ensureDirectory(directory))
+        return false;
+    TemporaryFile file(directory, nameOf(backup));
     if (!file.isValid() || !writeAll(file.fd(), bytes) || ::fsync(file.fd()) != 0)
         return false;
-    if (::rename(file.path().c_str(), (directory + "/" + name + ".bak").c_str()) != 0)
+    if (::rename(file.path().c_str(), backup.c_str()) != 0)
         return false;
     file.release();
     return true;
@@ -290,7 +337,7 @@ SaveResult replaceFile(const std::string& path, std::string_view bytes, const Ve
         return failure(errorFor(linkError), "Cannot follow " + path, linkError);
     const std::string directory = directoryOf(target);
     const std::string name = nameOf(target);
-    const std::string backup = directory + "/" + name + ".bak";
+    const std::string backup = backupFor(target, options.backupDirectory);
 
     struct stat original{};
     bool exists = true;
@@ -375,9 +422,18 @@ SaveResult replaceFile(const std::string& path, std::string_view bytes, const Ve
             }
             return failure(StorageError::Changed, target + " changed on disk while saving");
         }
-        ::chmod(file.path().c_str(), 0600);
-        if (::rename(file.path().c_str(), backup.c_str()) == 0)
+        if (options.backupDirectory.empty()) {
+            ::chmod(file.path().c_str(), 0600);
+            if (::rename(file.path().c_str(), backup.c_str()) == 0)
+                file.release();
+        } else if (displaced) {
+            // The backup directory may be on another file system, where a
+            // rename cannot reach: a copy goes there, and the swapped-out
+            // file under the temporary name is removed with it.
+            writeBackupCopy(backup, displaced.bytes);
+        } else if (ensureDirectory(directoryOf(backup)) && ::rename(file.path().c_str(), backup.c_str()) == 0) {
             file.release();
+        }
         replaced = true;
     } else if (options.useAtomicExchange && errno != ENOENT && !isUnsupported(errno)) {
         return systemFailure("Cannot replace " + target);
@@ -390,9 +446,9 @@ SaveResult replaceFile(const std::string& path, std::string_view bytes, const Ve
                 return failure(StorageError::Changed, target + " changed on disk while saving");
             if (!current)
                 return failure(current.error, current.detail, current.systemError);
-            writeBackupCopy(directory, name, current.bytes);
+            writeBackupCopy(backup, current.bytes);
         } else if (const FileRead current = readCurrent(target)) {
-            writeBackupCopy(directory, name, current.bytes);
+            writeBackupCopy(backup, current.bytes);
         }
         if (::rename(file.path().c_str(), target.c_str()) != 0)
             return systemFailure("Cannot replace " + target);
@@ -496,10 +552,10 @@ SaveResult saveEncrypted(const std::string& path, std::string_view bytes, const 
     return replaceFile(path, bytes, {}, condition, options);
 }
 
-std::string backupPath(const std::string& path)
+std::string backupPath(const std::string& path, const std::string& backupDirectory)
 {
     int error = 0;
-    return resolveLinks(path, error) + ".bak";
+    return backupFor(resolveLinks(path, error), backupDirectory);
 }
 
 std::string conflictCopyPath(const std::string& path, model::Time now, int attempt)
@@ -513,7 +569,7 @@ std::string conflictCopyPath(const std::string& path, model::Time now, int attem
     gmtime_r(&seconds, &utc);
     char stamp[32];
     std::strftime(stamp, sizeof stamp, "%Y-%m-%dT%H%M%SZ", &utc);
-    std::string name = stem + ".conflict-" + stamp;
+    std::string name = stem + ".unmerged-" + stamp;
     if (attempt > 0)
         name += "-" + std::to_string(attempt + 1);
     return directory + "/" + name + ".kdbx";

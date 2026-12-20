@@ -32,6 +32,10 @@ inline constexpr std::string_view NotHttpAuth = "BrowserNotHttpAuth";
 inline constexpr std::string_view SkipAutoSubmit = "BrowserSkipAutoSubmit";
 // On groups: the name of the one browser association that may see them.
 inline constexpr std::string_view RestrictKey = "BrowserRestrictKey";
+// Custom data on entries that another family of programs sets to "True" to
+// keep the entry out of its autofill suggestions; any case of "true" hides
+// the entry from the browser as well.
+inline constexpr std::string_view DoNotSuggest = "KPEX_DoNotSuggestForAutoFill";
 } // namespace options
 
 struct SitePermissions
@@ -74,7 +78,8 @@ struct Visibility
 };
 
 // Entries outside the recycle bin that the browser may see at all: not
-// hidden, not restricted to another association, not expired.
+// hidden (by either program's option), not restricted to another
+// association, not expired.
 bool isVisible(const model::Database& database, const model::Entry& entry, std::span<const model::Group* const> path,
                const Visibility& visibility);
 

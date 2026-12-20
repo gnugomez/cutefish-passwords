@@ -234,3 +234,130 @@ TEST(TotpTest, OtpFieldWinsOverSeed)
     ASSERT_TRUE(totpConfig(entry));
     EXPECT_EQ(totpConfig(entry)->secret, "12345");
 }
+
+static model::Entry timeOtpEntry(std::string_view key, const std::string& value)
+{
+    model::Entry entry;
+    entry.setValue(model::fields::Title, "Site");
+    entry.setValue(model::fields::UserName, "alice");
+    entry.strings.push_back({std::string(key), value, true});
+    return entry;
+}
+
+TEST(TotpTest, ConfigFromEveryTimeOtpSecretForm)
+{
+    const std::string key = "12345678901234567890";
+    const model::Entry forms[] = {
+        timeOtpEntry(kTimeOtpSecretField, key),
+        timeOtpEntry(kTimeOtpSecretHexField, "3132333435363738393031323334353637383930"),
+        timeOtpEntry(kTimeOtpSecretBase32Field, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+        timeOtpEntry(kTimeOtpSecretBase64Field, "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="),
+    };
+    for (const model::Entry& entry : forms) {
+        const std::optional<TotpConfig> parsed = totpConfig(entry);
+        ASSERT_TRUE(parsed) << entry.strings.back().key;
+        EXPECT_EQ(parsed->secret, key);
+        EXPECT_EQ(parsed->algorithm, Algorithm::Sha1);
+        EXPECT_EQ(parsed->digits, 6);
+        EXPECT_EQ(parsed->period, 30);
+        EXPECT_EQ(parsed->issuer, "Site");
+        EXPECT_EQ(parsed->account, "alice");
+    }
+}
+
+TEST(TotpTest, TimeOtpSettings)
+{
+    model::Entry entry = timeOtpEntry(kTimeOtpSecretBase32Field, "GEZDGNBVGY3TQOJQ");
+    entry.strings.push_back({std::string(kTimeOtpLengthField), "8", true});
+    entry.strings.push_back({std::string(kTimeOtpPeriodField), "60", true});
+    entry.strings.push_back({std::string(kTimeOtpAlgorithmField), "HMAC-SHA-512", true});
+    std::optional<TotpConfig> parsed = totpConfig(entry);
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed->digits, 8);
+    EXPECT_EQ(parsed->period, 60);
+    EXPECT_EQ(parsed->algorithm, Algorithm::Sha512);
+
+    entry.setValue(kTimeOtpAlgorithmField, "HMAC-SHA-256");
+    EXPECT_EQ(totpConfig(entry)->algorithm, Algorithm::Sha256);
+    entry.setValue(kTimeOtpAlgorithmField, "HMAC-MD5");
+    EXPECT_FALSE(totpConfig(entry));
+    entry.setValue(kTimeOtpAlgorithmField, "");
+    entry.setValue(kTimeOtpLengthField, "12");
+    EXPECT_FALSE(totpConfig(entry));
+    entry.setValue(kTimeOtpLengthField, "6");
+    entry.setValue(kTimeOtpPeriodField, "0");
+    EXPECT_FALSE(totpConfig(entry));
+}
+
+TEST(TotpTest, FirstTimeOtpSecretFormDecides)
+{
+    model::Entry entry = timeOtpEntry(kTimeOtpSecretBase32Field, "GEZDGNBVGY3TQOJQ");
+    entry.strings.push_back({std::string(kTimeOtpSecretHexField), "41", true});
+    EXPECT_EQ(totpConfig(entry)->secret, "A");
+    entry.setValue(kTimeOtpSecretHexField, "4");
+    EXPECT_FALSE(totpConfig(entry));
+    entry.setValue(kTimeOtpSecretHexField, "");
+    EXPECT_EQ(totpConfig(entry)->secret, "1234567890");
+}
+
+TEST(TotpTest, PrecedenceOfTheConventions)
+{
+    model::Entry entry = timeOtpEntry(kTimeOtpSecretField, "timeotp");
+    entry.setValue(std::string(kTotpSeedField), base32Encode("seed"));
+    EXPECT_EQ(totpConfig(entry)->secret, "timeotp");
+
+    entry.setValue(std::string(model::fields::Otp), "otpauth://totp/x?secret=" + base32Encode("uri"));
+    EXPECT_EQ(totpConfig(entry)->secret, "uri");
+
+    // An unusable form gives way to the next.
+    entry.setValue(std::string(model::fields::Otp), "otpauth://hotp/x?secret=AAAA");
+    EXPECT_EQ(totpConfig(entry)->secret, "timeotp");
+    entry.setValue(kTimeOtpAlgorithmField, "HMAC-MD5");
+    EXPECT_EQ(totpConfig(entry)->secret, "seed");
+}
+
+TEST(TotpTest, SetTotpWritesOnlyTheOtpField)
+{
+    model::Entry entry = timeOtpEntry(kTimeOtpSecretBase32Field, "GEZDGNBVGY3TQOJQ");
+    entry.strings.push_back({std::string(kTimeOtpPeriodField), "60", true});
+    entry.setValue(std::string(kTotpSeedField), "AAAA");
+    entry.setValue(std::string(kTotpSettingsField), "30;6");
+    entry.setValue(std::string(model::fields::Otp), "stale");
+    entry.setValue("Other", "kept");
+
+    TotpConfig wanted = config("new key", Algorithm::Sha256, 8, 45);
+    wanted.issuer = "Issuer";
+    wanted.account = "alice";
+    setTotp(entry, wanted);
+    std::vector<std::string> keys;
+    for (const model::StringField& field : entry.strings)
+        keys.push_back(field.key);
+    EXPECT_EQ(keys, (std::vector<std::string>{"Title", "UserName", "otp", "Other"}));
+    EXPECT_TRUE(entry.field(model::fields::Otp)->isProtected);
+    EXPECT_EQ(totpConfig(entry), wanted);
+
+    model::Entry fresh;
+    setTotp(fresh, wanted);
+    ASSERT_TRUE(fresh.field(model::fields::Otp));
+    EXPECT_TRUE(fresh.field(model::fields::Otp)->isProtected);
+}
+
+TEST(TotpTest, ClearTotpRemovesEveryConvention)
+{
+    model::Entry entry;
+    entry.setValue("Other", "kept");
+    for (std::string_view key : {model::fields::Otp, kTotpSeedField, kTotpSettingsField, kTimeOtpSecretField, kTimeOtpSecretHexField,
+                                 kTimeOtpSecretBase32Field, kTimeOtpSecretBase64Field, kTimeOtpLengthField, kTimeOtpPeriodField,
+                                 kTimeOtpAlgorithmField}) {
+        EXPECT_TRUE(isTotpField(key)) << key;
+        entry.setValue(key, "x");
+    }
+    clearTotp(entry);
+    ASSERT_EQ(entry.strings.size(), 1u);
+    EXPECT_EQ(entry.strings[0].key, "Other");
+    EXPECT_FALSE(totpConfig(entry));
+
+    EXPECT_FALSE(isTotpField("Other"));
+    EXPECT_FALSE(isTotpField("TimeOtp-Secret-Base16"));
+    EXPECT_FALSE(isTotpField("OTP"));
+}

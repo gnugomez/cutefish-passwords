@@ -29,9 +29,25 @@ std::optional<model::Uuid> addEntry(model::Database& database, const model::Uuid
 // Replaces the entry's content with `edited`'s: fields, attachments, tags,
 // icon, colors, override URL, auto-type, custom data, expiry. Its UUID,
 // history, location and the rest of its times are kept. When anything
-// differs the old state goes to the end of the history, which is trimmed,
-// and the last modification and access become `now`.
+// differs the last modification and access become `now`, and the old state
+// goes to the end of the history, which is trimmed, unless only its form
+// changed (vault/digest.h) or the history holds that state already.
 bool updateEntry(model::Database& database, const model::Uuid& uuid, const model::Entry& edited, model::Time now);
+
+// Sets the entry's custom data item, or removes it for nullopt, with the
+// item's and the entry's last modification at `now` but no history item:
+// custom data is what programs keep for themselves, not the user's content.
+// The entry's time must advance, or a merge with an older copy would undo
+// the change; merging keeps no history of a state that differs from a
+// newer one only in custom data either (merge.h). False when the entry is
+// missing or already holds that.
+bool setEntryCustomData(model::Database& database, const model::Uuid& uuid, const std::string& key,
+                        const std::optional<std::string>& value, model::Time now);
+
+// The database's own custom data item, in Meta, as above. Meta custom data
+// merges item by item on the item's time, so nothing else changes.
+bool setDatabaseCustomData(model::Database& database, const std::string& key, const std::optional<std::string>& value,
+                           model::Time now);
 
 // A use of the entry: last access and usage count, not a modification.
 bool touchEntry(model::Database& database, const model::Uuid& uuid, model::Time now);

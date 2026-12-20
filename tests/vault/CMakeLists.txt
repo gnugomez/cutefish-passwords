@@ -7,6 +7,7 @@ add_executable(passwords-vault-tests
     generator_test.cpp
     merge_test.cpp
     merge_property_test.cpp
+    merge_rewrite_test.cpp
     search_test.cpp
     security_test.cpp
     storage_test.cpp

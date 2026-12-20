@@ -33,6 +33,10 @@ public:
     // The database's own custom data: sets the item, or removes it for
     // nullopt. False when nothing was changed.
     virtual bool setCustomData(const std::string& key, const std::optional<std::string>& value) = 0;
+    // An entry's custom data, the same way, without a history item: for
+    // what the browser integration remembers about the entry.
+    virtual bool setEntryCustomData(const model::Uuid& entry, const std::string& key,
+                                    const std::optional<std::string>& value) = 0;
     virtual void lock() = 0;
 
     // True when the database became unlocked, false when it locked.

@@ -9,10 +9,9 @@
 
 namespace passwords::browser {
 
-SessionStore::SessionStore(app::Session& session, app::Clock clock, CustomDataWriter writeCustomData)
+SessionStore::SessionStore(app::Session& session, app::Clock clock)
     : m_session(session)
     , m_clock(std::move(clock))
-    , m_writeCustomData(std::move(writeCustomData))
     , m_unlocked(session.state() == app::State::Unlocked)
 {
     m_stateChanged = m_session.stateChanged.connect([this](app::State state) {
@@ -58,7 +57,13 @@ std::optional<model::Uuid> SessionStore::addGroup(const model::Uuid& parent, mod
 
 bool SessionStore::setCustomData(const std::string& key, const std::optional<std::string>& value)
 {
-    return isUnlocked() && m_writeCustomData && m_writeCustomData(key, value);
+    return isUnlocked() && m_session.setCustomData(key, value);
+}
+
+bool SessionStore::setEntryCustomData(const model::Uuid& entry, const std::string& key,
+                                      const std::optional<std::string>& value)
+{
+    return isUnlocked() && m_session.setEntryCustomData(entry, key, value);
 }
 
 void SessionStore::lock()

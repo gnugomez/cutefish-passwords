@@ -118,18 +118,40 @@ static void takeLater(T& value, Time& changed, const T& otherValue, Time otherCh
     }
 }
 
+// Memory protection is left out: some programs write it incompletely
+// without changing settingsChanged, so it reads back as the defaults.
 static auto settingsKey(const model::Meta& meta)
 {
-    const model::MemoryProtection& protection = meta.memoryProtection;
     return std::make_tuple(meta.settingsChanged.value_or(kNever), meta.maintenanceHistoryDays, meta.color, meta.masterKeyChangeRec,
-                           meta.masterKeyChangeForce, meta.masterKeyChangeForceOnce, protection.title, protection.userName,
-                           protection.password, protection.url, protection.notes, meta.recycleBinEnabled, meta.historyMaxItems,
+                           meta.masterKeyChangeForce, meta.masterKeyChangeForceOnce, meta.recycleBinEnabled, meta.historyMaxItems,
                            meta.historyMaxSize);
+}
+
+// Later settingsChanged first; at an equal time, the protection that sets
+// more fields apart from the defaults, so a rewrite that lost it does not win.
+static auto protectionKey(const model::Meta& meta)
+{
+    const model::MemoryProtection& protection = meta.memoryProtection;
+    const model::MemoryProtection defaults;
+    const int own = (protection.title != defaults.title) + (protection.userName != defaults.userName)
+        + (protection.password != defaults.password) + (protection.url != defaults.url) + (protection.notes != defaults.notes);
+    return std::make_tuple(meta.settingsChanged.value_or(kNever), own, protection.title, protection.userName, protection.password,
+                           protection.url, protection.notes);
+}
+
+// Database custom data items another program writes anew on every save:
+// the time of its save, and random padding. Taking them would make each of
+// its saves a change here; the local side keeps its own.
+static bool isRewrittenOnEverySave(std::string_view key)
+{
+    return key == "_LAST_MODIFIED" || key == "KPXC_RANDOM_SLUG";
 }
 
 static void mergeCustomData(std::vector<model::CustomDataItem>& items, const std::vector<model::CustomDataItem>& others)
 {
     for (const model::CustomDataItem& other : others) {
+        if (isRewrittenOnEverySave(other.key))
+            continue;
         const auto found = std::find_if(items.begin(), items.end(), [&](const model::CustomDataItem& item) {
             return item.key == other.key;
         });
@@ -178,11 +200,12 @@ static model::Meta mergeMeta(const model::Meta& local, const model::Meta& remote
         meta.masterKeyChangeRec = remote.masterKeyChangeRec;
         meta.masterKeyChangeForce = remote.masterKeyChangeForce;
         meta.masterKeyChangeForceOnce = remote.masterKeyChangeForceOnce;
-        meta.memoryProtection = remote.memoryProtection;
         meta.recycleBinEnabled = remote.recycleBinEnabled;
         meta.historyMaxItems = remote.historyMaxItems;
         meta.historyMaxSize = remote.historyMaxSize;
     }
+    if (protectionKey(remote) > protectionKey(local))
+        meta.memoryProtection = remote.memoryProtection;
 
     mergeCustomData(meta.customData, remote.customData);
     mergeCustomIcons(meta.customIcons, remote.customIcons);
@@ -219,7 +242,12 @@ static model::Group mergedGroup(const Object& object)
     if (a && b) {
         const Digest digestA = detail::groupStateDigest(*a);
         const Digest digestB = detail::groupStateDigest(*b);
-        const bool aWins = std::tie(a->times.lastModification, digestA) >= std::tie(b->times.lastModification, digestB);
+        const detail::Richness richnessA = detail::groupRichness(*a);
+        const detail::Richness richnessB = detail::groupRichness(*b);
+        // Equal states keep the richer form, and the local one of two
+        // equally rich, so a rewrite of the same state changes nothing.
+        const bool aWins = std::tie(a->times.lastModification, digestA, richnessA)
+            >= std::tie(b->times.lastModification, digestB, richnessB);
         merged = properties(aWins ? *a : *b);
         merged.times.lastAccess = std::max(a->times.lastAccess, b->times.lastAccess);
         merged.times.usageCount = std::max(a->times.usageCount, b->times.usageCount);
@@ -248,10 +276,12 @@ static model::Entry mergedEntry(const Object& object, const model::Meta& meta)
     } else {
         const Digest digestA = detail::entryStateDigest(*a);
         const Digest digestB = detail::entryStateDigest(*b);
-        const Digest exactA = detail::entryExactDigest(*a);
-        const Digest exactB = detail::entryExactDigest(*b);
-        const bool aWins = std::tie(a->times.lastModification, digestA, exactA)
-            >= std::tie(b->times.lastModification, digestB, exactB);
+        const detail::Richness richnessA = detail::entryRichness(*a);
+        const detail::Richness richnessB = detail::entryRichness(*b);
+        // Equal states keep the richer form, and the local one of two
+        // equally rich, so a rewrite of the same state changes nothing.
+        const bool aWins = std::tie(a->times.lastModification, digestA, richnessA)
+            >= std::tie(b->times.lastModification, digestB, richnessB);
         const model::Entry& winner = aWins ? *a : *b;
         const model::Entry& loser = aWins ? *b : *a;
         const Digest& winnerDigest = aWins ? digestA : digestB;
@@ -264,26 +294,38 @@ static model::Entry mergedEntry(const Object& object, const model::Meta& meta)
         {
             Time modified;
             Digest state;
+            detail::Richness richness;
+            Digest canonical;
+            bool local;
             Digest full;
             const model::Entry* entry;
         };
         std::vector<Item> pool;
-        const auto add = [&](const model::Entry& item) {
-            const Digest state = detail::entryStateDigest(item);
-            if (state != winnerDigest)
-                pool.push_back({item.times.lastModification, state, detail::entryFullDigest(item), &item});
+        const auto add = [&](const model::Entry& item, const Digest& state, bool local) {
+            pool.push_back({item.times.lastModification, state, detail::entryRichness(item), detail::entryCanonicalDigest(item), local,
+                            detail::entryFullDigest(item), &item});
         };
+        // A history item may hold the current state in another form, left
+        // by an edit of the form alone within the same second.
         for (const model::Entry& item : a->history)
-            add(item);
+            add(item, detail::entryStateDigest(item), true);
         for (const model::Entry& item : b->history)
-            add(item);
-        add(loser);
+            add(item, detail::entryStateDigest(item), false);
+        // An older state that differs only in custom data is not a version
+        // of the content: changes to custom data make no history either.
+        const Digest& loserDigest = aWins ? digestB : digestA;
+        const bool onlyCustomData = loser.times.lastModification < winner.times.lastModification
+            && detail::entryContentDigest(loser) == detail::entryContentDigest(winner);
+        if (loserDigest != winnerDigest && !onlyCustomData)
+            add(loser, loserDigest, !aWins);
 
         std::sort(pool.begin(), pool.end(), [](const Item& x, const Item& y) {
-            return std::tie(x.modified, x.state, x.full) < std::tie(y.modified, y.state, y.full);
+            return std::tie(x.modified, x.state, x.richness, x.canonical, x.local, x.full)
+                < std::tie(y.modified, y.state, y.richness, y.canonical, y.local, y.full);
         });
         // Equal states have equal modification times, so they sort next to
-        // each other; the last copy of each is kept.
+        // each other; the last copy of each is kept: the richest, and of
+        // copies that differ only in form the local one.
         for (size_t i = 0; i < pool.size(); ++i) {
             if (i + 1 < pool.size() && pool[i + 1].state == pool[i].state)
                 continue;
@@ -294,6 +336,18 @@ static model::Entry mergedEntry(const Object& object, const model::Meta& meta)
     merged.previousParentGroup = object.placement.previous;
     merged.times.locationChanged = object.placement.changed;
     return merged;
+}
+
+// Equal but for the form of the entry and of its history items.
+static bool sameInformation(const model::Entry& a, const model::Entry& b)
+{
+    if (detail::entryCanonicalDigest(a) != detail::entryCanonicalDigest(b) || a.history.size() != b.history.size())
+        return false;
+    for (size_t i = 0; i < a.history.size(); ++i) {
+        if (detail::entryCanonicalDigest(a.history[i]) != detail::entryCanonicalDigest(b.history[i]))
+            return false;
+    }
+    return true;
 }
 
 // Moves that close a cycle put the group of the cycle whose move is oldest
@@ -376,7 +430,7 @@ static model::Group build(const Uuid& uuid, UuidMap<Object>& objects, const Chil
     Object& object = objects.at(uuid);
     model::Group group = mergedGroup(object);
     if (object.local)
-        object.updated = !(properties(*object.local->group) == group);
+        object.updated = detail::groupCanonicalDigest(*object.local->group) != detail::groupCanonicalDigest(group);
 
     const auto found = children.find(uuid);
     if (found == children.end())
@@ -396,7 +450,7 @@ static model::Group build(const Uuid& uuid, UuidMap<Object>& objects, const Chil
         }
         model::Entry entry = mergedEntry(childObject, meta);
         if (childObject.local)
-            childObject.updated = !(entry == *childObject.local->entry);
+            childObject.updated = !sameInformation(entry, *childObject.local->entry);
         group.entries.push_back(std::move(entry));
     }
     return group;

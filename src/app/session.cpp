@@ -513,6 +513,20 @@ bool Session::deleteGroupPermanently(const model::Uuid& uuid)
     });
 }
 
+bool Session::setCustomData(const std::string& key, std::optional<std::string> value)
+{
+    return edit({}, [&](model::Database& database, model::Time now) {
+        return vault::setDatabaseCustomData(database, key, value, now);
+    });
+}
+
+bool Session::setEntryCustomData(const model::Uuid& uuid, const std::string& key, std::optional<std::string> value)
+{
+    return edit({uuid}, [&](model::Database& database, model::Time now) {
+        return vault::setEntryCustomData(database, uuid, key, value, now);
+    });
+}
+
 // Saving ------------------------------------------------------------------
 
 void Session::scheduleSave()
@@ -530,6 +544,7 @@ work::SaveRequest Session::saveRequest(bool final) const
     request.previousKeys = m_previousKey;
     request.base = m_identity;
     request.now = m_environment.clock();
+    request.backupDirectory = m_environment.backupDirectory;
     request.final = final;
     return request;
 }

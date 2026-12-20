@@ -181,6 +181,10 @@ TEST(KdfTest, DefaultsHaveARandomSeed)
     const KdfParameters a = KdfParameters::createDefault();
     const KdfParameters b = KdfParameters::createDefault();
     EXPECT_EQ(a.type, KdfType::Argon2id);
+    EXPECT_EQ(a.memoryBytes, 16ull * 1024 * 1024);
+    EXPECT_EQ(a.parallelism, 2u);
+    EXPECT_EQ(a.iterations, 500u);
+    EXPECT_LE(a.memoryBytes, kRecommendedMaxArgon2Memory);
     EXPECT_EQ(a.seed.size(), 32u);
     EXPECT_NE(a.seed, b.seed);
 }

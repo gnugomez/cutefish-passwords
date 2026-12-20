@@ -451,3 +451,80 @@ TEST(EditingTest, DeletionRecordsAreNotDuplicated)
     ASSERT_TRUE(deleteEntryPermanently(database, uuid, 2000));
     EXPECT_EQ(database.deletedObjects, (std::vector<model::DeletedObject>{{uuid, 2000}}));
 }
+
+TEST(EditingTest, EntryCustomDataMakesNoHistory)
+{
+    model::Database database = createDatabase("Test", 1000);
+    const model::Uuid uuid = addTo(database, database.root.uuid, "Site", 1000);
+
+    EXPECT_TRUE(setEntryCustomData(database, uuid, "remembered", std::string("a"), 2000));
+    const model::Entry* entry = findEntry(database, uuid).item;
+    EXPECT_TRUE(entry->history.empty());
+    EXPECT_EQ(entry->times.lastModification, 2000);
+    ASSERT_EQ(entry->customData.size(), 1u);
+    EXPECT_EQ(entry->customData[0], (model::CustomDataItem{"remembered", "a", 2000}));
+
+    EXPECT_FALSE(setEntryCustomData(database, uuid, "remembered", std::string("a"), 3000));
+    EXPECT_EQ(findEntry(database, uuid).item->times.lastModification, 2000);
+    EXPECT_TRUE(setEntryCustomData(database, uuid, "remembered", std::string("b"), 3000));
+    EXPECT_EQ(findEntry(database, uuid).item->customData[0], (model::CustomDataItem{"remembered", "b", 3000}));
+    EXPECT_TRUE(setEntryCustomData(database, uuid, "remembered", std::nullopt, 4000));
+    EXPECT_TRUE(findEntry(database, uuid).item->customData.empty());
+    EXPECT_EQ(findEntry(database, uuid).item->times.lastModification, 4000);
+    EXPECT_FALSE(setEntryCustomData(database, uuid, "remembered", std::nullopt, 5000));
+    EXPECT_FALSE(setEntryCustomData(database, test::uuidOf(9), "remembered", std::string("a"), 5000));
+    EXPECT_TRUE(findEntry(database, uuid).item->history.empty());
+}
+
+TEST(EditingTest, DatabaseCustomData)
+{
+    model::Database database = createDatabase("Test", 1000);
+    EXPECT_TRUE(setDatabaseCustomData(database, "key", std::string("value"), 2000));
+    ASSERT_EQ(database.meta.customData.size(), 1u);
+    EXPECT_EQ(database.meta.customData[0], (model::CustomDataItem{"key", "value", 2000}));
+    EXPECT_FALSE(setDatabaseCustomData(database, "key", std::string("value"), 3000));
+    EXPECT_TRUE(setDatabaseCustomData(database, "key", std::nullopt, 3000));
+    EXPECT_TRUE(database.meta.customData.empty());
+}
+
+TEST(EditingTest, AChangeOfFormAloneMakesNoHistory)
+{
+    model::Database database = createDatabase("Test", 1000);
+    model::Entry draft = makeEntry("Site");
+    draft.tags = {"b", "a"};
+    const model::Uuid uuid = addEntry(database, database.root.uuid, draft, 1000).value();
+
+    model::Entry edited = *findEntry(database, uuid).item;
+    edited.tags = {"a", "b"};
+    edited.strings[1].isProtected = true;
+    ASSERT_TRUE(updateEntry(database, uuid, edited, 2000));
+    const model::Entry* entry = findEntry(database, uuid).item;
+    EXPECT_TRUE(entry->history.empty());
+    EXPECT_EQ(entry->tags, (std::vector<std::string>{"a", "b"}));
+    EXPECT_EQ(entry->times.lastModification, 2000);
+}
+
+TEST(EditingTest, HistoryStaysInTimeOrderWhenClocksDisagree)
+{
+    model::Database database = createDatabase("Test", 1000);
+    const model::Uuid uuid = addTo(database, database.root.uuid, "Site", 1000);
+    const auto setPassword = [&](const std::string& password, model::Time now) {
+        model::Entry edited = *findEntry(database, uuid).item;
+        edited.setValue(model::fields::Password, password);
+        ASSERT_TRUE(updateEntry(database, uuid, edited, now));
+    };
+    setPassword("first", 3000);
+    setPassword("second", 2000);
+    setPassword("third", 2500);
+    std::vector<model::Time> times;
+    for (const model::Entry& item : findEntry(database, uuid).item->history)
+        times.push_back(item.times.lastModification);
+    EXPECT_EQ(times, (std::vector<model::Time>{1000, 2000, 3000}));
+
+    // A state the history holds already is not kept twice.
+    setPassword("x", 2500);
+    setPassword("third", 2500);
+    EXPECT_EQ(findEntry(database, uuid).item->history.size(), 5u);
+    setPassword("y", 2500);
+    EXPECT_EQ(findEntry(database, uuid).item->history.size(), 5u);
+}
