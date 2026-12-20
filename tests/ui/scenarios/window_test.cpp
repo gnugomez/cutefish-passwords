@@ -1,0 +1,223 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "scenarios/scenario.h"
+#include "support/browserfill.h"
+#include "support/sampledatabase.h"
+#include "ui/entrydetail.h"
+#include "ui/entrylist.h"
+#include "ui/unlockview.h"
+#include "ui/welcomeview.h"
+
+#include "ui/keys.h"
+
+using namespace cutefish::ui;
+using namespace passwords;
+using namespace passwords::ui;
+using namespace passwords::ui::testing;
+
+TEST(WindowScenario, OpensOnTheWelcome)
+{
+    Scenario scenario;
+    EXPECT_EQ(scenario.window.content(), PasswordsWindow::Content::Welcome);
+    EXPECT_TRUE(scenario.driver.shows("welcome"));
+    EXPECT_FALSE(scenario.driver.shows("unlock"));
+    EXPECT_FALSE(scenario.driver.shows("browser"));
+    EXPECT_FALSE(scenario.driver.shows("header:search"));
+    EXPECT_FALSE(scenario.driver.shows("header:add"));
+    EXPECT_TRUE(scenario.driver.shows("header:menu"));
+}
+
+TEST(WindowScenario, WelcomeButtonsAsk)
+{
+    Scenario scenario;
+    int open = 0;
+    int create = 0;
+    auto a = scenario.window.welcomeView().openRequested.connect([&] { ++open; });
+    auto b = scenario.window.welcomeView().createRequested.connect([&] { ++create; });
+    EXPECT_EQ(scenario.driver.text("welcome:open"), "Open Database…");
+    EXPECT_EQ(scenario.driver.text("welcome:create"), "Create Database…");
+    scenario.driver.click("welcome:open");
+    EXPECT_EQ(open, 1);
+    scenario.driver.click("welcome:create");
+    EXPECT_EQ(create, 1);
+}
+
+TEST(WindowScenario, ContentsSwitch)
+{
+    Scenario scenario;
+    scenario.window.showContent(PasswordsWindow::Content::Unlock);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("unlock"));
+    EXPECT_FALSE(scenario.driver.shows("welcome"));
+    EXPECT_TRUE(scenario.driver.hasFocus("unlock:password"));
+    scenario.window.showContent(PasswordsWindow::Content::Browser);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("browser"));
+    EXPECT_TRUE(scenario.driver.shows("header:search"));
+    EXPECT_TRUE(scenario.driver.shows("header:add"));
+    EXPECT_FALSE(scenario.driver.shows("unlock"));
+}
+
+TEST(WindowScenario, SearchTellsItsText)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database);
+    std::vector<std::string> texts;
+    auto subscription = scenario.window.searchTextChanged.connect([&](std::string text) { texts.push_back(text); });
+    scenario.driver.typeKey(key::letter('f'), ControlModifier);
+    EXPECT_TRUE(scenario.driver.hasFocus("header:search"));
+    scenario.driver.typeText("ba");
+    EXPECT_EQ(texts, (std::vector<std::string>{"b", "ba"}));
+    EXPECT_EQ(scenario.window.searchText(), "ba");
+
+    scenario.window.setSearchText("quiet");
+    EXPECT_EQ(texts.size(), 2u);
+    EXPECT_EQ(scenario.window.searchText(), "quiet");
+}
+
+TEST(WindowScenario, ArrowsInSearchMoveTheSelection)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database);
+    scenario.window.focusSearch();
+    scenario.driver.layout();
+    scenario.driver.typeKey(key::Down);
+    EXPECT_EQ(scenario.window.entryList().selectedIndex(), 0u);
+    scenario.driver.typeKey(key::Down);
+    EXPECT_EQ(scenario.window.entryList().selectedIndex(), 1u);
+    scenario.driver.typeKey(key::Up);
+    EXPECT_EQ(scenario.window.entryList().selectedIndex(), 0u);
+    EXPECT_TRUE(scenario.driver.hasFocus("header:search"));
+
+    scenario.driver.typeText("x");
+    scenario.driver.typeKey(key::Escape);
+    EXPECT_EQ(scenario.window.searchText(), "");
+    scenario.driver.typeKey(key::Escape);
+    EXPECT_TRUE(scenario.driver.hasFocus("entries"));
+}
+
+TEST(WindowScenario, ShortcutsAsk)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database, fullEntryUuid());
+    int newEntry = 0;
+    int lock = 0;
+    int preferences = 0;
+    std::vector<std::string> copied;
+    int codes = 0;
+    auto a = scenario.window.newEntryRequested.connect([&] { ++newEntry; });
+    auto b = scenario.window.lockRequested.connect([&] { ++lock; });
+    auto c = scenario.window.preferencesRequested.connect([&] { ++preferences; });
+    auto d = scenario.window.entryDetail().copyRequested.connect([&](std::string key) { copied.push_back(key); });
+    auto e = scenario.window.entryDetail().copyVerificationCodeRequested.connect([&] { ++codes; });
+
+    scenario.driver.typeKey(key::letter('n'), ControlModifier);
+    scenario.driver.typeKey(key::letter('l'), ControlModifier);
+    scenario.driver.typeKey(',', ControlModifier);
+    scenario.driver.typeKey(key::letter('b'), ControlModifier);
+    scenario.driver.typeKey(key::letter('c'), ControlModifier);
+    scenario.driver.typeKey(key::letter('t'), ControlModifier);
+    EXPECT_EQ(newEntry, 1);
+    EXPECT_EQ(lock, 1);
+    EXPECT_EQ(preferences, 1);
+    EXPECT_EQ(copied, (std::vector<std::string>{"UserName", "Password"}));
+    EXPECT_EQ(codes, 1);
+}
+
+TEST(WindowScenario, CopyInTheSearchFieldStaysWithTheField)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database, fullEntryUuid());
+    std::vector<std::string> copied;
+    auto d = scenario.window.entryDetail().copyRequested.connect([&](std::string key) { copied.push_back(key); });
+    scenario.window.focusSearch();
+    scenario.driver.typeText("abc");
+    scenario.driver.typeKey(key::letter('a'), ControlModifier);
+    scenario.driver.typeKey(key::letter('c'), ControlModifier);
+    EXPECT_TRUE(copied.empty());
+}
+
+TEST(WindowScenario, ShortcutsWaitForTheBrowser)
+{
+    Scenario scenario;
+    int lock = 0;
+    int newEntry = 0;
+    auto a = scenario.window.lockRequested.connect([&] { ++lock; });
+    auto b = scenario.window.newEntryRequested.connect([&] { ++newEntry; });
+    scenario.driver.typeKey(key::letter('l'), ControlModifier);
+    scenario.driver.typeKey(key::letter('n'), ControlModifier);
+    EXPECT_EQ(lock, 0);
+    EXPECT_EQ(newEntry, 0);
+}
+
+TEST(WindowScenario, CopyNeedsTheField)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    // A card: no user name, no code.
+    showDatabase(scenario.window, database, uuidOf(40));
+    std::vector<std::string> copied;
+    int codes = 0;
+    auto d = scenario.window.entryDetail().copyRequested.connect([&](std::string key) { copied.push_back(key); });
+    auto e = scenario.window.entryDetail().copyVerificationCodeRequested.connect([&] { ++codes; });
+    scenario.driver.typeKey(key::letter('b'), ControlModifier);
+    scenario.driver.typeKey(key::letter('t'), ControlModifier);
+    scenario.driver.typeKey(key::letter('c'), ControlModifier);
+    EXPECT_EQ(copied, std::vector<std::string>{"Password"});
+    EXPECT_EQ(codes, 0);
+}
+
+TEST(WindowScenario, HeaderButtons)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database);
+    int newEntry = 0;
+    int lock = 0;
+    int preferences = 0;
+    auto a = scenario.window.newEntryRequested.connect([&] { ++newEntry; });
+    auto b = scenario.window.lockRequested.connect([&] { ++lock; });
+    auto c = scenario.window.preferencesRequested.connect([&] { ++preferences; });
+    scenario.driver.click("header:add");
+    EXPECT_EQ(newEntry, 1);
+    scenario.driver.click("header:menu");
+    scenario.driver.choosePopupItem("Lock");
+    EXPECT_EQ(lock, 1);
+    scenario.driver.click("header:menu");
+    scenario.driver.choosePopupItem("New Entry");
+    EXPECT_EQ(newEntry, 2);
+    scenario.driver.click("header:menu");
+    scenario.driver.choosePopupItem("Preferences…");
+    EXPECT_EQ(preferences, 1);
+}
+
+TEST(WindowScenario, MainMenu)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database, fullEntryUuid());
+    int lock = 0;
+    int newEntry = 0;
+    std::vector<std::string> copied;
+    int codes = 0;
+    auto a = scenario.window.lockRequested.connect([&] { ++lock; });
+    auto b = scenario.window.newEntryRequested.connect([&] { ++newEntry; });
+    auto d = scenario.window.entryDetail().copyRequested.connect([&](std::string key) { copied.push_back(key); });
+    auto e = scenario.window.entryDetail().copyVerificationCodeRequested.connect([&] { ++codes; });
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("File", "New Entry"));
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("File", "Lock"));
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("Edit", "Copy User Name"));
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("Edit", "Copy Password"));
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("Edit", "Copy Verification Code"));
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("Edit", "Find"));
+    EXPECT_EQ(lock, 1);
+    EXPECT_EQ(newEntry, 1);
+    EXPECT_EQ(copied, (std::vector<std::string>{"UserName", "Password"}));
+    EXPECT_EQ(codes, 1);
+    EXPECT_TRUE(scenario.driver.hasFocus("header:search"));
+}

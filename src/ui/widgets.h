@@ -1,0 +1,153 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "ui/cell_layout.h"
+#include "ui/color_mixer.h"
+#include "ui/view.h"
+
+#include <functional>
+#include <optional>
+#include <string>
+
+namespace cutefish::ui {
+class Icon;
+class Label;
+}
+
+namespace passwords::ui {
+
+// A glyph that is a button, as Settings' row buttons: it fills its box,
+// in the accent colour unless set, and whitens by half while pressed.
+class GlyphButton : public cutefish::ui::View
+{
+public:
+    explicit GlyphButton(std::string glyph, double glyphSize = 16);
+
+    void setGlyph(std::string glyph);
+    const std::string& glyph() const { return m_glyph; }
+    void setColor(std::optional<cutefish::ui::ColorRecipe> color);
+
+    cutefish::ui::SizeF sizeHint() const override;
+    bool acceptsPointer() const override { return true; }
+
+    std::function<void()> onClicked;
+
+protected:
+    void layout() override;
+    void enabledChanged() override;
+    void pointerPress(const cutefish::ui::PointerEvent& event) override;
+    void pointerMove(const cutefish::ui::PointerEvent& event) override;
+    void pointerRelease(const cutefish::ui::PointerEvent& event) override;
+
+private:
+    std::string m_glyph;
+    double m_glyphSize;
+    cutefish::ui::Icon* m_icon;
+    cutefish::ui::Icon* m_overlay;
+    bool m_pressed = false;
+};
+
+// Text in the accent colour that acts when clicked, dimmed while pressed,
+// as Settings' links.
+class LinkLabel : public cutefish::ui::View
+{
+public:
+    explicit LinkLabel(std::string text = {});
+
+    void setText(std::string text);
+    cutefish::ui::Label* label() const { return m_label; }
+
+    cutefish::ui::SizeF sizeHint() const override;
+    bool acceptsPointer() const override { return true; }
+    cutefish::ui::CursorShape cursorShape() const override { return cutefish::ui::CursorShape::Pointer; }
+
+    std::function<void()> onClicked;
+
+protected:
+    void layout() override;
+    void pointerPress(const cutefish::ui::PointerEvent& event) override;
+    void pointerRelease(const cutefish::ui::PointerEvent& event) override;
+
+private:
+    cutefish::ui::Label* m_label;
+    bool m_pressed = false;
+};
+
+// A rounded panel in the theme's second background, its rows its children,
+// edge to edge.
+class Card : public cutefish::ui::ColumnLayout
+{
+public:
+    Card();
+
+protected:
+    void paint(cutefish::ui::Painter& painter) override;
+};
+
+// A section's title over its card, lined up with the card's text.
+class SectionLabel : public cutefish::ui::View
+{
+public:
+    explicit SectionLabel(std::string text = {});
+
+    cutefish::ui::Label* label() const { return m_label; }
+
+    cutefish::ui::SizeF sizeHint() const override;
+    double heightForWidth(double width) const override;
+
+protected:
+    void layout() override;
+
+private:
+    cutefish::ui::Label* m_label;
+};
+
+// A title and a sentence in the middle of a pane, for a list or a pane with
+// nothing to show.
+class EmptyState : public cutefish::ui::View
+{
+public:
+    EmptyState();
+
+    void setTexts(std::string title, std::string note);
+    cutefish::ui::Label* title() const { return m_title; }
+    cutefish::ui::Label* note() const { return m_note; }
+
+    // Where the texts are centred between, from the view's top: the space
+    // under a header.
+    void setTopInset(double inset);
+
+protected:
+    void layout() override;
+
+private:
+    cutefish::ui::Label* m_title;
+    cutefish::ui::Label* m_note;
+    double m_topInset = 0;
+};
+
+// An entry's tile: the first letter of its title on a quiet rounded square.
+class LetterTile : public cutefish::ui::View
+{
+public:
+    explicit LetterTile(double size);
+
+    void setText(const std::string& title);
+    // On the selected row's accent fill.
+    void setSelected(bool selected);
+
+    cutefish::ui::SizeF sizeHint() const override { return {m_size, m_size}; }
+
+protected:
+    void layout() override;
+    void paint(cutefish::ui::Painter& painter) override;
+
+private:
+    double m_size;
+    bool m_selected = false;
+    cutefish::ui::Label* m_letter;
+};
+
+} // namespace passwords::ui

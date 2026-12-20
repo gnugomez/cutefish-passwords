@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#pragma once
+
+#include "ui/sidebaritems.h"
+
+#include "base/signal.h"
+#include "ui/view.h"
+
+#include <string>
+#include <vector>
+
+namespace cutefish::ui {
+class ScrollView;
+}
+
+namespace passwords::ui {
+
+class SidebarList;
+class SidebarRow;
+
+// The window's first column: the fixed lines, the groups as an indented tree
+// and the tags, under section headings. A line is named "sidebar:" and its
+// id, its glyph and label "sidebar:glyph:" and "sidebar:label:" and the id.
+// A click selects a line; Up, Down, Home and End move the selection while the
+// sidebar has the keyboard.
+class Sidebar : public cutefish::ui::View
+{
+public:
+    Sidebar();
+    ~Sidebar() override;
+
+    void setItems(std::vector<SidebarItem> items);
+    const std::vector<SidebarItem>& items() const { return m_items; }
+
+    // The selected line, without telling selectionChanged; an id that is not
+    // there selects nothing.
+    void setCurrent(const std::string& id);
+    const std::string& current() const { return m_current; }
+
+    // Takes the fixed lines' text again after the language changed.
+    void retranslate();
+
+    // A line chosen by the user, by click or key.
+    cutefish::base::Signal<std::string> selectionChanged;
+
+    bool acceptsFocus() const override { return true; }
+
+protected:
+    void layout() override;
+    void paint(cutefish::ui::Painter& painter) override;
+    bool keyPress(const cutefish::ui::KeyEvent& event) override;
+
+private:
+    friend class SidebarRow;
+
+    void rowPressed(SidebarRow* row);
+    void select(SidebarRow* row);
+
+    std::vector<SidebarItem> m_items;
+    std::string m_current;
+    cutefish::ui::ScrollView* m_scroll;
+    SidebarList* m_list;
+    // The selectable lines, in order.
+    std::vector<SidebarRow*> m_rows;
+};
+
+} // namespace passwords::ui
