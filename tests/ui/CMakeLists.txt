@@ -27,6 +27,7 @@ target_compile_options(passwords-ui-fill PRIVATE -Wall -Wextra)
 add_executable(passwords-ui-scenario-tests
     scenarios/main.cpp
     scenarios/browser_test.cpp
+    scenarios/browserprompt_test.cpp
     scenarios/detail_test.cpp
     scenarios/editor_test.cpp
     scenarios/quickaccess_test.cpp

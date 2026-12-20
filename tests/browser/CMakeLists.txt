@@ -29,8 +29,9 @@ set_target_properties(passwords-browser-session-tests PROPERTIES TEST_LAUNCHER
     "${DBUS_RUN_SESSION_EXECUTABLE};--config-file=${PROJECT_SOURCE_DIR}/tests/app/dbus-session.conf;--")
 gtest_discover_tests(passwords-browser-session-tests PROPERTIES LABELS logic)
 
-# The relay program itself, started as a browser starts it.
-add_executable(passwords-browser-host-tests host_binary_test.cpp)
+# The relay, its start of the application with the starter given, and the
+# program itself, started as a browser starts it.
+add_executable(passwords-browser-host-tests host_binary_test.cpp host_test.cpp)
 target_link_libraries(passwords-browser-host-tests PRIVATE passwords-browser-host GTest::gtest_main)
 target_compile_options(passwords-browser-host-tests PRIVATE -Wall -Wextra)
 target_compile_definitions(passwords-browser-host-tests PRIVATE

@@ -7,12 +7,17 @@
 #include "ui/style.h"
 #include "ui/widgets.h"
 
+#include "base/event_loop.h"
 #include "base/i18n.h"
+#include "ui/application.h"
 #include "ui/check_box.h"
 #include "ui/color_provider.h"
 #include "ui/dialog_window.h"
+#include "ui/icon.h"
 #include "ui/keys.h"
 #include "ui/label.h"
+#include "ui/painter.h"
+#include "ui/popup_glass.h"
 #include "ui/text_field.h"
 #include "ui/theme.h"
 #include "ui/window.h"
@@ -26,10 +31,13 @@ using cutefish::i18n::tr;
 
 namespace passwords::ui {
 
-static constexpr double kDialogWidth = 380;
-static constexpr double kBlockSpacing = 14;
-static constexpr double kLineGap = 2;
-static constexpr double kSiteSize = 17;
+static constexpr double kWidth = 340;
+static constexpr double kPadding = 16;
+static constexpr double kIcon = 48;
+static constexpr double kTitleSize = 15;
+static constexpr double kSiteSize = 13;
+static constexpr double kDetailSize = 12;
+static constexpr double kBlockSpacing = 16;
 
 // An entry to pick: its check box or radio button, its title over its account.
 class ChoiceRow : public CardRow
@@ -96,27 +104,40 @@ protected:
     }
 };
 
+static Label* centredLabel(View* parent, const std::string& name, const std::string& text, double size, int weight)
+{
+    auto* label = parent->addChild<Label>(text);
+    label->setName(name);
+    label->setFontSize(size);
+    label->setWeight(weight);
+    label->setWrap(true);
+    label->setWrapAnywhere(false);
+    label->setTextAlignment(Label::TextAlignment::Center);
+    label->setVisible(!text.empty());
+    return label;
+}
+
+// Everything inside the card's padding, top to bottom.
 class PromptDialog::Content : public View
 {
 public:
-    Content(PromptDialog& dialog, const PromptContent& content)
+    Content(PromptDialog& dialog, const PromptContent& content, const std::string& iconName)
     {
         setName("prompt");
-        site = addChild<Label>(content.site);
-        site->setName("prompt:site");
-        site->setFontSize(kSiteSize);
-        site->setWeight(600);
-        site->setElide(Label::Elide::Middle);
-        site->setVisible(!content.site.empty());
-        host = addChild<Label>(content.host);
-        host->setName("prompt:host");
-        host->setElide(Label::Elide::Middle);
-        host->setVisible(!content.host.empty() && content.host != content.site);
-        message = addChild<Label>(content.message);
-        message->setName("prompt:message");
-        message->setWrap(true);
-        message->setWrapAnywhere(false);
-        message->setVisible(!content.message.empty());
+        icon = addChild<ThemeIcon>(iconName, kIcon);
+        icon->setName("prompt:icon");
+        icon->setVisible(!iconName.empty());
+        title = centredLabel(this, "prompt:title", content.title, kTitleSize, 700);
+        site = centredLabel(this, "prompt:site", content.site, kSiteSize, 600);
+        std::string detailText = content.host == content.site ? std::string() : content.host;
+        host = centredLabel(this, "prompt:host", detailText, kDetailSize, 400);
+        client = centredLabel(this, "prompt:client",
+                              content.client.empty() ? std::string()
+                                                     : cutefish::i18n::format(tr("Asked by “{browser}”"),
+                                                                              {{"browser", content.client}}),
+                              kDetailSize, 400);
+        message = centredLabel(this, "prompt:message", content.message, Theme::current().fontSize(), 400);
+
         name = addChild<TextField>(content.name);
         name->setName("prompt:name");
         name->setPlaceholder(content.namePlaceholder);
@@ -124,7 +145,17 @@ public:
         name->selectAll();
         name->onTextChanged = [this] { updateConfirm(); };
         name->onAccepted = [&dialog] { dialog.finish(true); };
-        choices = addChild<Card>();
+        password = addChild<TextField>();
+        password->setName("prompt:password");
+        password->setEchoMode(TextField::EchoMode::Password);
+        password->setPlaceholder(content.passwordPlaceholder.empty() ? std::string(tr("Password"))
+                                                                     : content.passwordPlaceholder);
+        password->setVisible(content.hasPassword);
+        password->onTextChanged = [this] { updateConfirm(); };
+        password->onAccepted = [&dialog] { dialog.finish(true); };
+        error = centredLabel(this, "prompt:error", {}, Theme::current().fontSize(), 400);
+
+        choices = addChild<passwords::ui::Card>();
         choices->setName("prompt:choices");
         choices->setVisible(!content.choices.empty());
         for (size_t i = 0; i < content.choices.size(); ++i) {
@@ -150,22 +181,29 @@ public:
         cancel = addChild<DialogButton>(content.cancelText.empty() ? std::string(tr("Cancel")) : content.cancelText);
         cancel->setName("prompt:cancel");
         cancel->onClicked = [&dialog] { dialog.finish(false); };
-        confirm = addChild<DialogButton>(content.confirmText.empty() ? std::string(tr("Allow")) : content.confirmText, true);
+        confirm = addChild<DialogButton>(content.confirmText.empty() ? std::string(tr("Allow")) : content.confirmText,
+                                         true);
         confirm->setName("prompt:confirm");
         confirm->onClicked = [&dialog] { dialog.finish(true); };
         updateConfirm();
     }
 
+    ThemeIcon* icon;
+    Label* title;
     Label* site;
     Label* host;
+    Label* client;
     Label* message;
     TextField* name;
-    Card* choices;
+    TextField* password;
+    Label* error;
+    passwords::ui::Card* choices;
     ButtonGroup group;
     std::vector<ChoiceRow*> rows;
     CheckBox* remember;
     DialogButton* cancel;
     DialogButton* confirm;
+    bool busy = false;
 
     std::vector<size_t> chosen() const
     {
@@ -179,82 +217,142 @@ public:
 
     bool canConfirm() const
     {
+        if (busy)
+            return false;
         if (name->isVisible() && name->text().find_first_not_of(" \t") == std::string::npos)
+            return false;
+        if (password->isVisible() && password->text().empty())
             return false;
         return rows.empty() || !chosen().empty();
     }
 
     void updateConfirm() { confirm->setEnabled(canConfirm()); }
 
+    void setBusy(bool waiting)
+    {
+        busy = waiting;
+        password->setEnabled(!waiting);
+        updateConfirm();
+    }
+
+    void setError(const std::string& text)
+    {
+        error->setText(text);
+        error->setVisible(!text.empty());
+        requestLayout();
+    }
+
+    double heightForWidth(double width) const override { return place(width, false); }
+
+protected:
+    void layout() override
+    {
+        title->setColor(ColorId::Text);
+        site->setColor(ColorId::Text);
+        host->setColor(ColorId::DisabledText);
+        client->setColor(ColorId::DisabledText);
+        message->setColor(ColorId::Text);
+        error->setColor(ColorRecipe(accent::red));
+        place(geometry().width, true);
+    }
+
+private:
+    // Lays the blocks out, or only measures them; returns the height.
+    double place(double width, bool apply) const
+    {
+        const double scale = scaleOf(this);
+        double y = 0;
+        bool first = true;
+        const auto put = [&](View* view, double height, double gap, double x = 0, double w = -1) {
+            if (!view->isVisible())
+                return;
+            y = snap(y + (first ? 0 : gap), scale);
+            first = false;
+            if (apply)
+                view->setGeometry({x, y, w < 0 ? width : w, height});
+            y += height;
+        };
+        const auto text = [&](Label* label, double gap) {
+            if (label->isVisible())
+                put(label, std::ceil(label->heightForWidth(width)), gap);
+        };
+        if (icon->isVisible())
+            put(icon, kIcon, 0, snap((width - kIcon) / 2, scale), kIcon);
+        text(title, 12);
+        text(site, 4);
+        text(host, 2);
+        text(client, 2);
+        text(message, 10);
+        put(name, std::ceil(name->sizeHint().height), kBlockSpacing);
+        put(password, std::ceil(password->sizeHint().height), kBlockSpacing);
+        text(error, 8);
+        if (choices->isVisible())
+            put(choices, std::ceil(choices->heightForWidth(width)), kBlockSpacing);
+        if (remember->isVisible()) {
+            const SizeF box = remember->sizeHint();
+            put(remember, std::ceil(box.height), kBlockSpacing, 0, std::min(width, std::ceil(box.width)));
+        }
+        // The two buttons share the width, the confirming one at the end.
+        const double buttonHeight = std::ceil(confirm->sizeHint().height);
+        y = snap(y + (first ? 0 : kBlockSpacing + 4), scale);
+        if (apply) {
+            const double half = snap((width - metrics::buttonSpacing) / 2, scale);
+            cancel->setGeometry({0, y, half, buttonHeight});
+            confirm->setGeometry({snap(half + metrics::buttonSpacing, scale), y,
+                                  width - snap(half + metrics::buttonSpacing, scale), buttonHeight});
+        }
+        return y + buttonHeight;
+    }
+};
+
+// The window's body: the menus' glass, or the theme's fill where the
+// compositor draws none, with the content inside its padding. The blur
+// covers this rounded rect only.
+class PromptDialog::Card : public View
+{
+public:
+    explicit Card(std::unique_ptr<Content> content)
+    {
+        m_content = content.get();
+        addChild(std::move(content));
+    }
+
+    bool acceptsPointer() const override { return true; }
+
     double heightForWidth(double width) const override
     {
-        double height = 0;
-        bool first = true;
-        const auto block = [&](double blockHeight, double gap) {
-            height += (first ? 0 : gap) + blockHeight;
-            first = false;
-        };
-        if (site->isVisible())
-            block(std::ceil(site->sizeHint().height), 0);
-        if (host->isVisible())
-            block(std::ceil(host->sizeHint().height), kLineGap);
-        if (message->isVisible())
-            block(std::ceil(message->heightForWidth(width)), kBlockSpacing / 2);
-        if (name->isVisible())
-            block(std::ceil(name->sizeHint().height), kBlockSpacing);
-        if (choices->isVisible())
-            block(std::ceil(choices->heightForWidth(width)), kBlockSpacing);
-        if (remember->isVisible())
-            block(std::ceil(remember->sizeHint().height), kBlockSpacing);
-        block(std::ceil(confirm->sizeHint().height), kBlockSpacing + 4);
-        return height;
+        return std::ceil(m_content->heightForWidth(width - 2 * kPadding)) + 2 * kPadding;
     }
 
 protected:
     void layout() override
     {
-        const double scale = scaleOf(this);
-        const double width = geometry().width;
-        double y = 0;
-        bool first = true;
-        const auto place = [&](View* view, double height, double gap) {
-            y += first ? 0 : gap;
-            first = false;
-            view->setGeometry({0, snap(y, scale), width, height});
-            y += height;
-        };
-        site->setColor(ColorId::Text);
-        host->setColor(ColorId::DisabledText);
-        message->setColor(ColorId::Text);
-        if (site->isVisible())
-            place(site, std::ceil(site->sizeHint().height), 0);
-        if (host->isVisible())
-            place(host, std::ceil(host->sizeHint().height), kLineGap);
-        if (message->isVisible())
-            place(message, std::ceil(message->heightForWidth(width)), kBlockSpacing / 2);
-        if (name->isVisible())
-            place(name, std::ceil(name->sizeHint().height), kBlockSpacing);
-        if (choices->isVisible())
-            place(choices, std::ceil(choices->heightForWidth(width)), kBlockSpacing);
-        if (remember->isVisible()) {
-            const SizeF box = remember->sizeHint();
-            y += kBlockSpacing;
-            remember->setGeometry({0, snap(y, scale), std::min(width, std::ceil(box.width)), std::ceil(box.height)});
-            y += std::ceil(box.height);
-        }
-        y += kBlockSpacing + 4;
-        double right = width;
-        for (DialogButton* button : {confirm, cancel}) {
-            const SizeF size = button->sizeHint();
-            right = snap(right - std::ceil(size.width), scale);
-            button->setGeometry({right, snap(y, scale), std::ceil(size.width), size.height});
-            right -= metrics::buttonSpacing;
+        const RectF area = localRect();
+        m_content->setGeometry({kPadding, kPadding, std::max(0.0, area.width - 2 * kPadding),
+                                std::max(0.0, area.height - 2 * kPadding)});
+        if (window() && area.size() != m_blurred) {
+            m_blurred = area.size();
+            window()->setBackgroundBlur(area, Theme::current().windowRadius);
         }
     }
+
+    void paint(Painter& painter) override
+    {
+        if (m_glass.update(*window()))
+            return;
+        const Theme& theme = Theme::current();
+        painter.fillRoundedRect(localRect(), theme.windowRadius, theme.secondBackground);
+    }
+
+private:
+    Content* m_content;
+    PopupGlass m_glass;
+    SizeF m_blurred;
 };
 
-PromptDialog::PromptDialog(PromptContent content)
+PromptDialog::PromptDialog(PromptContent content, std::string iconName)
     : m_content(std::move(content))
+    , m_iconName(std::move(iconName))
 {
 }
 
@@ -268,51 +366,39 @@ void PromptDialog::show()
 {
     if (isOpen() || m_answered)
         return;
-    m_dialog = std::make_unique<DialogWindow>(nullptr, m_content.title, kDialogWidth);
-    m_view = m_dialog->setContent<Content>(*this, m_content);
-    Window* window = m_dialog->window();
-    window->setBackgroundColor(ColorId::Background);
+    m_window = std::make_unique<Window>();
+    m_window->setTitle(m_content.title);
+    m_window->setSkipTaskbar(true);
+    m_window->setUserResizable(false);
     // Over the browser that asked, which keeps the focus otherwise.
-    window->setAlwaysOnTop(true);
-    window->addShortcut(NoModifier, key::Escape, [this] { finish(false); });
-    m_dialog->onClosed = [this] {
-        keepState();
-        m_view = nullptr;
-        if (!m_answered) {
-            m_answered = true;
-            answered.emit(PromptAnswer{});
-        }
-    };
-    if (m_content.hasName)
+    m_window->setAlwaysOnTop(true);
+    m_window->setResizeAroundCenter(true);
+    const std::vector<Application::Screen> screens = Application::instance()->screens();
+    const auto primary = std::find_if(screens.begin(), screens.end(),
+                                      [](const Application::Screen& screen) { return screen.primary; });
+    if (primary != screens.end())
+        m_window->setPlacementAnchor(PlacementAnchor{primary->workArea, PopupAnchor::Center, PopupAnchor::Center});
+    PopupGlass::prepare(*m_window);
+
+    auto content = std::make_unique<Content>(*this, m_content, m_iconName);
+    m_view = content.get();
+    m_window->setContentView(std::make_unique<Card>(std::move(content)));
+    m_window->addShortcut(NoModifier, key::Escape, [this] { finish(false); });
+    m_window->addShortcut(NoModifier, key::Return, [this] { finish(true); });
+    // A prompt is never lost: whatever closes it answers no.
+    m_window->onCloseRequested = [this] { finish(false); };
+    m_view->setError(m_error);
+    m_view->setBusy(m_busy);
+    m_window->resize({kWidth, 0});
+    m_window->setFitsContentHeight(true);
+    if (m_content.hasPassword)
+        m_view->password->setFocus(FocusReason::Other);
+    else if (m_content.hasName)
         m_view->name->setFocus(FocusReason::Other);
     else
-        m_view->cancel->setFocus(FocusReason::Other);
-    m_dialog->show();
-    window->activate();
-}
-
-void PromptDialog::present()
-{
-    if (m_answered)
-        return;
-    if (isOpen()) {
-        keepState();
-        // A new window maps focused, where an old one may not take it back.
-        std::unique_ptr<DialogWindow> old = std::move(m_dialog);
-        old->onClosed = nullptr;
-        m_view = nullptr;
-        old->close();
-    }
-    show();
-}
-
-void PromptDialog::keepState()
-{
-    if (!m_view)
-        return;
-    m_content.name = m_view->name->text();
-    for (size_t i = 0; i < m_view->rows.size() && i < m_content.choices.size(); ++i)
-        m_content.choices[i].checked = m_view->rows[i]->toggle->isChecked();
+        m_view->confirm->setFocus(FocusReason::Other);
+    m_window->show();
+    m_window->activate();
 }
 
 void PromptDialog::finish(bool accept)
@@ -321,6 +407,12 @@ void PromptDialog::finish(bool accept)
         return;
     if (accept && !m_view->canConfirm())
         return;
+    if (accept && m_content.hasPassword) {
+        std::string password = m_view->password->text();
+        setBusy(true);
+        passwordEntered.emit(std::move(password));
+        return;
+    }
     PromptAnswer answer;
     answer.accepted = accept;
     if (accept) {
@@ -333,26 +425,47 @@ void PromptDialog::finish(bool accept)
     answered.emit(std::move(answer));
 }
 
+void PromptDialog::showError(const std::string& text)
+{
+    m_error = text;
+    m_busy = false;
+    if (!m_view)
+        return;
+    m_view->password->setText({});
+    m_view->setBusy(false);
+    m_view->setError(text);
+    m_view->password->setFocus(FocusReason::Other);
+}
+
+void PromptDialog::setBusy(bool busy)
+{
+    m_busy = busy;
+    if (m_view)
+        m_view->setBusy(busy);
+}
+
 void PromptDialog::close()
 {
-    if (!m_dialog)
+    if (!m_window)
         return;
-    keepState();
     m_view = nullptr;
-    if (m_dialog->window()) {
-        m_dialog->onClosed = nullptr;
-        m_dialog->close();
-    }
+    // The prompt may be closing from its own event handling: the window
+    // goes once that is over, off screen now.
+    std::shared_ptr<Window> window(std::move(m_window));
+    window->onCloseRequested = nullptr;
+    window->hide();
+    if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
+        loop->post([window] {});
 }
 
 bool PromptDialog::isOpen() const
 {
-    return m_dialog && m_dialog->window();
+    return m_window != nullptr;
 }
 
 cutefish::ui::Window* PromptDialog::window() const
 {
-    return m_dialog ? m_dialog->window() : nullptr;
+    return m_window.get();
 }
 
 } // namespace passwords::ui

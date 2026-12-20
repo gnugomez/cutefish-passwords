@@ -187,7 +187,7 @@ bool BrowserController::matchesSelection(const model::Entry& entry) const
     if (id == ids::Passkeys)
         return browser::hasPasskey(entry);
     if (const std::optional<std::string> tag = ui::tagOfItemId(id)) {
-        const std::vector<std::string> tags = ui::displayTags(entry.tags);
+        const std::vector<std::string> tags = ui::displayTags(entry);
         return std::find(tags.begin(), tags.end(), *tag) != tags.end();
     }
     return true;

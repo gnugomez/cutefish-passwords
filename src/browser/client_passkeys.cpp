@@ -92,6 +92,7 @@ void ClientSession::passkeysRegister(const Request& request)
     seen.includeExpired = true;
     const std::vector<Candidate> existing = passkeyCandidates(*m_context.store.database(), options.rpId, seen);
     PasskeyRegistrationRequest question;
+    question.client = clientName();
     question.origin = options.origin;
     question.rpId = options.rpId;
     question.rpName = options.rpName;
@@ -214,6 +215,7 @@ void ClientSession::passkeysGet(const Request& request)
         return;
     }
     PasskeyAssertionRequest question;
+    question.client = clientName();
     question.origin = options.origin;
     question.rpId = options.rpId;
     for (const Candidate& candidate : usable)

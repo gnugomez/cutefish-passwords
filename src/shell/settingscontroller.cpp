@@ -24,7 +24,6 @@ ui::PreferencesData preferencesData(const app::Preferences& preferences)
     data.lockAfterSeconds = preferences.autoLockMinutes() * 60;
     data.lockWithScreen = preferences.lockOnScreenLock();
     data.clearClipboardSeconds = preferences.clipboardClearSeconds();
-    data.showInMenuBar = preferences.showInMenuBar();
     return data;
 }
 
@@ -38,8 +37,6 @@ void applyPreferencesData(const ui::PreferencesData& data, app::Preferences& pre
     const int seconds = std::max(0, data.clearClipboardSeconds);
     if (seconds != preferences.clipboardClearSeconds())
         preferences.setClipboardClearSeconds(seconds);
-    if (data.showInMenuBar != preferences.showInMenuBar())
-        preferences.setShowInMenuBar(data.showInMenuBar);
     if (data.browsersAvailable && data.browserIntegration != preferences.browserIntegration())
         preferences.setBrowserIntegration(data.browserIntegration);
 }

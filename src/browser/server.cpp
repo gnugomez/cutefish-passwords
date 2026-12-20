@@ -255,6 +255,11 @@ void Server::remove(Connection* connection)
     std::erase_if(m_connections, [connection](const std::unique_ptr<Connection>& owned) { return owned.get() == connection; });
 }
 
+void Server::unlockDeclined()
+{
+    m_context.unlockRequested = false;
+}
+
 void Server::lockStateChanged(bool unlocked)
 {
     m_context.unlockRequested = false;

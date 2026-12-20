@@ -10,7 +10,6 @@
 #include <vector>
 
 namespace cutefish::ui {
-class DialogWindow;
 class Window;
 }
 
@@ -32,11 +31,17 @@ struct PromptContent
     // full host under it when that says more.
     std::string site;
     std::string host;
+    // Which browser asks, as the user named it when connecting it.
+    std::string client;
     std::string message;
     // A name to type, as for a browser being connected.
     bool hasName = false;
     std::string name;
     std::string namePlaceholder;
+    // The database's password, as to unlock it: the prompt stays open after
+    // the confirming button and tells of a wrong one in place.
+    bool hasPassword = false;
+    std::string passwordPlaceholder;
     // Entries to pick from: any number with check boxes, else one.
     std::vector<Choice> choices;
     bool multipleChoice = true;
@@ -55,17 +60,22 @@ struct PromptAnswer
     bool remember = false;
 };
 
-// A browser's question in a small window of its own, kept above other
-// windows so it shows over the browser that asked: a new window is focused
-// as it maps. Escape, the close button and Cancel answer no; the confirming
-// button needs a name typed and, with choices, one checked.
+// A browser's question as the system asks one: a translucent card with
+// the compositor's blur behind it, centred on the screen, without a title
+// bar, so it cannot be dragged, and kept above other windows, as a new
+// window is focused as it maps. Return confirms, Escape, a close by the
+// compositor and Cancel answer no; the confirming button needs a name or
+// password typed and, with choices, one checked.
 //
-// Names: "prompt:site", "prompt:host", "prompt:message", "prompt:name",
-// "prompt:choice:<n>", "prompt:remember", "prompt:cancel", "prompt:confirm".
+// Names: "prompt:icon", "prompt:title", "prompt:site", "prompt:host",
+// "prompt:client", "prompt:message", "prompt:name", "prompt:password",
+// "prompt:error", "prompt:choice:<n>", "prompt:remember", "prompt:cancel",
+// "prompt:confirm".
 class PromptDialog
 {
 public:
-    explicit PromptDialog(PromptContent content);
+    // The application's themed icon, shown at the top of every prompt.
+    explicit PromptDialog(PromptContent content, std::string iconName = {});
     // Closes the window without answering.
     ~PromptDialog();
 
@@ -73,28 +83,38 @@ public:
     PromptDialog& operator=(const PromptDialog&) = delete;
 
     void show();
-    // Shows it again, as a new window so it takes the focus, after it was
-    // pushed behind; the state typed and checked is kept.
-    void present();
     // Closes it without answering, as when the question is withdrawn.
     void close();
     bool isOpen() const;
     cutefish::ui::Window* window() const;
     const PromptContent& content() const { return m_content; }
 
-    // Once, and the window has closed.
+    // With a password: the error under the field, the field emptied and
+    // ready again.
+    void showError(const std::string& text);
+    // With a password: the field and the buttons wait while it is checked.
+    void setBusy(bool busy);
+    bool isBusy() const { return m_busy; }
+
+    // Once, and the window has closed. With a password only a refusal is
+    // an answer; the password goes to passwordEntered.
     cutefish::base::Signal<PromptAnswer> answered;
+    // The password typed, each time the user confirms; the prompt stays.
+    cutefish::base::Signal<std::string> passwordEntered;
 
 private:
     class Content;
+    class Card;
 
     void finish(bool accept);
-    void keepState();
 
     PromptContent m_content;
-    std::unique_ptr<cutefish::ui::DialogWindow> m_dialog;
+    std::string m_iconName;
+    std::unique_ptr<cutefish::ui::Window> m_window;
     Content* m_view = nullptr;
     bool m_answered = false;
+    bool m_busy = false;
+    std::string m_error;
 };
 
 } // namespace passwords::ui

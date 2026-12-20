@@ -12,7 +12,6 @@ static constexpr const char* kDatabasePath = "Database/path";
 static constexpr const char* kAutoLockMinutes = "Security/autoLockMinutes";
 static constexpr const char* kLockOnScreenLock = "Security/lockOnScreenLock";
 static constexpr const char* kClipboardClearSeconds = "Security/clipboardClearSeconds";
-static constexpr const char* kShowInMenuBar = "Interface/showInMenuBar";
 static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
@@ -105,16 +104,6 @@ int Preferences::clipboardClearSeconds() const
 void Preferences::setClipboardClearSeconds(int seconds)
 {
     storeInt(kClipboardClearSeconds, std::max(0, seconds));
-}
-
-bool Preferences::showInMenuBar() const
-{
-    return m_settings.boolValue(kShowInMenuBar, true);
-}
-
-void Preferences::setShowInMenuBar(bool show)
-{
-    storeBool(kShowInMenuBar, show);
 }
 
 std::string Preferences::lastSidebarItem() const

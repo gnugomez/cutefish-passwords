@@ -5,16 +5,21 @@
 
 #include "browser/framing.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <vector>
 
 namespace passwords::browser {
 
 static constexpr size_t kChunkBytes = 64 * 1024;
+// Messages kept while the application starts; the browser waits for the
+// answers to the first few only.
+static constexpr size_t kMaxQueuedMessages = 64;
 
 static int connectTo(const std::string& path)
 {
@@ -75,12 +80,71 @@ static Read readInto(int fd, FrameReader& reader)
     }
 }
 
-int runHost(int input, int output, const std::string& socketPath)
+enum class Start { Connected, BrowserGone, Failed };
+
+// Starts the application and waits for its socket, keeping what the
+// browser sends meanwhile.
+static Start startApplication(int input, const std::string& socketPath, const HostOptions& options,
+                              FrameReader& fromBrowser, std::vector<std::string>& queued, int& application)
+{
+    if (!options.startApplication())
+        return Start::Failed;
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point deadline = Clock::now() + options.startTimeout;
+    while (true) {
+        application = connectTo(socketPath);
+        if (application >= 0)
+            return Start::Connected;
+        const Clock::time_point now = Clock::now();
+        if (now >= deadline)
+            return Start::Failed;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+        pollfd browser{input, POLLIN, 0};
+        const int ready = ::poll(&browser, 1, int(std::min(left, options.retryInterval).count()) + 1);
+        if (ready < 0 && errno != EINTR)
+            return Start::Failed;
+        if (ready <= 0)
+            continue;
+        const Read result = readInto(input, fromBrowser);
+        if (result == Read::Closed)
+            return Start::BrowserGone;
+        if (result == Read::Failed || fromBrowser.failed())
+            return Start::Failed;
+        while (const std::optional<std::string> message = fromBrowser.next()) {
+            if (queued.size() < kMaxQueuedMessages)
+                queued.push_back(*message);
+        }
+        if (fromBrowser.failed())
+            return Start::Failed;
+    }
+}
+
+int runHost(int input, int output, const std::string& socketPath, const HostOptions& options)
 {
     int application = connectTo(socketPath);
     FrameReader fromBrowser;
     FrameReader fromApplication;
     int status = 0;
+
+    if (application < 0 && options.startApplication) {
+        std::vector<std::string> queued;
+        switch (startApplication(input, socketPath, options, fromBrowser, queued, application)) {
+        case Start::Connected:
+            break;
+        case Start::BrowserGone:
+            return 0;
+        case Start::Failed:
+            if (application >= 0)
+                ::close(application);
+            return 1;
+        }
+        for (const std::string& message : queued) {
+            if (!writeAll(application, frame(message))) {
+                ::close(application);
+                return 0;
+            }
+        }
+    }
 
     while (true) {
         pollfd fds[2] = {{input, POLLIN, 0}, {application, POLLIN, 0}};

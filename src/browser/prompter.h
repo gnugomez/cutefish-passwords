@@ -51,6 +51,8 @@ struct AssociationDecision
 
 struct AccessRequest
 {
+    // The name the asking browser was connected under.
+    std::string client;
     std::string pageUrl;
     std::string pageHost;
     // The host the form sends to, when it is not the page's.
@@ -70,6 +72,8 @@ struct AccessDecision
 
 struct SaveRequest
 {
+    // The name the asking browser was connected under.
+    std::string client;
     std::string pageUrl;
     std::string pageHost;
     std::string userName;
@@ -81,12 +85,16 @@ struct SaveRequest
 
 struct GroupRequest
 {
+    // The name the asking browser was connected under.
+    std::string client;
     // "Parent/Child": the groups of the path that do not exist yet are made.
     std::string path;
 };
 
 struct PasskeyRegistrationRequest
 {
+    // The name the asking browser was connected under.
+    std::string client;
     std::string origin;
     std::string rpId;
     std::string rpName;
@@ -106,6 +114,8 @@ struct PasskeyRegistrationDecision
 
 struct PasskeyAssertionRequest
 {
+    // The name the asking browser was connected under.
+    std::string client;
     std::string origin;
     std::string rpId;
     std::vector<EntrySummary> candidates;

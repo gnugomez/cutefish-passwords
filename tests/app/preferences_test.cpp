@@ -16,7 +16,6 @@ TEST(PreferencesTest, DefaultsWithoutAFile)
     EXPECT_EQ(preferences.autoLockMinutes(), 5);
     EXPECT_TRUE(preferences.lockOnScreenLock());
     EXPECT_EQ(preferences.clipboardClearSeconds(), 30);
-    EXPECT_TRUE(preferences.showInMenuBar());
     EXPECT_EQ(preferences.lastSidebarItem(), "");
     EXPECT_TRUE(preferences.columnWidths().empty());
     EXPECT_EQ(preferences.keyFilePath("/any/db.kdbx"), "");
@@ -34,7 +33,6 @@ TEST(PreferencesTest, ValuesSurviveARoundTrip)
         preferences.setAutoLockMinutes(0);
         preferences.setLockOnScreenLock(false);
         preferences.setClipboardClearSeconds(12);
-        preferences.setShowInMenuBar(false);
         preferences.setLastSidebarItem("group:0123");
         preferences.setColumnWidths({180, 260, 400});
         preferences.setKeyFilePath("/home/me/Sync/Passwords.kdbx", "/media/key/my.key");
@@ -43,14 +41,13 @@ TEST(PreferencesTest, ValuesSurviveARoundTrip)
         preferences.setClipboardClearSeconds(12);
         preferences.setColumnWidths({180, 260, 400});
     }
-    EXPECT_EQ(changes, 9);
+    EXPECT_EQ(changes, 8);
 
     Preferences preferences(file);
     EXPECT_EQ(preferences.databasePath(), "/home/me/Sync/Passwords.kdbx");
     EXPECT_EQ(preferences.autoLockMinutes(), 0);
     EXPECT_FALSE(preferences.lockOnScreenLock());
     EXPECT_EQ(preferences.clipboardClearSeconds(), 12);
-    EXPECT_FALSE(preferences.showInMenuBar());
     EXPECT_EQ(preferences.lastSidebarItem(), "group:0123");
     EXPECT_EQ(preferences.columnWidths(), (std::vector<int>{180, 260, 400}));
     EXPECT_EQ(preferences.keyFilePath("/home/me/Sync/Passwords.kdbx"), "/media/key/my.key");

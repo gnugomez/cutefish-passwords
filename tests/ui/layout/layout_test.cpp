@@ -440,10 +440,10 @@ TEST(Layout, PreferencesDialog)
         EXPECT_NEAR(change.right(), view.right() - metrics::cardHorizontalPadding, 1 / scale);
         EXPECT_LE(other.frame("preferences:path").right(), change.x + 1e-6);
         EXPECT_NEAR(other.frame("preferences:database").height, metrics::twoLineRowHeight, 1 / scale);
-        for (const char* name : {"preferences:lockWithScreen", "preferences:menuBar"})
+        for (const char* name : {"preferences:lockWithScreen"})
             EXPECT_NEAR(other.frame(name).right(), change.right(), 1 / scale) << name;
         for (const char* name : {"preferences:change", "preferences:lockAfter", "preferences:lockWithScreen",
-                                 "preferences:clearClipboard", "preferences:menuBar"})
+                                 "preferences:clearClipboard"})
             other.expectSnapped(name, "preferences");
         EXPECT_LE(view.bottom(), preferences.window()->size().height);
         TestInput::presentFrame(*preferences.window());
@@ -473,8 +473,7 @@ TEST(Layout, GroupNameDialog)
 TEST(Layout, QuickAccess)
 {
     for (const double scale : kScales) {
-        QuickAccess quick(true);
-        quick.setStatusItemVisible(true);
+        QuickAccess quick;
         std::vector<EntryRow> rows;
         const model::Database database = sampleDatabase();
         for (const model::Entry* entry : allEntries(database)) {

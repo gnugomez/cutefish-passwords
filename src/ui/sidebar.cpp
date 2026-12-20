@@ -212,7 +212,6 @@ protected:
 
     void layout() override
     {
-        const Theme& theme = Theme::current();
         const double scale = scaleOf(this);
         const double width = geometry().width;
         const double height = geometry().height;
@@ -221,15 +220,17 @@ protected:
         const double glyph = metrics::tileGlyph;
         const double badgeX = padding;
         const double badgeY = padding;
-        m_glyph->setColor(m_current ? m_color : ColorRecipe(ColorId::HighlightedText));
+        const Color fill = m_color.resolve();
+        const Color onFill = textOn(fill);
+        m_glyph->setColor(m_current ? fill : onFill);
         m_glyph->setGeometry({snap(badgeX + (badge - glyph) / 2, scale), snap(badgeY + (badge - glyph) / 2, scale),
                               glyph, glyph});
-        const Color text = m_current ? theme.highlightedText : sidebarTextColor(this);
+        const Color text = m_current ? onFill : sidebarTextColor(this);
         // The count's capitals centred on the badge, its end at the padding.
         const SizeF count = m_count->sizeHint();
         const double countWidth = std::ceil(count.width);
         const double countBaseline = snap(badgeY + badge / 2 + m_count->capHeight() / 2, scale);
-        m_count->setColor(m_current ? theme.highlightedText : theme.disabledText);
+        m_count->setColor(m_current ? onFill : color(PasswordsColor::CategoryCount));
         m_count->setGeometry({std::max(badgeX + badge, width - padding - countWidth),
                               countBaseline - m_count->baselineOffset(), countWidth, count.height});
         m_label->setColor(text);
@@ -247,7 +248,7 @@ protected:
             painter.drawRoundedRect(localRect(), tile, color(ColorId::ItemPressed));
         const double badge = metrics::tileBadge;
         painter.drawRoundedRect({metrics::tilePadding, metrics::tilePadding, badge, badge}, {badge / 2},
-                                m_current ? theme.highlightedText : m_color.resolve());
+                                m_current ? textOn(m_color.resolve()) : m_color.resolve());
     }
 
 private:

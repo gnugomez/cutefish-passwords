@@ -6,8 +6,6 @@
 #include "ui/quickaccess.h"
 
 #include "ui/keys.h"
-#include "ui/menu.h"
-#include "ui/status_item.h"
 #include "ui/test_driver.h"
 #include "ui/window.h"
 
@@ -38,12 +36,11 @@ EntryRow row(uint32_t number, std::string title, std::string userName, bool code
     return row;
 }
 
-// The menu bar's item made headless, unlocked over three entries, and
-// every request it makes counted.
+// The popup made headless, unlocked over three entries, and every
+// request it makes counted.
 struct QuickScenario
 {
-    explicit QuickScenario(bool statusItems = true)
-        : quick(statusItems)
+    QuickScenario()
     {
         QuickAccessView& view = quick.view();
         subscriptions.push_back(view.searchTextChanged.connect([this](std::string text) { searches.push_back(text); }));
@@ -54,9 +51,6 @@ struct QuickScenario
         subscriptions.push_back(view.showEntryRequested.connect([this](model::Uuid uuid) { asked("show", uuid); }));
         subscriptions.push_back(view.unlockRequested.connect([this](std::string password) { unlocks.push_back(password); }));
         subscriptions.push_back(quick.openApplicationRequested.connect([this] { requests.push_back("open"); }));
-        subscriptions.push_back(quick.lockRequested.connect([this] { requests.push_back("lock"); }));
-        subscriptions.push_back(quick.quitRequested.connect([this] { requests.push_back("quit"); }));
-        quick.setStatusItemVisible(true);
         quick.setState(QuickAccessView::State::Unlocked);
         quick.setRows({row(1, "Mail", "sam@example.org", false), row(2, "Bank", "", true),
                        row(3, "Chat", "sam", true)});
@@ -85,48 +79,6 @@ struct QuickScenario
 };
 
 } // namespace
-
-TEST(QuickAccessScenario, StatusItemOpensThePopup)
-{
-    QuickScenario scenario;
-    StatusItem* item = scenario.quick.statusItem();
-    ASSERT_NE(item, nullptr);
-    EXPECT_FALSE(scenario.quick.isOpen());
-    TestDriver bar(item->window(), reportFailure);
-    bar.layout();
-    EXPECT_TRUE(bar.shows("quick:item"));
-    bar.click("quick:item");
-    EXPECT_TRUE(scenario.quick.isOpen());
-    bar.click("quick:item");
-    EXPECT_FALSE(scenario.quick.isOpen());
-
-    scenario.quick.setStatusItemVisible(false);
-    EXPECT_EQ(scenario.quick.statusItem(), nullptr);
-    // Still there from a shortcut, as a window of its own.
-    scenario.quick.open();
-    EXPECT_TRUE(scenario.quick.isOpen());
-    scenario.quick.close();
-}
-
-TEST(QuickAccessScenario, StatusItemMenu)
-{
-    QuickScenario scenario;
-    TestDriver bar(scenario.quick.statusItem()->window(), reportFailure);
-    bar.layout();
-    bar.click("quick:item", MouseButton::Right);
-    ASSERT_NE(scenario.quick.menu(), nullptr);
-    EXPECT_TRUE(bar.choosePopupItem("Lock"));
-    bar.click("quick:item", MouseButton::Right);
-    EXPECT_TRUE(bar.choosePopupItem("Open Passwords"));
-    bar.click("quick:item", MouseButton::Right);
-    EXPECT_TRUE(bar.choosePopupItem("Quit Passwords"));
-    EXPECT_EQ(scenario.requests, (std::vector<std::string>{"lock", "open", "quit"}));
-    // Locked: nothing to lock.
-    scenario.quick.setState(QuickAccessView::State::Locked);
-    bar.click("quick:item", MouseButton::Right);
-    EXPECT_TRUE(bar.choosePopupItem("Lock"));
-    EXPECT_EQ(scenario.requests.size(), 3u);
-}
 
 TEST(QuickAccessScenario, KeyboardCopiesThePassword)
 {
@@ -292,11 +244,14 @@ TEST(QuickAccessScenario, NoDatabaseLeadsToTheApplication)
     EXPECT_FALSE(scenario.quick.isOpen());
 }
 
-TEST(QuickAccessScenario, WithoutStatusItemsItIsAWindow)
+TEST(QuickAccessScenario, ItIsAWindowOfItsOwn)
 {
-    QuickScenario scenario(false);
-    EXPECT_EQ(scenario.quick.statusItem(), nullptr);
+    QuickScenario scenario;
+    int closed = 0;
+    auto counted = scenario.quick.closed.connect([&closed] { ++closed; });
     scenario.quick.open();
+    ASSERT_NE(scenario.quick.window(), nullptr);
+    EXPECT_FALSE(scenario.quick.window()->isPopup());
     auto popup = scenario.popup();
     ASSERT_TRUE(popup);
     EXPECT_TRUE(popup->hasFocus("quick:search"));
@@ -308,6 +263,7 @@ TEST(QuickAccessScenario, WithoutStatusItemsItIsAWindow)
     popup = scenario.popup();
     popup->setActive(false);
     EXPECT_FALSE(scenario.quick.isOpen());
+    EXPECT_EQ(closed, 2);
 }
 
 TEST(QuickAccessScenario, ListIsCapped)

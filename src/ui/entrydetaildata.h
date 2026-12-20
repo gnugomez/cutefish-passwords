@@ -104,10 +104,14 @@ inline constexpr std::string_view kEmailField = "Email";
 inline constexpr std::string_view kFavouriteTag = "Favorite";
 
 bool isFavourite(const model::Entry& entry);
-// The tags as another program reading the file shows them: each split at
-// ':', ';' and ',', trimmed, blank and repeated ones left out, and without
-// the favourite tag.
-std::vector<std::string> displayTags(const std::vector<std::string>& tags);
+// The entry's tags as another program reading the file shows them: each
+// split at ':', ';' and ',', trimmed, blank and repeated ones left out, and
+// without the favourite tag, nor the passkey tag on an entry with a
+// passkey, which the sidebar shows as categories of their own.
+std::vector<std::string> displayTags(const model::Entry& entry);
+// The tags displayTags() leaves out that the entry has, to keep through an
+// edit of the others.
+std::vector<std::string> hiddenTags(const model::Entry& entry);
 // What a tag typed in the editor must not hold, as those programs split
 // tags there.
 bool isValidTag(std::string_view tag);

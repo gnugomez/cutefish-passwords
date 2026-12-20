@@ -120,6 +120,7 @@ void ClientSession::getLogins(const Request& request)
             loginCandidates(database, url, httpAuth, m_context.policy.suffixes, visibility(associations));
     std::vector<model::Uuid> allowed;
     AccessRequest question;
+    question.client = clientName();
     question.pageUrl = url;
     question.pageHost = host;
     question.formHost = formHost == host ? std::string() : formHost;
@@ -290,6 +291,7 @@ void ClientSession::setLogin(const Request& request)
     }
 
     SaveRequest question;
+    question.client = clientName();
     question.pageUrl = url;
     question.pageHost = host;
     question.userName = login;
@@ -351,6 +353,7 @@ void ClientSession::saveNewLogin(const Request& request)
         groupUuid.reset();
 
     SaveRequest question;
+    question.client = clientName();
     question.pageUrl = url;
     question.pageHost = pageHost(url);
     question.userName = protocol::stringMember(request.body, "login");
@@ -498,6 +501,7 @@ void ClientSession::createNewGroup(const Request& request)
     }
 
     GroupRequest question;
+    question.client = clientName();
     question.path = name;
     const std::vector<std::string> path = *parts;
     const bool asked = ask<bool>(

@@ -16,7 +16,6 @@
 #include "ui/dialog_window.h"
 #include "ui/menu.h"
 #include "ui/scroll_view.h"
-#include "ui/status_item.h"
 #include "ui/text_field.h"
 
 #include <algorithm>
@@ -148,10 +147,7 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
     }
     {
         Capture capture(directory, scale, dark);
-        QuickAccess quick(true);
-        quick.setStatusItemVisible(true);
-        quick.statusItem()->window().setScale(scale);
-        capture.saveWindow(quick.statusItem()->window(), "quick-item");
+        QuickAccess quick;
 
         quick.view().setDatabaseName("Household");
         quick.setState(QuickAccessView::State::Unlocked);
@@ -181,17 +177,6 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
         if (quick.window())
             capture.saveWindow(*quick.window(), "quick-no-database");
         quick.close();
-
-        // Without a status item: a window of its own.
-        QuickAccess fallback(false);
-        fallback.setState(QuickAccessView::State::Unlocked);
-        fallback.setRows(quickRows(database, 3));
-        fallback.open();
-        if (fallback.window()) {
-            fallback.window()->setScale(scale);
-            capture.saveWindow(*fallback.window(), "quick-window");
-        }
-        fallback.close();
     }
 }
 

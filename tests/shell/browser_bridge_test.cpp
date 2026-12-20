@@ -9,6 +9,7 @@
 #include "browser/protocol.h"
 #include "shell/browserintegration.h"
 #include "shell/browserprompter.h"
+#include "shell/browserunlock.h"
 #include "shell/settingscontroller.h"
 #include "ui/browserprompt.h"
 #include "ui/preferencesdialog.h"
@@ -159,6 +160,62 @@ protected:
         return TestDriver::waitFor([this] { return shell->prompter().prompts().empty(); });
     }
 
+    // get-databasehash as the extension sends it; with triggerUnlock from
+    // a gesture in the page (the in-field icon, a fill from the menu or a
+    // shortcut), without it on a page load.
+    Value hashRequest(bool triggerUnlock)
+    {
+        Value inner = Value::object();
+        inner.insert("connectedKeys", Value(Value::Array{Value("Browser")}));
+        Value message = client.request(actions::GetDatabaseHash, inner);
+        if (triggerUnlock)
+            message.insert("triggerUnlock", "true");
+        return message;
+    }
+
+    // The extension's association test: the hash, then test-associate.
+    void testAssociation()
+    {
+        std::optional<Value> reply = exchange(hashRequest(false));
+        ASSERT_TRUE(reply);
+        const std::optional<Value> hash = client.open(*reply);
+        ASSERT_TRUE(hash) << reply->serialize();
+        EXPECT_FALSE((*hash)["hash"].toString().empty());
+        Value test = Value::object();
+        test.insert("id", "Browser");
+        test.insert("key", browser::envelope::toBase64(client.idKeys.publicKey));
+        reply = exchange(client.request(actions::TestAssociate, test));
+        ASSERT_TRUE(reply);
+        ASSERT_TRUE(client.open(*reply)) << reply->serialize();
+    }
+
+    // The unlock prompt a browser asked for, once it shows, with a driver.
+    ui::PromptDialog* waitForUnlock()
+    {
+        TestDriver::waitFor([this] {
+            peer->pump();
+            return shell->browserUnlock().isOpen();
+        });
+        ui::PromptDialog* dialog = shell->browserUnlock().prompt();
+        if (!dialog || !dialog->window())
+            return nullptr;
+        prompt = std::make_unique<TestDriver>(*dialog->window(), reportFailure);
+        prompt->setKeyboardFocus(true);
+        prompt->setActive(true);
+        prompt->layout();
+        return dialog;
+    }
+
+    void lockFromElsewhere()
+    {
+        session->lock();
+        const std::optional<Value> pushed = receive();
+        ASSERT_TRUE(pushed);
+        EXPECT_EQ((*pushed)["action"].toString(), "database-locked");
+        // The user is in the browser, not in this window.
+        driver().setActive(false);
+    }
+
     TestClient client{"extension"};
     std::unique_ptr<Peer> peer;
     std::unique_ptr<TestDriver> prompt;
@@ -174,8 +231,10 @@ TEST_F(BrowserBridgeTest, PairsAllowsRemembersAndSaves)
     send(loginRequest("https://example.com/login"));
     ui::PromptDialog* dialog = waitForPrompt();
     ASSERT_NE(dialog, nullptr);
-    EXPECT_TRUE(shell->quickAccess().hasAttention());
+    EXPECT_EQ(prompt->text("prompt:title"), "Allow Access");
     EXPECT_EQ(prompt->text("prompt:site"), "example.com");
+    EXPECT_EQ(prompt->text("prompt:client"), "Asked by “Browser”");
+    EXPECT_FALSE(dialog->window()->isPopup());
     EXPECT_TRUE(prompt->shows("prompt:choice:0"));
     EXPECT_FALSE(prompt->shows("prompt:choice:1"));
     // Never a secret in the prompt.
@@ -191,7 +250,6 @@ TEST_F(BrowserBridgeTest, PairsAllowsRemembersAndSaves)
     EXPECT_EQ((*logins)["entries"][0]["login"].toString(), "alice");
     EXPECT_EQ((*logins)["entries"][0]["password"].toString(), "pw");
     EXPECT_TRUE(promptsGone());
-    EXPECT_FALSE(shell->quickAccess().hasAttention());
     const model::Entry* example = session->findEntry(uuidOf("Example"));
     ASSERT_TRUE(example && browser::sitePermissions(*example));
     EXPECT_EQ(browser::sitePermissions(*example)->allowed, (std::vector<std::string>{"example.com"}));
@@ -326,47 +384,231 @@ TEST_F(BrowserBridgeTest, RegistersAndUsesAPasskey)
     EXPECT_EQ(session->search({}, {}).size(), before);
 }
 
-TEST_F(BrowserBridgeTest, LockingPushesAndTheUserUnlocksFromTheBrowser)
+// A page loading while the database is locked: the extension's content
+// script retrieves credentials, which tests the association without
+// triggerUnlock (its retrieveCredentials with force false). It is
+// told the database is not open, and nothing asks the user.
+TEST_F(BrowserBridgeTest, LoadingPagesWhileLockedAsksNothing)
 {
     associate();
+    lockFromElsewhere();
 
-    session->lock();
-    std::optional<Value> pushed = receive();
-    ASSERT_TRUE(pushed);
-    EXPECT_EQ((*pushed)["action"].toString(), "database-locked");
-
-    // The window is elsewhere: the unlock form comes in a window of its own.
-    driver().setActive(false);
-    Value hash = client.request(actions::GetDatabaseHash);
-    hash.insert("triggerUnlock", "true");
-    std::optional<Value> reply = exchange(hash);
-    ASSERT_TRUE(reply);
-    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
-    ASSERT_TRUE(TestDriver::waitFor([this] { return shell->quickAccess().isOpen(); }));
-    cutefish::ui::Window* popup = shell->quickAccess().window();
-    ASSERT_NE(popup, nullptr);
-    EXPECT_FALSE(popup->isPopup());
-    TestDriver quick(*popup, reportFailure);
-    quick.setKeyboardFocus(true);
-    quick.setActive(true);
-    quick.layout();
-    ASSERT_TRUE(quick.shows("quick:password"));
-    quick.focus("quick:password");
-    quick.typeText(kPassword);
-    quick.typeKey(key::Return);
-    ASSERT_TRUE(waitForState(app::State::Unlocked));
-
-    pushed = receive();
-    ASSERT_TRUE(pushed);
-    EXPECT_EQ((*pushed)["action"].toString(), "database-unlocked");
-
-    // The pairing is in the database, so the extension's test passes again.
+    for (int page = 0; page < 3; ++page) {
+        const std::optional<Value> reply = exchange(hashRequest(false));
+        ASSERT_TRUE(reply);
+        EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened)) << reply->serialize();
+    }
+    // Nothing locked is answered from memory either: not the database's
+    // identity, nor whether a pairing is known.
     Value test = Value::object();
     test.insert("id", "Browser");
     test.insert("key", browser::envelope::toBase64(client.idKeys.publicKey));
-    reply = exchange(client.request(actions::TestAssociate, test));
+    std::optional<Value> reply = exchange(client.request(actions::TestAssociate, test));
     ASSERT_TRUE(reply);
-    ASSERT_TRUE(client.open(*reply)) << reply->serialize();
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+    reply = exchange(loginRequest("https://example.com/login"));
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+    EXPECT_FALSE(shell->browserUnlock().isOpen());
+    EXPECT_TRUE(shell->prompter().prompts().empty());
+    EXPECT_FALSE(shell->quickAccess().isOpen());
+}
+
+// The in-field icon pressed on a locked database (username-field.js
+// iconClicked): get-databasehash with triggerUnlock is answered at once,
+// as the extension times other requests out, and the unlock prompt shows.
+// A wrong password stays in it; the right one pushes database-unlocked,
+// on which the extension tests the association again (its
+// updateDatabase), tells the page (detectDatabaseChange), which retrieves
+// the credentials: the site's access prompt, then the logins, and the
+// fill it asked for carries on without another gesture.
+TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
+{
+    associate();
+    lockFromElsewhere();
+    // The page loaded first.
+    std::optional<Value> reply = exchange(hashRequest(false));
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+    ui::PromptDialog* unlock = waitForUnlock();
+    ASSERT_NE(unlock, nullptr);
+    EXPECT_FALSE(unlock->window()->isPopup());
+    EXPECT_EQ(prompt->text("prompt:title"), "Unlock to Fill In");
+    EXPECT_EQ(prompt->text("prompt:site"), session->fileName());
+    EXPECT_TRUE(prompt->shows("prompt:password"));
+    EXPECT_TRUE(prompt->hasFocus("prompt:password"));
+    EXPECT_FALSE(shell->quickAccess().isOpen());
+    EXPECT_TRUE(shell->prompter().prompts().empty());
+
+    // Wrong: it stays, says so, and is ready again.
+    prompt->typeText("wrong");
+    prompt->typeKey(key::Return);
+    ASSERT_TRUE(TestDriver::waitFor([this] { return !session->isBusy() && !shell->browserUnlock().prompt()->isBusy(); },
+                                    std::chrono::seconds(20)));
+    EXPECT_EQ(session->state(), app::State::Locked);
+    ASSERT_TRUE(shell->browserUnlock().isOpen());
+    prompt->layout();
+    EXPECT_EQ(prompt->text("prompt:error"), "The password or key file is not correct.");
+    EXPECT_EQ(prompt->text("prompt:password"), "");
+    EXPECT_TRUE(prompt->hasFocus("prompt:password"));
+
+    prompt->typeText(kPassword);
+    prompt->typeKey(key::Return);
+    ASSERT_TRUE(waitForState(app::State::Unlocked));
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->browserUnlock().isOpen(); }));
+    // The window stays as it was: behind, and nothing of quick access.
+    EXPECT_FALSE(shell->quickAccess().isOpen());
+    reply = receive();
+    ASSERT_TRUE(reply);
+    EXPECT_EQ((*reply)["action"].toString(), "database-unlocked");
+
+    // The extension's updateDatabase, then the page's retrieval.
+    testAssociation();
+    testAssociation();
+    send(loginRequest("https://example.com/login"));
+    ui::PromptDialog* access = waitForPrompt();
+    ASSERT_NE(access, nullptr);
+    EXPECT_EQ(access->content().title, "Allow Access");
+    EXPECT_TRUE(prompt->click("prompt:confirm"));
+    reply = receive();
+    ASSERT_TRUE(reply);
+    const std::optional<Value> logins = client.open(*reply);
+    ASSERT_TRUE(logins) << reply->serialize();
+    ASSERT_EQ((*logins)["entries"].size(), 1u);
+    EXPECT_EQ((*logins)["entries"][0]["login"].toString(), "alice");
+}
+
+// Cancel: the request was answered already, so nothing more goes to the
+// browser, and nothing asks again by itself; the next gesture does.
+TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnlyOnTheNextGesture)
+{
+    associate();
+    lockFromElsewhere();
+    std::optional<Value> reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_NE(waitForUnlock(), nullptr);
+    prompt->typeKey(key::Escape);
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->browserUnlock().isOpen(); }));
+    EXPECT_FALSE(TestDriver::waitFor([this] { return peer->take().has_value(); }, std::chrono::milliseconds(100)));
+    EXPECT_FALSE(shell->browserUnlock().isOpen());
+
+    // A page load still asks nothing.
+    reply = exchange(hashRequest(false));
+    ASSERT_TRUE(reply);
+    EXPECT_FALSE(shell->browserUnlock().isOpen());
+
+    // The icon pressed again: the prompt again, and its close button
+    // (as the compositor closes it) is a cancel too.
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ui::PromptDialog* unlock = waitForUnlock();
+    ASSERT_NE(unlock, nullptr);
+    unlock->window()->onCloseRequested();
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->browserUnlock().isOpen(); }));
+    EXPECT_EQ(session->state(), app::State::Locked);
+}
+
+// Several tabs, and another browser, asking at once: one prompt, and every
+// request answered at once.
+TEST_F(BrowserBridgeTest, SeveralRequestsAtOnceShowOnePrompt)
+{
+    associate();
+    TestClient other{"other-browser"};
+    Peer second(browser::test::connectTo(browserOptions.socketPath));
+    ASSERT_TRUE(second.isValid());
+    second.send(other.changePublicKeys());
+    std::optional<Value> keys = second.receive(loop());
+    ASSERT_TRUE(keys && other.acceptKeys(*keys));
+    lockFromElsewhere();
+    ASSERT_TRUE(second.receive(loop()));
+
+    send(hashRequest(true));
+    send(hashRequest(true));
+    Value fromOther = other.request(actions::GetDatabaseHash);
+    fromOther.insert("triggerUnlock", "true");
+    second.send(fromOther);
+    for (int i = 0; i < 2; ++i) {
+        const std::optional<Value> reply = receive();
+        ASSERT_TRUE(reply);
+        EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+    }
+    const std::optional<Value> otherReply = second.receive(loop());
+    ASSERT_TRUE(otherReply);
+    EXPECT_EQ(browser::test::errorCode(*otherReply), int(Error::DatabaseNotOpened));
+    ui::PromptDialog* unlock = waitForUnlock();
+    ASSERT_NE(unlock, nullptr);
+    send(hashRequest(true));
+    ASSERT_TRUE(receive());
+    EXPECT_EQ(shell->browserUnlock().prompt(), unlock);
+
+    prompt->typeText(kPassword);
+    prompt->typeKey(key::Return);
+    ASSERT_TRUE(waitForState(app::State::Unlocked));
+    // Both browsers hear of it.
+    std::optional<Value> pushed = receive();
+    ASSERT_TRUE(pushed);
+    EXPECT_EQ((*pushed)["action"].toString(), "database-unlocked");
+    pushed = second.receive(loop());
+    ASSERT_TRUE(pushed);
+    EXPECT_EQ((*pushed)["action"].toString(), "database-unlocked");
+}
+
+// The database locking while a site's question waits: the question goes,
+// the request is answered, and the browser is told.
+TEST_F(BrowserBridgeTest, LockingWithdrawsAWaitingQuestion)
+{
+    associate();
+    send(loginRequest("https://example.com/login"));
+    ASSERT_NE(waitForPrompt(), nullptr);
+    session->lock();
+    EXPECT_TRUE(promptsGone());
+    std::optional<Value> reply = receive();
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+    reply = receive();
+    ASSERT_TRUE(reply);
+    EXPECT_EQ((*reply)["action"].toString(), "database-locked");
+    // An unlock prompt that waits goes when the database is unlocked
+    // elsewhere, as from the window.
+    driver().setActive(false);
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_NE(waitForUnlock(), nullptr);
+    ASSERT_TRUE(session->unlock(app::Credentials(std::string(kPassword), {})));
+    ASSERT_TRUE(waitForState(app::State::Unlocked));
+    EXPECT_FALSE(shell->browserUnlock().isOpen());
+}
+
+// The window in front shows the unlock form already: no prompt over it.
+// Without a database at all, nothing to unlock: no prompt either.
+TEST_F(BrowserBridgeTest, NoPromptOverTheFormOrWithoutADatabase)
+{
+    associate();
+    session->lock();
+    ASSERT_TRUE(receive());
+    driver().setActive(true);
+    std::optional<Value> reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+    EXPECT_FALSE(TestDriver::waitFor([this] { return shell->browserUnlock().isOpen(); }, std::chrono::milliseconds(100)));
+
+    // Asked again from the browser, with the window behind: now it shows.
+    driver().setActive(false);
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_NE(waitForUnlock(), nullptr);
+    prompt->typeKey(key::Escape);
+
+    preferences->setDatabasePath({});
+    ASSERT_EQ(session->state(), app::State::NoDatabase);
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
+    EXPECT_FALSE(TestDriver::waitFor([this] { return shell->browserUnlock().isOpen(); }, std::chrono::milliseconds(100)));
 }
 
 TEST_F(BrowserBridgeTest, TurningItOffStopsListening)
@@ -386,21 +628,30 @@ TEST_F(BrowserBridgeTest, PromptsShowWithTheWindowClosed)
     shell->closeWindow();
     TestDriver::waitFor([this] { return shell->window() == nullptr; });
     ASSERT_EQ(shell->window(), nullptr);
+    // With the browsers' setting on, the process stays to answer them.
+    EXPECT_FALSE(shell->isQuitting());
 
     send(loginRequest("https://example.com/"));
     ui::PromptDialog* dialog = waitForPrompt();
     ASSERT_NE(dialog, nullptr);
     EXPECT_FALSE(dialog->window()->isPopup());
-    EXPECT_TRUE(shell->quickAccess().hasAttention());
-    // Pushed behind, it comes back in front from the menu bar.
-    shell->quickAccess().attentionRequested.emit();
-    ASSERT_EQ(shell->prompter().prompts().size(), 1u);
-    ASSERT_NE(shell->prompter().prompts().front()->window(), nullptr);
-    dialog = waitForPrompt();
     EXPECT_TRUE(prompt->click("prompt:confirm"));
-    const std::optional<Value> reply = receive();
+    std::optional<Value> reply = receive();
     ASSERT_TRUE(reply);
     ASSERT_TRUE(client.open(*reply)) << reply->serialize();
+
+    // Locked with no window: the unlock prompt alone.
+    session->lock();
+    ASSERT_TRUE(receive());
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_NE(waitForUnlock(), nullptr);
+    EXPECT_EQ(shell->window(), nullptr);
+    prompt->typeText(kPassword);
+    prompt->typeKey(key::Return);
+    ASSERT_TRUE(waitForState(app::State::Unlocked));
+    EXPECT_EQ(shell->window(), nullptr);
+    EXPECT_FALSE(shell->isQuitting());
 }
 
 TEST_F(BrowserBridgeTest, SettingsConnectsTheBrowsersFound)

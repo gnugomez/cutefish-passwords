@@ -144,16 +144,6 @@ PreferencesView::PreferencesView()
         change();
     };
 
-    m_menuCard = addChild<Card>();
-    auto* menuBar = m_menuCard->addChild<SettingRow>(std::string());
-    menuBar->setSeparatorVisible(false);
-    m_menuBar = menuBar->setControl<Switch>();
-    m_menuBar->setName("preferences:menuBar");
-    m_menuBar->onToggled = [this](bool on) {
-        m_data.showInMenuBar = on;
-        change();
-    };
-
     m_backupCard = addChild<Card>();
     m_backups = m_backupCard->addChild<DatabaseRow>();
     m_backups->setName("preferences:backupRow");
@@ -198,7 +188,6 @@ void PreferencesView::updateControls()
     m_lockAfter->setCurrentIndex(int(choiceIndex(lockAfterChoices(), m_data.lockAfterSeconds)));
     m_lockWithScreen->setChecked(m_data.lockWithScreen);
     m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), m_data.clearClipboardSeconds)));
-    m_menuBar->setChecked(m_data.showInMenuBar);
 
     m_backupCard->setVisible(!m_data.backupDirectory.empty());
     m_backups->path->setText(m_data.backupDirectory);
@@ -215,7 +204,8 @@ void PreferencesView::updateControls()
     }
     m_browserNote->setVisible(browsers);
     m_browserNote->setText(format(tr("Install the “{extension}” extension in your browser, then connect it here. "
-                                     "Each site asks you before it gets a login."),
+                                     "Each site asks you before it gets a login. While this is on, Passwords keeps running "
+                                     "after its window closes, to answer the browser."),
                                   {{"extension", m_data.extensionName}}));
     std::string status;
     if (m_data.browserIntegration && !m_data.browserError.empty())
@@ -265,7 +255,7 @@ void PreferencesView::rebuildBrowsers()
 
 std::vector<View*> PreferencesView::blocks() const
 {
-    return {m_fileCard, m_lockCard, m_menuCard, m_backupCard, m_browserCard, m_browserNote, m_browserStatus};
+    return {m_fileCard, m_lockCard, m_backupCard, m_browserCard, m_browserNote, m_browserStatus};
 }
 
 void PreferencesView::retranslate()
@@ -275,7 +265,6 @@ void PreferencesView::retranslate()
     static_cast<SettingRow*>(m_lockAfter->parent())->label()->setText(tr("Lock After Inactivity"));
     static_cast<SettingRow*>(m_lockWithScreen->parent())->label()->setText(tr("Lock When the Screen Locks"));
     static_cast<SettingRow*>(m_clearClipboard->parent())->label()->setText(tr("Clear Copied Passwords"));
-    static_cast<SettingRow*>(m_menuBar->parent())->label()->setText(tr("Show in Menu Bar"));
     static_cast<SettingRow*>(m_browserSwitch->parent())->label()->setText(tr("Browser Integration"));
     m_backups->label->setText(tr("Backups"));
     m_backups->change->setText(tr("Show in Files"));
