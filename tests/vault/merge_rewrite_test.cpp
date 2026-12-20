@@ -212,19 +212,30 @@ TEST(MergeRewriteTest, OlderStateDifferingOnlyInCustomDataMakesNoHistory)
     EXPECT_EQ(backward, merged);
 }
 
-TEST(MergeRewriteTest, DatabaseItemsWrittenAnewOnEverySaveAreNotTaken)
+TEST(MergeRewriteTest, DatabaseCustomDataAloneIsNoChangeButConverges)
 {
     model::Database local = richDatabase();
     model::Database remote = local;
-    remote.meta.customData.push_back({"_LAST_MODIFIED", "Sun Dec 20 17:04:22 2026 GMT", std::nullopt});
-    remote.meta.customData.push_back({"KPXC_RANDOM_SLUG", "0123456789abcdef", std::nullopt});
-    remote.meta.customData.push_back({"Shared", "value", std::nullopt});
-    const MergeReport report = merge(local, remote);
-    EXPECT_TRUE(report.changed);
-    ASSERT_EQ(local.meta.customData.size(), 1u);
-    EXPECT_EQ(local.meta.customData[0].key, "Shared");
+    // What another program writes anew on each save: the time and padding.
+    remote.meta.customData.push_back({"_LAST_MODIFIED", "Sun Dec 20 17:04:22 2026 GMT", 3000});
+    remote.meta.customData.push_back({"PADDING", "0123456789abcdef", 3000});
+    model::Database merged = local;
+    EXPECT_FALSE(merge(merged, remote).changed);
+    EXPECT_EQ(merged.meta.customData.size(), local.meta.customData.size() + 2);
 
-    remote.meta.customData.pop_back();
-    model::Database again = local;
-    EXPECT_FALSE(merge(again, remote).changed);
+    // Its next save writes new values: the later ones are taken, quietly.
+    model::Database next = remote;
+    next.meta.customData[next.meta.customData.size() - 1].value = "fedcba9876543210";
+    next.meta.customData[next.meta.customData.size() - 1].lastModification = 3100;
+    EXPECT_FALSE(merge(merged, next).changed);
+    model::Database backward = next;
+    EXPECT_FALSE(merge(backward, merged).changed);
+    EXPECT_EQ(backward.meta.customData.back().value, "fedcba9876543210");
+    EXPECT_EQ(test::canonical(backward), test::canonical(merged));
+
+    // A content change beside it still counts.
+    model::Database edited = next;
+    edited.meta.databaseName = "Renamed";
+    edited.meta.databaseNameChanged = 4000;
+    EXPECT_TRUE(merge(merged, edited).changed);
 }
