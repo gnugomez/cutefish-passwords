@@ -6,6 +6,7 @@
 #include "app/session.h"
 #include "model/model.h"
 #include "shell/browserintegration.h"
+#include "shell/keyring.h"
 
 #include "base/signal.h"
 
@@ -29,10 +30,11 @@ namespace passwords::shell {
 class ActivityWatcher;
 class BrowserController;
 class BrowserPrompter;
-class BrowserUnlock;
 class EditingController;
+class KeyringPrompter;
 class QuickAccessController;
 class SettingsController;
+class UnlockPrompt;
 class WindowController;
 struct Services;
 
@@ -47,6 +49,7 @@ struct ShellOptions
     // Settings shows it; empty: none shown.
     std::string backupDirectory;
     BrowserOptions browser;
+    KeyringOptions keyring;
     // Ends the process's loop, once the session has written everything.
     std::function<void()> exit;
 };
@@ -56,15 +59,16 @@ struct ShellOptions
 // secrets off the clipboard when the database locks, keeps quick access,
 // and makes the window when it is wanted.
 //
-// The process lives while its window or quick access is open, or while
-// the Browser Integration setting is on, to answer browsers. Closing the
-// window with the setting on destroys the window and its controllers: the
-// process stays, holding the session (locked or not, with its auto-lock),
-// and runs no timer of its own and updates no view until a window is
-// wanted again. With the setting off, closing the last window quits, and
-// a start in the background (as the session bus starts it for a browser)
-// quits at once. Quitting always goes through Session::shutdown(), so
-// edits not written yet are.
+// The process lives while its window or quick access is open, or while a
+// background service is on: Browser Integration, to answer browsers, or
+// the keyring, to answer other programs. Closing the window with one on
+// destroys the window and its controllers: the process stays, holding the
+// session (locked or not, with its auto-lock), and runs no timer of its
+// own and updates no view until a window is wanted again. With both off,
+// closing the last window quits, and a start in the background (as the
+// session bus starts it for a browser) quits after a short grace.
+// Quitting always goes through Session::shutdown(), so edits not written
+// yet are; the keyring's waiting programs are answered first.
 class Shell
 {
 public:
@@ -81,7 +85,8 @@ public:
     // keepsRunning(), or for a short grace for a window asked for by the
     // call that had the bus start it.
     void startInBackground();
-    // Whether the process stays with no window open.
+    // Whether the process stays with no window open: a background
+    // service is on.
     bool keepsRunning() const;
     void lock();
     void quit();
@@ -96,7 +101,8 @@ public:
     ui::QuickAccess& quickAccess() const { return *m_quick; }
     BrowserIntegration& browserIntegration() const { return *m_browser; }
     BrowserPrompter& prompter() const { return *m_prompter; }
-    BrowserUnlock& browserUnlock() const { return *m_unlock; }
+    UnlockPrompt& unlockPrompt() const { return *m_unlock; }
+    Keyring& keyring() const { return *m_keyring; }
     app::CopyMerger& copies() const { return *m_copies; }
     bool isQuitting() const { return m_quitting; }
 
@@ -108,6 +114,9 @@ private:
     void showEntry(const model::Uuid& uuid);
     // A browser waits for the database: the unlock prompt, in front.
     void showUnlock();
+    // A program waits for the keyring while the main window, in front,
+    // shows the unlock form: it says so there. False when it is not.
+    bool unlockInWindow(const std::string& name);
     // Quits when no window is open and nothing keeps the process.
     void quitIfIdle();
     // Unmerged copies beside the database: a toast in the window offers to
@@ -118,12 +127,16 @@ private:
     Services& m_services;
     ShellOptions m_options;
     std::unique_ptr<MainWindow> m_main;
+    // Closed windows, until the handler that closed them returns.
+    std::vector<std::unique_ptr<MainWindow>> m_closing;
     std::unique_ptr<ui::QuickAccess> m_quick;
     std::unique_ptr<QuickAccessController> m_quickController;
     std::unique_ptr<ActivityWatcher> m_quickActivity;
     std::unique_ptr<BrowserPrompter> m_prompter;
     std::unique_ptr<BrowserIntegration> m_browser;
-    std::unique_ptr<BrowserUnlock> m_unlock;
+    std::unique_ptr<UnlockPrompt> m_unlock;
+    std::unique_ptr<KeyringPrompter> m_keyringPrompter;
+    std::unique_ptr<Keyring> m_keyring;
     std::unique_ptr<app::CopyMerger> m_copies;
     // The database path last taken from the preferences.
     std::string m_appliedPath;

@@ -76,7 +76,23 @@ class EventLoop;
 // into its configuration, so a confirmation keyed on the executable only
 // stops honest programs. Isolation needs a sandbox the program cannot
 // leave, whose identity the desktop portal's secret interface then
-// reports; that is outside this layer.
+// reports.
+//
+// Portal. With `servePortal` the same connection serves
+// org.freedesktop.impl.portal.Secret at /org/freedesktop/portal/desktop,
+// where the desktop portal looks for it on the provider's name: its
+// RetrieveSecret gives a sandboxed app its own master secret, written raw
+// to the descriptor the portal passes. The secret is an ordinary item with
+// the attribute app_id=<the app's id> (and xdg:schema
+// org.freedesktop.portal.Secret when made here), as the reference provider
+// stores it, so an imported one keeps opening the app's data; a missing one
+// is made of 64 random bytes and written to disk before it is handed out.
+// While locked the call joins the shared unlock, the card naming the app;
+// the portal's Close on the request, a dismissal or the quiet time answer
+// 1 (cancelled), anything that fails 2. An empty app id (a program that is
+// not sandboxed) is answered 2: it has the Secret Service itself. The
+// portal is trusted as any process on the bus is: what tells one app from
+// another is the sandbox, which only the portal sees.
 namespace passwords::secrets {
 
 class Store;
@@ -93,6 +109,8 @@ struct ServerOptions
     std::chrono::milliseconds saveWait{10000};
     // Whether Lock() from a client locks the database.
     bool allowLock = true;
+    // Serve the desktop portal's secret backend too (see below).
+    bool servePortal = true;
     // Per client connection.
     size_t maxSessions = 32;
     size_t maxPrompts = 32;
@@ -146,6 +164,8 @@ public:
     // waiting for the save.
     size_t waitingCallCount() const;
     bool isAskingToUnlock() const;
+    // Portal requests waiting for an unlock or a save.
+    size_t portalRequestCount() const;
 
     struct Impl;
 

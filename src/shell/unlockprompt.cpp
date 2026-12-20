@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "shell/browserunlock.h"
+#include "shell/unlockprompt.h"
 
 #include "shell/services.h"
 #include "shell/texts.h"
@@ -16,7 +16,7 @@ using cutefish::i18n::tr;
 
 namespace passwords::shell {
 
-BrowserUnlock::BrowserUnlock(Services& services, std::string iconName)
+UnlockPrompt::UnlockPrompt(Services& services, std::string iconName)
     : m_services(services)
     , m_iconName(std::move(iconName))
 {
@@ -40,13 +40,13 @@ BrowserUnlock::BrowserUnlock(Services& services, std::string iconName)
     }));
 }
 
-BrowserUnlock::~BrowserUnlock()
+UnlockPrompt::~UnlockPrompt()
 {
     m_promptSubscriptions.clear();
     m_prompt.reset();
 }
 
-bool BrowserUnlock::show()
+bool UnlockPrompt::show(const UnlockReason& reason)
 {
     if (m_prompt)
         return true;
@@ -55,9 +55,16 @@ bool BrowserUnlock::show()
         return false;
 
     ui::PromptContent content;
-    content.title = tr("Unlock to Fill In");
     content.site = session.fileName();
-    content.message = tr("A browser asks for your logins. Enter the database’s password to let it continue.");
+    if (reason.asker == UnlockReason::Asker::Browser) {
+        content.title = tr("Unlock to Fill In");
+        content.message = tr("A browser asks for your logins. Enter the database’s password to let it continue.");
+    } else {
+        content.title = tr("Unlock for an App");
+        content.client = reason.name;
+        content.message = tr("An app asks for a secret it keeps here. Enter the database’s password to let it "
+                             "continue.");
+    }
     content.hasPassword = true;
     content.confirmText = tr("Unlock");
     m_prompt = std::make_unique<ui::PromptDialog>(std::move(content), m_iconName);
@@ -74,7 +81,7 @@ bool BrowserUnlock::show()
     return true;
 }
 
-void BrowserUnlock::close()
+void UnlockPrompt::close()
 {
     if (!m_prompt)
         return;
@@ -88,7 +95,7 @@ void BrowserUnlock::close()
     closed.emit();
 }
 
-void BrowserUnlock::stateChanged(app::State state)
+void UnlockPrompt::stateChanged(app::State state)
 {
     if (!m_prompt)
         return;

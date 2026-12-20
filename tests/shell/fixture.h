@@ -82,6 +82,8 @@ protected:
                        const std::map<std::string, EntryExtras>& extras = {});
     // Makes the shell (and its window, shown) over the preferences as they are.
     void start();
+    // Makes the shell as the bus starts it: no window, --background.
+    void startInBackground();
     // The browser integration on, in the scratch directory, so the process
     // stays with its window closed; before start().
     void keepRunningForBrowsers();
@@ -138,6 +140,8 @@ protected:
     std::string preferencesPath;
     // What start() gives the shell for the browser integration: none.
     BrowserOptions browserOptions;
+    // And for the keyring: none.
+    KeyringOptions keyringOptions;
     std::unique_ptr<app::ClipboardGuard> guard;
     std::unique_ptr<app::Preferences> preferences;
     std::unique_ptr<app::Session> session;

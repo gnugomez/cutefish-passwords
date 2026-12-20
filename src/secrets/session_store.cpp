@@ -169,6 +169,19 @@ bool SessionStore::updateEntry(const model::Uuid& uuid, const model::Entry& edit
     return entry(uuid) && m_session.updateEntry(uuid, edited);
 }
 
+std::optional<model::Uuid> SessionStore::addImportedEntry(model::Entry draft, model::Time created, model::Time modified)
+{
+    const std::optional<model::Uuid> group = ensureGroup();
+    if (!group)
+        return std::nullopt;
+    return m_session.addImportedEntry(*group, std::move(draft), created, modified);
+}
+
+bool SessionStore::updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified)
+{
+    return entry(uuid) && m_session.updateImportedEntry(uuid, edited, modified);
+}
+
 bool SessionStore::removeEntry(const model::Uuid& uuid)
 {
     return entry(uuid) && m_session.recycleEntry(uuid) != vault::Removal::Refused;

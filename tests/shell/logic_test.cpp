@@ -5,6 +5,7 @@
 
 #include "app/preferences.h"
 #include "app/service.h"
+#include "shell/keyringsetup.h"
 #include "shell/privatefile.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
@@ -13,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 
 using namespace passwords;
 using namespace passwords::shell;
@@ -89,4 +91,65 @@ TEST(ShellLogic, Sentences)
                                    app::UnlockError::Corrupted, app::UnlockError::OlderVersion})
         EXPECT_FALSE(unlockErrorText(error).empty());
     EXPECT_NE(unlockErrorText(app::UnlockError::OlderVersion).find("version 4"), std::string::npos);
+}
+
+TEST(ShellLogic, TheActivationFileIsOursAloneToChange)
+{
+    app::test::ScratchDir scratch;
+    const std::string path = activationFilePath(scratch.path(), "org.freedesktop.secrets");
+    EXPECT_EQ(path, scratch.path() + "/dbus-1/services/org.freedesktop.secrets.service");
+    EXPECT_EQ(activationFilePath("", "org.freedesktop.secrets"), "");
+    const std::string program = "/usr/bin/cutefish-passwords";
+
+    EXPECT_EQ(activationFileText("org.freedesktop.secrets", program, {"--background", "--config", "/my files/a.conf"}),
+              "# Written by Cutefish Passwords while it keeps other apps' secrets.\n"
+              "[D-BUS Service]\nName=org.freedesktop.secrets\n"
+              "Exec=/usr/bin/cutefish-passwords --background --config '/my files/a.conf'\n");
+    EXPECT_EQ(activationFileText("org.freedesktop.secrets", program, {"it's"}), "");
+
+    EXPECT_EQ(activationFileState(path, program), ActivationFile::Missing);
+    EXPECT_EQ(removeActivationFile(path, program), FileResult::Unchanged);
+    EXPECT_EQ(installActivationFile(path, "org.freedesktop.secrets", program, {"--background"}), FileResult::Done);
+    EXPECT_EQ(activationFileState(path, program), ActivationFile::Ours);
+    // Another build of the same program at another path is ours too.
+    EXPECT_EQ(activationFileState(path, "/opt/build/cutefish-passwords"), ActivationFile::Ours);
+    EXPECT_EQ(installActivationFile(path, "org.freedesktop.secrets", program, {"--background"}), FileResult::Unchanged);
+    EXPECT_EQ(std::filesystem::status(path).permissions() & std::filesystem::perms::all,
+              std::filesystem::perms(0644));
+    EXPECT_EQ(removeActivationFile(path, program), FileResult::Done);
+    EXPECT_FALSE(std::filesystem::exists(path));
+    // No temporary file is left behind.
+    EXPECT_TRUE(std::filesystem::is_empty(std::filesystem::path(path).parent_path()));
+
+    { std::ofstream(path) << "[D-BUS Service]\nName=org.freedesktop.secrets\nExec='/usr/bin/other' --start\n"; }
+    EXPECT_EQ(activationFileState(path, program), ActivationFile::Another);
+    EXPECT_EQ(installActivationFile(path, "org.freedesktop.secrets", program, {}), FileResult::OwnedByAnother);
+    EXPECT_EQ(removeActivationFile(path, program), FileResult::OwnedByAnother);
+    EXPECT_TRUE(std::filesystem::exists(path));
+}
+
+TEST(ShellLogic, HandOverStepsNameTheUnitsOnly)
+{
+    EXPECT_TRUE(handOverSteps(ProviderInfo{"/usr/bin/other", {}}).commands.empty());
+    EXPECT_TRUE(handOverSteps(ProviderInfo{"/usr/bin/other", {}}).backCommands.empty());
+    const HandOverSteps steps = handOverSteps(ProviderInfo{"/usr/bin/other", {"other.socket", "other.service"}});
+    EXPECT_EQ(steps.commands, std::vector<std::string>{"systemctl --user mask --now other.socket other.service"});
+    EXPECT_EQ(steps.backCommands, (std::vector<std::string>{"systemctl --user unmask other.socket other.service",
+                                                            "systemctl --user start other.socket"}));
+    EXPECT_EQ(handOverSteps(ProviderInfo{"", {"other.service"}}).backCommands.back(),
+              "systemctl --user start other.service");
+}
+
+TEST(ShellLogic, LoginLinesThatStartAProgram)
+{
+    app::test::ScratchDir scratch;
+    EXPECT_TRUE(loginStartLines(scratch.file("missing")).empty());
+    { std::ofstream(scratch.file("b")) << "session optional pam_x.so auto_start\n"; }
+    { std::ofstream(scratch.file("a")) << "auth include login\n"
+                                          "  # session optional pam_y.so auto_start\n"
+                                          "session optional pam_y.so not_auto_start\n"
+                                          "-session\toptional pam_y.so auto_start\n"; }
+    EXPECT_EQ(loginStartLines(scratch.path()),
+              (std::vector<std::string>{scratch.file("a") + ":4: -session\toptional pam_y.so auto_start",
+                                        scratch.file("b") + ":1: session optional pam_x.so auto_start"}));
 }

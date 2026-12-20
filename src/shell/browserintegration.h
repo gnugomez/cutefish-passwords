@@ -70,6 +70,8 @@ public:
     // Starts or stops the server and puts back missing manifests of ours,
     // as the preferences say.
     void apply();
+    // Stops for good, as the application quits: apply() no longer starts it.
+    void shutdown();
     bool isListening() const;
     // Why the server could not listen; empty while it is fine or off.
     const std::string& errorText() const { return m_error; }
@@ -97,6 +99,7 @@ public:
     cutefish::base::Signal<> changed;
 
 private:
+    bool m_shutDown = false;
     void start();
     void stop();
     std::optional<browser::BrowserLocation> location(const std::string& id) const;

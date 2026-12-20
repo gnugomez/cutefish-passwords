@@ -19,6 +19,7 @@ add_executable(passwords-secrets-bus-tests
     client_test.cpp
     fake_provider.cpp
     importer_test.cpp
+    portal_test.cpp
     server_test.cpp
     session_store_test.cpp
     support.cpp

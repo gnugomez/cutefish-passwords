@@ -15,7 +15,7 @@
 #include "browser/entry_fields.h"
 #include "browser/manifest.h"
 #include "shell/browserprompter.h"
-#include "shell/browserunlock.h"
+#include "shell/unlockprompt.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
 #include "shell/shell.h"
@@ -27,6 +27,7 @@
 #include "ui/unlockview.h"
 #include "ui/entrylist.h"
 #include "ui/passwordswindow.h"
+#include "ui/keyringview.h"
 #include "ui/preferencesdialog.h"
 #include "ui/quickaccess.h"
 
@@ -341,6 +342,58 @@ int main(int argc, char** argv)
                 }
             }
         }
+        // The Keyring pages, each state given to the dialog as its data.
+        if (cutefish::ui::Window* dialog = shell.settings()->dialog().window()) {
+            ui::PreferencesDialog& settings = shell.settings()->dialog();
+            ui::PreferencesData data = settings.data();
+            data.keyringAvailable = true;
+            data.keyring.group = "Keyring";
+            data.keyring.databaseUnlocked = true;
+            auto show = [&](const std::string& state, std::optional<ui::KeyringView::Page> page) {
+                settings.setData(data);
+                if (page)
+                    settings.showKeyring(*page);
+                driverFor(*dialog)->layout();
+                saver.save(*dialog, state);
+            };
+            show("settings-keyring-row", std::nullopt);
+            show("keyring-off", ui::KeyringView::Page::Overview);
+            data.keyring.importing = true;
+            data.keyring.importCollection = "Login";
+            data.keyring.importItem = 12;
+            data.keyring.importItems = 40;
+            show("keyring-importing", ui::KeyringView::Page::Overview);
+            data.keyring.importing = false;
+            data.keyring.hasReport = true;
+            data.keyring.report.imported = 37;
+            data.keyring.report.updated = 1;
+            data.keyring.report.unchanged = 0;
+            data.keyring.report.failed = 2;
+            data.keyring.report.failures = {
+                {"Login", "Wi-Fi at home", "The provider did not give its secret"},
+                {"Work", "", "The collection stayed locked: the unlock was dismissed"}};
+            data.keyring.enabled = true;
+            data.keyring.status = ui::KeyringData::Status::Taken;
+            data.keyring.owner = "old-keyring-daemon";
+            data.keyring.handOverCommands = {"systemctl --user mask --now old-keyring.socket old-keyring.service"};
+            data.keyring.backCommands = {"systemctl --user unmask old-keyring.socket old-keyring.service",
+                                         "systemctl --user start old-keyring.socket"};
+            data.keyring.loginLines = {"/etc/pam.d/display-manager:14: -session optional pam_old.so auto_start"};
+            show("keyring-taken", ui::KeyringView::Page::Overview);
+            show("keyring-report", ui::KeyringView::Page::Report);
+            show("keyring-handover", ui::KeyringView::Page::HandOver);
+            data.keyring.handOverCommands.clear();
+            data.keyring.backCommands.clear();
+            data.keyring.loginLines.clear();
+            show("keyring-handover-plain", ui::KeyringView::Page::HandOver);
+            data.keyring.status = ui::KeyringData::Status::Serving;
+            show("keyring-serving", ui::KeyringView::Page::Overview);
+            data.keyring.status = ui::KeyringData::Status::Failed;
+            data.keyring.error = "the session bus refused the name";
+            data.keyring.databaseUnlocked = false;
+            show("keyring-failed", ui::KeyringView::Page::Overview);
+            settings.back();
+        }
         shell.settings()->dialog().close();
         TestDriver::waitFor([&driver] { return driver->dialog() == nullptr; });
 
@@ -423,8 +476,8 @@ int main(int argc, char** argv)
         saver.save(window.window(), "locked");
         // A browser asks while it is locked: the unlock prompt, then with a
         // wrong password.
-        if (shell.browserUnlock().show() && shell.browserUnlock().prompt()->window()) {
-            ui::PromptDialog* unlock = shell.browserUnlock().prompt();
+        if (shell.unlockPrompt().show() && shell.unlockPrompt().prompt()->window()) {
+            ui::PromptDialog* unlock = shell.unlockPrompt().prompt();
             unlock->window()->setScale(scale);
             saver.save(*unlock->window(), "prompt-unlock");
             unlock->showError("The password or key file is not correct.");
@@ -435,7 +488,18 @@ int main(int argc, char** argv)
             unlock->setBusy(false);
             unlock->showNotice(shell::unlockErrorText(app::UnlockError::HardwareKeyMissing, true));
             saver.save(*unlock->window(), "prompt-unlock-hardware-missing");
-            shell.browserUnlock().close();
+            shell.unlockPrompt().close();
+        }
+        // A program asks the keyring while it is locked.
+        if (shell.unlockPrompt().show(shell::UnlockReason{shell::UnlockReason::Asker::App, "mail-sync"})
+            && shell.unlockPrompt().prompt()->window()) {
+            ui::PromptDialog* unlock = shell.unlockPrompt().prompt();
+            unlock->window()->setScale(scale);
+            saver.save(*unlock->window(), "prompt-unlock-app");
+            unlock->setBusy(true);
+            unlock->showNotice(shell::touchKeyText());
+            saver.save(*unlock->window(), "prompt-unlock-app-touch");
+            shell.unlockPrompt().close();
         }
         shell.showQuickAccess();
         if (cutefish::ui::Window* popup = shell.quickAccess().window()) {

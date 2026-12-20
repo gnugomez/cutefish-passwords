@@ -446,6 +446,27 @@ bool Session::updateEntry(const model::Uuid& uuid, const model::Entry& edited)
     });
 }
 
+std::optional<model::Uuid> Session::addImportedEntry(const model::Uuid& group, model::Entry draft,
+                                                     model::Time created, model::Time modified)
+{
+    if (!isUnlocked())
+        return std::nullopt;
+    const std::optional<model::Uuid> uuid =
+        vault::addEntryWithTimes(*m_database, group, std::move(draft), created, modified, m_environment.clock());
+    if (uuid)
+        edited({*uuid, group});
+    return uuid;
+}
+
+bool Session::updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified)
+{
+    return edit({uuid}, [&](model::Database& database, model::Time now) {
+        const model::Entry* current = findEntry(uuid);
+        const bool dated = current && modified > current->times.lastModification && modified <= now;
+        return vault::updateEntry(database, uuid, edited, dated ? modified : now);
+    });
+}
+
 bool Session::touchEntry(const model::Uuid& uuid)
 {
     return edit({uuid}, [&](model::Database& database, model::Time now) {

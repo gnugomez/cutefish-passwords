@@ -15,6 +15,7 @@ add_library(passwords-secrets STATIC
     protocol.cpp
     server.cpp
     server_collection.cpp
+    server_portal.cpp
     server_service.cpp
     session_store.cpp
 )

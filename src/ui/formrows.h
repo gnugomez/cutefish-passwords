@@ -124,6 +124,10 @@ private:
     bool m_protected;
 };
 
+// Where a row's text sits: the capitals' middle on the row's middle, on a
+// device pixel.
+double rowBaseline(const cutefish::ui::Label* label, double height, double scale);
+
 // A row that acts when clicked: a glyph and a text in the accent colour,
 // as a list's "Add" row.
 class ActionRow : public CardRow

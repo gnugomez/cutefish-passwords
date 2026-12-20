@@ -41,6 +41,10 @@ struct UnlockRequest
     // The first program that asked; others asking meanwhile wait on the
     // same answer.
     Caller caller;
+    // For the desktop portal's question on behalf of a sandboxed app: the
+    // app's id as the portal gives it, shown instead of the caller (the
+    // portal itself). Empty otherwise.
+    std::string appId;
 };
 
 class Prompter

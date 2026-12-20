@@ -49,6 +49,8 @@ public:
     CollectionInfo collection() const override;
     std::optional<model::Uuid> addEntry(model::Entry draft) override;
     bool updateEntry(const model::Uuid& uuid, const model::Entry& edited) override;
+    std::optional<model::Uuid> addImportedEntry(model::Entry draft, model::Time created, model::Time modified) override;
+    bool updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified) override;
     bool removeEntry(const model::Uuid& uuid) override;
     bool setCollectionLabel(const std::string& label) override;
     void lock() override;

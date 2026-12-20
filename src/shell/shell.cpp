@@ -6,8 +6,9 @@
 #include "shell/activity.h"
 #include "shell/browsercontroller.h"
 #include "shell/browserprompter.h"
-#include "shell/browserunlock.h"
+#include "shell/unlockprompt.h"
 #include "shell/editingcontroller.h"
+#include "shell/keyringprompter.h"
 #include "shell/quickaccesscontroller.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
@@ -40,13 +41,13 @@ using cutefish::i18n::trn;
 // The window and what works it, made together and gone together.
 struct Shell::MainWindow
 {
-    MainWindow(Services& services, const ShellOptions& options, BrowserIntegration& integration,
+    MainWindow(Services& services, const ShellOptions& options, BrowserIntegration& integration, Keyring& keyring,
                std::function<void()> onActivity)
         : window(ui::PasswordsWindow::Options{.restoresSize = options.restoresSize})
         , controller(window, services)
         , browser(window, services)
         , editing(window, services, browser)
-        , settings(window, services, SettingsContext{&integration, options.backupDirectory})
+        , settings(window, services, SettingsContext{&integration, options.backupDirectory, &keyring})
         , activity(&window.window(), std::move(onActivity))
     {
     }
@@ -63,8 +64,16 @@ struct Shell::MainWindow
 Shell::Shell(Services& services, ShellOptions options)
     : m_services(services)
     , m_options(std::move(options))
-    , m_quick(std::make_unique<ui::QuickAccess>())
 {
+    // Started by the bus for the keyring, the name is published and taken
+    // first, before anything slow.
+    m_unlock = std::make_unique<UnlockPrompt>(m_services, m_options.iconSource);
+    m_keyringPrompter = std::make_unique<KeyringPrompter>(m_services, *m_unlock);
+    m_keyringPrompter->quitting = [this] { return m_quitting; };
+    m_keyringPrompter->inWindow = [this](const std::string& name) { return unlockInWindow(name); };
+    m_keyring = std::make_unique<Keyring>(m_services, *m_keyringPrompter, m_options.keyring);
+
+    m_quick = std::make_unique<ui::QuickAccess>();
     m_quick->view().setCommandKeys(cutefish::ui::commandKeys());
     m_quickController = std::make_unique<QuickAccessController>(*m_quick, m_services);
     m_quickController->onShowEntry = [this](const model::Uuid& uuid) { showEntry(uuid); };
@@ -90,7 +99,6 @@ Shell::Shell(Services& services, ShellOptions options)
     m_prompter = std::make_unique<BrowserPrompter>(m_options.iconSource);
     m_browser = std::make_unique<BrowserIntegration>(m_services, *m_prompter, m_options.browser);
     m_prompter->setSuffixList(m_browser->suffixList());
-    m_unlock = std::make_unique<BrowserUnlock>(m_services, m_options.iconSource);
     m_subscriptions.push_back(m_browser->unlockRequested.connect([this] { showUnlock(); }));
     m_subscriptions.push_back(m_unlock->declined.connect([this] {
         if (browser::Server* server = m_browser ? m_browser->server() : nullptr)
@@ -122,8 +130,14 @@ Shell::~Shell()
 {
     *m_alive = false;
     m_quickActivity.reset();
-    m_unlock.reset();
+    // The windows' settings follow the keyring and the browsers: they go
+    // first.
     m_main.reset();
+    m_closing.clear();
+    // Its waiting programs are answered while the card is still there.
+    m_keyring.reset();
+    m_keyringPrompter.reset();
+    m_unlock.reset();
     // The server's questions go before the prompter that shows them.
     m_browser.reset();
     m_prompter.reset();
@@ -144,6 +158,8 @@ void Shell::applyPreferences()
     session.setFileOptions(std::move(files));
     if (m_browser)
         m_browser->apply();
+    if (m_keyring)
+        m_keyring->apply();
 
     // Only a path the preferences changed to is applied: the session is
     // told of the database it created itself before the preferences are.
@@ -165,7 +181,8 @@ void Shell::activate(const std::string& activationToken)
     if (m_quitting)
         return;
     if (!m_main) {
-        m_main = std::make_unique<MainWindow>(m_services, m_options, *m_browser, [this] { noteActivity(); });
+        m_main = std::make_unique<MainWindow>(m_services, m_options, *m_browser, *m_keyring,
+                                              [this] { noteActivity(); });
         ui::PasswordsWindow& window = m_main->window;
         if (!m_options.iconSource.empty())
             window.setIconSource(m_options.iconSource);
@@ -187,9 +204,12 @@ void Shell::closeWindow()
     }
     // The close button's handler is still running on the window: it goes
     // once that is over.
-    std::shared_ptr<MainWindow> closing = std::move(m_main);
-    closing->window.window().onCloseRequested = nullptr;
-    cutefish::ui::Application::instance()->loop().post([closing] {});
+    m_main->window.window().onCloseRequested = nullptr;
+    m_closing.push_back(std::move(m_main));
+    cutefish::ui::Application::instance()->loop().post([this, alive = m_alive] {
+        if (*alive)
+            m_closing.clear();
+    });
 }
 
 void Shell::showQuickAccess(const std::string&)
@@ -212,7 +232,9 @@ void Shell::startInBackground()
 
 bool Shell::keepsRunning() const
 {
-    return m_browser && m_browser->isAvailable() && m_services.preferences.browserIntegration();
+    const bool browsers = m_browser && m_browser->isAvailable() && m_services.preferences.browserIntegration();
+    const bool keyring = m_keyring && m_keyring->isAvailable() && m_services.preferences.keyring();
+    return browsers || keyring;
 }
 
 void Shell::quitIfIdle()
@@ -228,10 +250,21 @@ void Shell::showUnlock()
     // The main window in front already shows the form. Anything else is
     // raised only by a new window, which the compositor focuses as it maps.
     const bool inFront = m_main && m_main->window.window().isActive();
-    if (m_quitting || inFront || !m_unlock->show()) {
+    if (m_quitting || inFront || !m_unlock->show(UnlockReason{UnlockReason::Asker::Browser, {}})) {
         if (browser::Server* server = m_browser ? m_browser->server() : nullptr)
             server->unlockDeclined();
     }
+}
+
+bool Shell::unlockInWindow(const std::string& name)
+{
+    if (!m_main || !m_main->window.window().isActive() || m_unlock->isOpen())
+        return false;
+    m_main->window.toast().show(name.empty() ? std::string(tr("An app is waiting for the database to be unlocked."))
+                                             : format(tr("“{app}” is waiting for the database to be unlocked."),
+                                                      {{"app", name}}),
+                                cutefish::ui::Toast::Long);
+    return true;
 }
 
 static std::string fileNames(const std::vector<std::string>& paths)
@@ -301,8 +334,11 @@ void Shell::quit()
         return;
     m_quitting = true;
     m_quick->close();
+    // Programs waiting for the keyring are answered and the name released
+    // before the last save, which may take a while.
+    m_keyring->shutdown();
     m_unlock->close();
-    m_browser.reset();
+    m_browser->shutdown();
     m_services.clipboard.clearSecret();
     m_services.session.shutdown([this] {
         if (m_options.exit)

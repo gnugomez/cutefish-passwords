@@ -231,6 +231,14 @@ public:
     // emits databaseChanged, notes activity and schedules a save.
     std::optional<model::Uuid> addEntry(const model::Uuid& group, model::Entry draft);
     bool updateEntry(const model::Uuid& uuid, const model::Entry& edited);
+    // As addEntry and updateEntry, for items imported from another
+    // program: a new entry keeps the creation and modification times the
+    // source recorded (vault::addEntryWithTimes), and a change is dated
+    // `modified` when that is after the entry's last change and not after
+    // now, else now. History is kept as for any change.
+    std::optional<model::Uuid> addImportedEntry(const model::Uuid& group, model::Entry draft, model::Time created,
+                                                model::Time modified);
+    bool updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified);
     // A use of the entry (a copied password): its access time and count.
     bool touchEntry(const model::Uuid& uuid);
     vault::Removal recycleEntry(const model::Uuid& uuid);

@@ -331,6 +331,7 @@ struct Importer::Impl
             } else {
                 const protocol::Attributes attributes =
                     value<protocol::Attributes>(*properties, "Attributes").value_or(protocol::Attributes{});
+                const model::Time created = model::Time(value<uint64_t>(*properties, "Created").value_or(0));
                 const model::Time modified = model::Time(value<uint64_t>(*properties, "Modified").value_or(0));
                 const auto secret = current.secrets.find(path);
                 if (secret == current.secrets.end()) {
@@ -340,7 +341,7 @@ struct Importer::Impl
                     if (!decoded) {
                         fail(current.label, label, "Its secret did not decrypt");
                     } else {
-                        write(current, label, attributes, *decoded, modified);
+                        write(current, label, attributes, *decoded, created, modified);
                         app::wipe(decoded->value);
                     }
                 }
@@ -369,7 +370,7 @@ struct Importer::Impl
     }
 
     void write(const Collection& collection, const std::string& label, const protocol::Attributes& attributes,
-               const SecretValue& secret, model::Time modified)
+               const SecretValue& secret, model::Time created, model::Time modified)
     {
         if (!store.isUnlocked()) {
             fail(collection.label, label, "The database locked");
@@ -400,7 +401,7 @@ struct Importer::Impl
                 ++report.unchanged;
                 return;
             }
-            const bool updated = store.updateEntry(edited.uuid, edited);
+            const bool updated = store.updateImportedEntry(edited.uuid, edited, modified);
             app::wipe(edited);
             if (!updated) {
                 fail(collection.label, label, "The database did not take the change");
@@ -417,7 +418,7 @@ struct Importer::Impl
             return;
         }
         draft.customData.push_back(model::CustomDataItem{ImportSourceKey, collection.path, std::nullopt});
-        if (!store.addEntry(std::move(draft))) {
+        if (!store.addImportedEntry(std::move(draft), created, modified)) {
             fail(collection.label, label, "The database did not take the item");
             return;
         }

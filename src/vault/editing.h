@@ -26,6 +26,15 @@ model::Database createDatabase(std::string name, model::Time now);
 // its expiry, and no history. Nullopt when the group does not exist.
 std::optional<model::Uuid> addEntry(model::Database& database, const model::Uuid& parentGroup, model::Entry draft, model::Time now);
 
+// As addEntry, for an entry another program kept before: its creation and
+// last modification are the times that program recorded (`created`,
+// `modified`), so an import does not make old items look new. A time of 0
+// or after `now` is `now`, and the creation is never after the
+// modification.
+std::optional<model::Uuid> addEntryWithTimes(model::Database& database, const model::Uuid& parentGroup,
+                                             model::Entry draft, model::Time created, model::Time modified,
+                                             model::Time now);
+
 // Replaces the entry's content with `edited`'s: fields, attachments, tags,
 // icon, colors, override URL, auto-type, custom data, expiry. Its UUID,
 // history, location and the rest of its times are kept. When anything

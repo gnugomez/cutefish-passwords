@@ -63,6 +63,20 @@ struct Server::Impl
         uint64_t id = 0;
         std::string owner;
         std::function<void(bool unlocked)> done;
+        // The sandboxed app the portal asks for.
+        std::string appId;
+    };
+
+    // A portal RetrieveSecret holding its reply.
+    struct PortalRequest
+    {
+        uint64_t id = 0;
+        std::string owner;
+        std::string appId;
+        uint64_t waiter = 0;
+        std::shared_ptr<dbus::MethodCall> call;
+        dbus::UnixFd fd;
+        std::unique_ptr<dbus::Object> object;
     };
 
     // A call whose reply waits: for an unlock or for the save.
@@ -105,7 +119,7 @@ struct Server::Impl
     // Calls `done(true)` once unlocked (at once when it is), `done(false)`
     // when the user dismissed or nothing may ask now. Returns a waiter id
     // for cancelWaiter(), 0 when answered already.
-    uint64_t requestUnlock(const std::string& owner, std::function<void(bool)> done);
+    uint64_t requestUnlock(const std::string& owner, std::function<void(bool)> done, std::string appId = {});
     void cancelWaiter(uint64_t id);
     void showUnlock();
     void unlockAnswered(bool unlocked);
@@ -139,6 +153,14 @@ struct Server::Impl
     void unlock(dbus::MethodCall& call);
     void lock(dbus::MethodCall& call);
     void getSecrets(dbus::MethodCall& call);
+
+    // server_portal.cpp
+    bool publishPortal();
+    void retrieveSecret(dbus::MethodCall& call);
+    void answerPortal(uint64_t id);
+    // Replies and forgets the request: 0 done, 1 cancelled, 2 failed.
+    void finishPortal(uint64_t id, uint32_t response);
+    void dropPortalRequests(const std::string& owner);
 
     // server_collection.cpp
     bool publishCollection();
@@ -195,6 +217,10 @@ struct Server::Impl
 
     std::vector<WaitingCall> waiting;
     uint64_t nextWaiting = 1;
+
+    std::unique_ptr<dbus::Object> portalObject;
+    std::vector<PortalRequest> portalRequests;
+    uint64_t nextPortalRequest = 1;
 
     std::vector<cutefish::base::Subscription> subscriptions;
 };

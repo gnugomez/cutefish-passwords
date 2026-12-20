@@ -133,6 +133,22 @@ std::optional<model::Uuid> addEntry(model::Database& database, const model::Uuid
     return parent->entries.back().uuid;
 }
 
+std::optional<model::Uuid> addEntryWithTimes(model::Database& database, const model::Uuid& parentGroup,
+                                             model::Entry draft, model::Time created, model::Time modified,
+                                             model::Time now)
+{
+    const std::optional<model::Uuid> uuid = addEntry(database, parentGroup, std::move(draft), now);
+    if (!uuid)
+        return uuid;
+    model::Entry* entry = findEntry(database, *uuid).item;
+    const model::Time lastModification = modified > 0 && modified <= now ? modified : now;
+    const model::Time creation = created > 0 && created <= lastModification ? created : lastModification;
+    entry->times.creation = creation;
+    entry->times.lastModification = lastModification;
+    entry->times.lastAccess = lastModification;
+    return uuid;
+}
+
 bool updateEntry(model::Database& database, const model::Uuid& uuid, const model::Entry& edited, model::Time now)
 {
     model::Entry* current = findEntry(database, uuid).item;

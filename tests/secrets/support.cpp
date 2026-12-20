@@ -145,6 +145,29 @@ bool MemoryStore::updateEntry(const model::Uuid& uuid, const model::Entry& edite
     return false;
 }
 
+std::optional<model::Uuid> MemoryStore::addImportedEntry(model::Entry draft, model::Time created, model::Time modified)
+{
+    const std::optional<model::Uuid> uuid = addEntry(std::move(draft));
+    for (Stored& stored : m_entries) {
+        if (uuid && stored.entry.uuid == *uuid) {
+            stored.entry.times.creation = created;
+            stored.entry.times.lastModification = modified;
+        }
+    }
+    return uuid;
+}
+
+bool MemoryStore::updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified)
+{
+    if (!updateEntry(uuid, edited))
+        return false;
+    for (Stored& stored : m_entries) {
+        if (stored.entry.uuid == uuid)
+            stored.entry.times.lastModification = modified;
+    }
+    return true;
+}
+
 bool MemoryStore::removeEntry(const model::Uuid& uuid)
 {
     if (!m_unlocked)
