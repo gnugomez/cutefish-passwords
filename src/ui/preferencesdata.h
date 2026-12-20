@@ -21,7 +21,6 @@ struct PreferencesData
     bool lockWithScreen = true;
     // After a secret was copied; 0 for never.
     int clearClipboardSeconds = 30;
-    bool showInMenuBar = true;
 
     // Where copies of the database go before it is replaced; empty: none.
     std::string backupDirectory;

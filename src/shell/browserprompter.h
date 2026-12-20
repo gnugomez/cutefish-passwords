@@ -5,8 +5,6 @@
 
 #include "browser/prompter.h"
 
-#include "base/signal.h"
-
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,13 +21,14 @@ struct PromptContent;
 
 namespace passwords::shell {
 
-// The browser's questions as the application's prompts: each a small
-// window of its own, shown whether the main window is open or not, and
+// The browser's questions as the application's prompts: each a centred
+// card of its own, shown whether the main window is open or not, and
 // closed when the question is withdrawn. A secret never shows.
 class BrowserPrompter final : public browser::Prompter
 {
 public:
-    BrowserPrompter();
+    // The application's themed icon, at the top of each prompt.
+    explicit BrowserPrompter(std::string iconName = {});
     ~BrowserPrompter() override;
 
     // Sites show by their registrable domain with the list; null: the host.
@@ -48,10 +47,6 @@ public:
 
     // The prompts waiting for an answer, oldest first.
     std::vector<ui::PromptDialog*> prompts() const;
-    // Shows the oldest prompt again, in front.
-    void presentOldest();
-    // A prompt opened or went.
-    cutefish::base::Signal<> pendingChanged;
 
 private:
     struct Pending;
@@ -59,6 +54,7 @@ private:
     browser::PromptHandle ask(ui::PromptContent content, std::function<void(const ui::PromptAnswer&)> answer);
     std::string siteOf(const std::string& host) const;
 
+    std::string m_iconName;
     const browser::PublicSuffixList* m_suffixes = nullptr;
     std::vector<std::shared_ptr<Pending>> m_pending;
 };

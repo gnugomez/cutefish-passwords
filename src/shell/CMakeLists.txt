@@ -9,6 +9,7 @@ add_library(passwords-shell STATIC
     browsercontroller.cpp
     browserintegration.cpp
     browserprompter.cpp
+    browserunlock.cpp
     copying.cpp
     desktopservices.cpp
     editingcontroller.cpp

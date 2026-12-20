@@ -128,6 +128,10 @@ enum class PasswordsColor : uint16_t {
     // The sidebar's category tiles: the tile, and each category's badge,
     // which also fills its tile while it is selected.
     CategoryTile,
+    // A tile's count, and the dark text and glyphs on a light category
+    // colour.
+    CategoryCount,
+    CategoryInk,
     CategoryAll,
     CategoryFavourites,
     CategoryPasskeys,
@@ -147,6 +151,12 @@ void addPasswordsColors(cutefish::ui::ColorMixer& mixer, const cutefish::ui::The
 
 // The view's window scale, 1 out of a window.
 double scaleOf(const cutefish::ui::View* view);
+
+// The WCAG contrast ratio of two opaque colours, 1 to 21.
+double contrastRatio(const cutefish::ui::Color& a, const cutefish::ui::Color& b);
+// Text and glyphs over an opaque fill: the highlighted text's colour when it
+// reads (4.5:1) or reads better, else CategoryInk.
+cutefish::ui::Color textOn(const cutefish::ui::Color& fill);
 // On the device pixel grid.
 double snap(double value, double scale);
 

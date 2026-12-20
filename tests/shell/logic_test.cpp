@@ -53,18 +53,16 @@ TEST(ShellLogic, PreferencesRoundTripThroughTheDialogsData)
     EXPECT_EQ(data.clearClipboardSeconds, 30);
     data.lockAfterSeconds = 90;
     data.clearClipboardSeconds = 0;
-    data.showInMenuBar = false;
     data.lockWithScreen = false;
     int changes = 0;
     auto counted = preferences.changed.connect([&changes] { ++changes; });
     applyPreferencesData(data, preferences);
     EXPECT_EQ(preferences.autoLockMinutes(), 2);
     EXPECT_EQ(preferences.clipboardClearSeconds(), 0);
-    EXPECT_FALSE(preferences.showInMenuBar());
     EXPECT_FALSE(preferences.lockOnScreenLock());
-    EXPECT_EQ(changes, 4);
+    EXPECT_EQ(changes, 3);
     applyPreferencesData(data, preferences);
-    EXPECT_EQ(changes, 4);
+    EXPECT_EQ(changes, 3);
 }
 
 TEST(ShellLogic, PrivateFilesAreTheUsersAlone)

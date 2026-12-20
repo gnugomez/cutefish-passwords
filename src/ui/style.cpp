@@ -39,16 +39,45 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::StrengthFair] = accent::orange;
     mixer[PasswordsColor::StrengthGood] = withAlpha(accent::green, 0.75);
     mixer[PasswordsColor::StrengthStrong] = accent::green;
-    mixer[PasswordsColor::CategoryTile] = dark ? withAlpha(ColorId::Text, 0.08) : withAlpha(ColorId::SecondBackground, 0.8);
+    // Opaque in light mode, so that what shows through the window does not
+    // thin the text on it.
+    mixer[PasswordsColor::CategoryTile] = dark ? withAlpha(ColorId::Text, 0.1) : ColorRecipe(ColorId::SecondBackground);
+    mixer[PasswordsColor::CategoryCount] = dark ? withAlpha(ColorId::Text, 0.7) : ColorRecipe(ColorId::DisabledText);
+    mixer[PasswordsColor::CategoryInk] = dark ? ColorRecipe(ColorId::Background) : darker(ColorId::Text, 1.6);
     mixer[PasswordsColor::CategoryAll] = ColorId::Highlight;
     // The stars' yellow; the accent palette has none.
     mixer[PasswordsColor::CategoryFavourites] = Color::rgb(0xF0A800);
     mixer[PasswordsColor::CategoryPasskeys] = accent::green;
     mixer[PasswordsColor::CategoryCodes] = accent::orange;
     mixer[PasswordsColor::CategorySecurity] = ColorId::DestructiveAction;
-    mixer[PasswordsColor::CategorySecurityClear] = withAlpha(ColorId::Text, 0.4);
-    mixer[PasswordsColor::CategoryDeleted] = accent::grey;
+    // The grey lightened over a dark tile, so its edge still shows.
+    mixer[PasswordsColor::CategorySecurityClear] = dark ? lighter(accent::grey, 1.6) : ColorRecipe(accent::grey);
+    mixer[PasswordsColor::CategoryDeleted] = dark ? lighter(accent::grey, 1.6) : ColorRecipe(accent::grey);
     mixer[PasswordsColor::RecommendationBackground] = ColorId::SecondBackground;
+}
+
+static double luminance(const Color& color)
+{
+    const auto channel = [](uint8_t value) {
+        const double v = value / 255.0;
+        return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+}
+
+double contrastRatio(const Color& a, const Color& b)
+{
+    const double first = luminance(a);
+    const double second = luminance(b);
+    return (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
+}
+
+Color textOn(const Color& fill)
+{
+    const Color light = Theme::current().highlightedText;
+    const Color ink = color(PasswordsColor::CategoryInk);
+    const double onLight = contrastRatio(light, fill);
+    return onLight >= 4.5 || onLight >= contrastRatio(ink, fill) ? light : ink;
 }
 
 double scaleOf(const View* view)

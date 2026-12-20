@@ -98,11 +98,6 @@ TEST_F(ShellTest, SettingsAreAppliedAtOnce)
     EXPECT_EQ(preferences->clipboardClearSeconds(), 10);
     EXPECT_EQ(guard->clearAfterSeconds(), 10);
 
-    ASSERT_TRUE(shell->quickAccess().isStatusItemVisible());
-    dialog->click("preferences:menuBar");
-    EXPECT_FALSE(preferences->showInMenuBar());
-    EXPECT_FALSE(shell->quickAccess().isStatusItemVisible());
-
     dialog->click("preferences:lockWithScreen");
     EXPECT_FALSE(preferences->lockOnScreenLock());
     systemEvents.screenLocked.emit();
@@ -223,6 +218,7 @@ TEST_F(ShellTest, QuickAccessUnlocksAndShowsAnEntry)
 
 TEST_F(ShellTest, QuickAccessShowsAnEntryWithTheWindowClosed)
 {
+    keepRunningForBrowsers();
     startUnlocked();
     shell->closeWindow();
     TestDriver::waitFor([this] { return shell->window() == nullptr; });
@@ -235,10 +231,9 @@ TEST_F(ShellTest, QuickAccessShowsAnEntryWithTheWindowClosed)
     EXPECT_EQ(window().entryDetail().entry()->title, "Bank");
 }
 
-TEST_F(ShellTest, ClosingWithoutTheMenuBarItemQuitsAfterSaving)
+TEST_F(ShellTest, ClosingWithoutBrowserIntegrationQuitsAfterSaving)
 {
     startUnlocked();
-    preferences->setShowInMenuBar(false);
     selectTitle("Chat");
     model::Entry edited = *session->findEntry(uuidOf("Chat"));
     edited.setValue(model::fields::Notes, "written before quitting");
@@ -254,6 +249,98 @@ TEST_F(ShellTest, ClosingWithoutTheMenuBarItemQuitsAfterSaving)
         found = found || entry.value(model::fields::Notes) == "written before quitting";
     });
     EXPECT_TRUE(found);
+}
+
+TEST_F(ShellTest, BrowserIntegrationKeepsItRunningWithoutAWindow)
+{
+    keepRunningForBrowsers();
+    startUnlocked();
+    shell->closeWindow();
+    TestDriver::waitFor([this] { return shell->window() == nullptr; });
+    EXPECT_EQ(shell->window(), nullptr);
+    EXPECT_FALSE(shell->isQuitting());
+    EXPECT_EQ(session->state(), app::State::Unlocked);
+
+    // Opened again, as a second launch asks, then turned off: closing the
+    // window now quits.
+    shell->activate();
+    ASSERT_NE(shell->window(), nullptr);
+    preferences->setBrowserIntegration(false);
+    EXPECT_FALSE(shell->isQuitting());
+    shell->closeWindow();
+    EXPECT_TRUE(shell->isQuitting());
+    ASSERT_TRUE(TestDriver::waitFor([this] { return exits == 1; }, std::chrono::seconds(20)));
+}
+
+TEST_F(ShellTest, QuickAccessAloneQuitsWhenItCloses)
+{
+    startUnlocked();
+    shell->showQuickAccess();
+    // The window closes while quick access shows: the process waits for it.
+    shell->closeWindow();
+    TestDriver::waitFor([this] { return shell->window() == nullptr; });
+    EXPECT_FALSE(shell->isQuitting());
+    shell->quickAccess().close();
+    ASSERT_TRUE(TestDriver::waitFor([this] { return shell->isQuitting(); }));
+    ASSERT_TRUE(TestDriver::waitFor([this] { return exits == 1; }, std::chrono::seconds(20)));
+}
+
+TEST_F(ShellTest, StartedInTheBackgroundWithoutBrowsersItQuits)
+{
+    writeSampleDatabase(databasePath);
+    preferences->setDatabasePath(databasePath);
+    ShellOptions options;
+    options.exit = [this] { ++exits; };
+    options.browser = browserOptions;
+    shell = std::make_unique<Shell>(*services, std::move(options));
+    const size_t timers = uiTimers.size();
+    shell->startInBackground();
+    EXPECT_EQ(shell->window(), nullptr);
+    // A grace first, for a window the call that started it may ask for.
+    EXPECT_FALSE(shell->isQuitting());
+    ASSERT_EQ(uiTimers.size(), timers + 1);
+    uiTimers.at(timers).fire();
+    EXPECT_TRUE(shell->isQuitting());
+    ASSERT_TRUE(TestDriver::waitFor([this] { return exits == 1; }, std::chrono::seconds(20)));
+}
+
+TEST_F(ShellTest, StartedInTheBackgroundAWindowAskedForStays)
+{
+    writeSampleDatabase(databasePath);
+    preferences->setDatabasePath(databasePath);
+    ShellOptions options;
+    options.exit = [this] { ++exits; };
+    shell = std::make_unique<Shell>(*services, std::move(options));
+    const size_t timers = uiTimers.size();
+    shell->startInBackground();
+    ASSERT_EQ(uiTimers.size(), timers + 1);
+    shell->activate();
+    ASSERT_NE(shell->window(), nullptr);
+    uiTimers.at(timers).fire();
+    EXPECT_FALSE(shell->isQuitting());
+}
+
+TEST_F(ShellTest, StartedInTheBackgroundForBrowsersItStaysWindowless)
+{
+    keepRunningForBrowsers();
+    writeSampleDatabase(databasePath);
+    preferences->setDatabasePath(databasePath);
+    ShellOptions options;
+    options.exit = [this] { ++exits; };
+    options.browser = browserOptions;
+    shell = std::make_unique<Shell>(*services, std::move(options));
+    const size_t timers = uiTimers.size();
+    shell->startInBackground();
+    EXPECT_EQ(shell->window(), nullptr);
+    EXPECT_FALSE(shell->quickAccess().isOpen());
+    EXPECT_FALSE(shell->isQuitting());
+    EXPECT_EQ(uiTimers.size(), timers);
+    EXPECT_TRUE(shell->browserIntegration().isListening());
+    // The remembered database waits, locked.
+    EXPECT_EQ(session->state(), app::State::Locked);
+    // A launch from the menu then shows the window as usual.
+    shell->activate();
+    EXPECT_NE(shell->window(), nullptr);
 }
 
 TEST_F(ShellTest, QuitFromTheMenuGoesThroughTheSession)

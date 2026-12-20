@@ -245,6 +245,16 @@ TEST(EntryEditData, TagsAsOtherProgramsSplitThem)
     data.tags = {"x"};
     EXPECT_EQ(applyEntryEdit(data, entry).tags, (std::vector<std::string>{"x", std::string(kFavouriteTag)}));
 
+    // A passkey's tag is not shown either, and survives the edit.
+    model::Entry passkey = makeEntry(10, "Forum");
+    passkey.setValue(std::string(browser::passkey_fields::RelyingParty), "forum.example");
+    passkey.tags = {"work", std::string(browser::kPasskeyTag)};
+    EntryEditData withPasskey = entryEditData(passkey);
+    EXPECT_EQ(withPasskey.tags, std::vector<std::string>{"work"});
+    withPasskey.tags = {"home"};
+    EXPECT_EQ(applyEntryEdit(withPasskey, passkey).tags,
+              (std::vector<std::string>{"home", std::string(browser::kPasskeyTag)}));
+
     data.tags = {"ok", "no:colon"};
     const std::vector<EditProblem> problems = editProblems(data);
     ASSERT_EQ(problems.size(), 1u);

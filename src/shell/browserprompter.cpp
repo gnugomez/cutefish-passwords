@@ -34,7 +34,10 @@ static ui::PromptContent::Choice choice(const browser::EntrySummary& entry)
     return {entry.title, entry.userName, false};
 }
 
-BrowserPrompter::BrowserPrompter() = default;
+BrowserPrompter::BrowserPrompter(std::string iconName)
+    : m_iconName(std::move(iconName))
+{
+}
 
 BrowserPrompter::~BrowserPrompter()
 {
@@ -56,7 +59,7 @@ browser::PromptHandle BrowserPrompter::ask(ui::PromptContent content,
                                            std::function<void(const ui::PromptAnswer&)> answer)
 {
     auto pending = std::make_shared<Pending>();
-    pending->dialog = std::make_unique<ui::PromptDialog>(std::move(content));
+    pending->dialog = std::make_unique<ui::PromptDialog>(std::move(content), m_iconName);
     std::weak_ptr<Pending> weak = pending;
     const auto forget = [this](const std::shared_ptr<Pending>& prompt) {
         const auto found = std::find(m_pending.begin(), m_pending.end(), prompt);
@@ -67,7 +70,6 @@ browser::PromptHandle BrowserPrompter::ask(ui::PromptContent content,
         m_pending.erase(found);
         if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
             loop->post([going = std::move(going)] {});
-        pendingChanged.emit();
         return true;
     };
     pending->answered = pending->dialog->answered.connect([weak, forget, answer = std::move(answer)](
@@ -79,7 +81,6 @@ browser::PromptHandle BrowserPrompter::ask(ui::PromptContent content,
     });
     m_pending.push_back(pending);
     pending->dialog->show();
-    pendingChanged.emit();
     return browser::PromptHandle([weak, forget] {
         if (std::shared_ptr<Pending> prompt = weak.lock()) {
             prompt->answered.reset();
@@ -95,12 +96,6 @@ std::vector<ui::PromptDialog*> BrowserPrompter::prompts() const
     for (const std::shared_ptr<Pending>& prompt : m_pending)
         dialogs.push_back(prompt->dialog.get());
     return dialogs;
-}
-
-void BrowserPrompter::presentOldest()
-{
-    if (!m_pending.empty())
-        m_pending.front()->dialog->present();
 }
 
 browser::PromptHandle BrowserPrompter::associate(const browser::AssociationRequest& request,
@@ -136,6 +131,7 @@ browser::PromptHandle BrowserPrompter::allowAccess(const browser::AccessRequest&
 {
     ui::PromptContent content;
     content.title = tr("Allow Access");
+    content.client = request.client;
     const std::string host = request.pageHost.empty() ? hostOf(request.pageUrl) : request.pageHost;
     content.site = siteOf(host);
     content.host = request.formHost.empty() || request.formHost == host
@@ -170,6 +166,7 @@ browser::PromptHandle BrowserPrompter::saveLogin(const browser::SaveRequest& req
     const std::string host = request.pageHost.empty() ? hostOf(request.pageUrl) : request.pageHost;
     content.site = siteOf(host);
     content.host = host;
+    content.client = request.client;
     const std::string user = request.userName.empty() ? std::string(tr("no user name")) : request.userName;
     if (request.existing) {
         content.title = tr("Update Password");
@@ -190,6 +187,7 @@ browser::PromptHandle BrowserPrompter::createGroup(const browser::GroupRequest& 
 {
     ui::PromptContent content;
     content.title = tr("Create Group");
+    content.client = request.client;
     content.message = format(tr("The browser extension asks to create the group “{path}” for the logins it saves."),
                              {{"path", request.path}});
     content.confirmText = tr("Create");
@@ -201,6 +199,7 @@ browser::PromptHandle BrowserPrompter::registerPasskey(const browser::PasskeyReg
 {
     ui::PromptContent content;
     content.title = tr("Save Passkey");
+    content.client = request.client;
     content.site = request.rpId;
     const std::string origin = hostOf(request.origin);
     content.host = origin.empty() ? request.origin : origin;
@@ -234,6 +233,7 @@ browser::PromptHandle BrowserPrompter::usePasskey(const browser::PasskeyAssertio
 {
     ui::PromptContent content;
     content.title = tr("Sign In with Passkey");
+    content.client = request.client;
     content.site = request.rpId;
     const std::string origin = hostOf(request.origin);
     content.host = origin.empty() ? request.origin : origin;

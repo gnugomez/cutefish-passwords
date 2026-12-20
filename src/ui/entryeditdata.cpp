@@ -49,7 +49,7 @@ EntryEditData entryEditData(const model::Entry& entry, const model::Uuid& group,
     }
     data.notes = std::string(entry.value(model::fields::Notes));
     data.otp = otpText(entry);
-    data.tags = displayTags(entry.tags);
+    data.tags = displayTags(entry);
     data.group = group;
     data.groups = std::move(groups);
     for (const model::StringField& field : entry.strings) {
@@ -149,10 +149,9 @@ model::Entry applyEntryEdit(const EntryEditData& data, model::Entry entry)
             entry.setValue(model::fields::Otp, data.otp, true);
     }
     if (data.tags != before.tags) {
-        const bool favourite = isFavourite(entry);
+        std::vector<std::string> kept = hiddenTags(entry);
         entry.tags = data.tags;
-        if (favourite)
-            entry.tags.emplace_back(kFavouriteTag);
+        entry.tags.insert(entry.tags.end(), kept.begin(), kept.end());
     }
     if (data.customFields != before.customFields)
         applyCustomFields(entry, data.customFields);

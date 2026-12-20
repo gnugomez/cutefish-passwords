@@ -13,6 +13,8 @@
 #include "ui/test_input.h"
 #include "ui/window.h"
 
+#include <sys/stat.h>
+
 namespace passwords::shell::test {
 
 using cutefish::ui::TestDriver;
@@ -67,7 +69,6 @@ void ShellTest::writeSampleDatabase(const std::string& path)
 void ShellTest::start()
 {
     ShellOptions options;
-    options.statusItems = true;
     options.iconSource = "system-lock-screen";
     options.exit = [this] { ++exits; };
     options.browser = browserOptions;
@@ -75,6 +76,16 @@ void ShellTest::start()
     shell = std::make_unique<Shell>(*services, std::move(options));
     shell->activate();
     driver();
+}
+
+void ShellTest::keepRunningForBrowsers()
+{
+    ::mkdir(scratch.file("run").c_str(), 0700);
+    browserOptions.available = true;
+    browserOptions.socketPath = scratch.file("run/browser.socket");
+    browserOptions.home = scratch.file("home");
+    browserOptions.hostPath = scratch.file("host");
+    preferences->setBrowserIntegration(true);
 }
 
 void ShellTest::startUnlocked()

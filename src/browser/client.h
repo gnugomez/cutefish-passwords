@@ -118,6 +118,8 @@ private:
     void respond(const Request& request, cutefish::base::json::Value params);
 
     bool isAssociated() const;
+    // The association's name, as the prompts show the browser asking.
+    std::string clientName() const;
     // The names of the associations among the request's "keys" that this
     // database holds.
     std::vector<std::string> provenAssociations(const cutefish::base::json::Value& keys) const;

@@ -161,10 +161,9 @@ TEST(PreferencesScenario, TellsEachChange)
     EXPECT_FALSE(seen.back().lockWithScreen);
     EXPECT_EQ(seen.back().databasePath, "/data/household.kdbx");
 
-    dialog.click("preferences:menuBar");
+    dialog.click("preferences:lockWithScreen");
     ASSERT_EQ(seen.size(), 2u);
-    EXPECT_FALSE(seen.back().showInMenuBar);
-    EXPECT_FALSE(seen.back().lockWithScreen);
+    EXPECT_TRUE(seen.back().lockWithScreen);
 
     dialog.click("preferences:lockAfter");
     EXPECT_TRUE(dialog.choosePopupItem("15 minutes"));

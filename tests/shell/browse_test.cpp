@@ -171,6 +171,7 @@ TEST_F(ShellTest, OneTimeCodesTickWhileShown)
 
 TEST_F(ShellTest, ClosingTheWindowStopsTheTicker)
 {
+    keepRunningForBrowsers();
     startUnlocked();
     selectTitle("Bank");
     ASSERT_TRUE(ticker()->isActive());
@@ -459,6 +460,7 @@ TEST_F(ShellTest, ARecommendationCanBeHiddenAndShownAgain)
 
 TEST_F(ShellTest, TheSortOrderIsRemembered)
 {
+    keepRunningForBrowsers();
     startUnlocked();
     EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Bank", "Chat", "Mail"}));
     window().sortOrderChanged.emit(ui::SortOrder{ui::SortOrder::Key::Title, false});

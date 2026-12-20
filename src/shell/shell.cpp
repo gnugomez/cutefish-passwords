@@ -6,6 +6,7 @@
 #include "shell/activity.h"
 #include "shell/browsercontroller.h"
 #include "shell/browserprompter.h"
+#include "shell/browserunlock.h"
 #include "shell/editingcontroller.h"
 #include "shell/quickaccesscontroller.h"
 #include "shell/services.h"
@@ -15,6 +16,7 @@
 #include "app/clipboard_guard.h"
 #include "app/copies.h"
 #include "app/preferences.h"
+#include "browser/server.h"
 #include "ui/passwordswindow.h"
 #include "ui/quickaccess.h"
 
@@ -28,6 +30,8 @@
 #include <filesystem>
 
 namespace passwords::shell {
+
+static constexpr std::chrono::milliseconds kBackgroundGrace{2000};
 
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
@@ -59,7 +63,7 @@ struct Shell::MainWindow
 Shell::Shell(Services& services, ShellOptions options)
     : m_services(services)
     , m_options(std::move(options))
-    , m_quick(std::make_unique<ui::QuickAccess>(m_options.statusItems))
+    , m_quick(std::make_unique<ui::QuickAccess>())
 {
     m_quick->view().setCommandKeys(cutefish::ui::commandKeys());
     m_quickController = std::make_unique<QuickAccessController>(*m_quick, m_services);
@@ -71,26 +75,37 @@ Shell::Shell(Services& services, ShellOptions options)
             m_main->editing.newEntry();
     };
     m_subscriptions.push_back(m_quick->openApplicationRequested.connect([this] { activate(); }));
-    m_subscriptions.push_back(m_quick->lockRequested.connect([this] { lock(); }));
-    m_subscriptions.push_back(m_quick->quitRequested.connect([this] { quit(); }));
     m_subscriptions.push_back(m_quick->opened.connect([this] {
         m_quickActivity = std::make_unique<ActivityWatcher>(m_quick->window(), [this] { noteActivity(); });
     }));
+    m_subscriptions.push_back(m_quick->closed.connect([this] {
+        m_quickActivity.reset();
+        // After whatever closed it, which may open the window.
+        cutefish::ui::Application::instance()->loop().post([this, alive = std::weak_ptr<bool>(m_alive)] {
+            if (!alive.expired())
+                quitIfIdle();
+        });
+    }));
 
-    m_prompter = std::make_unique<BrowserPrompter>();
+    m_prompter = std::make_unique<BrowserPrompter>(m_options.iconSource);
     m_browser = std::make_unique<BrowserIntegration>(m_services, *m_prompter, m_options.browser);
     m_prompter->setSuffixList(m_browser->suffixList());
+    m_unlock = std::make_unique<BrowserUnlock>(m_services, m_options.iconSource);
     m_subscriptions.push_back(m_browser->unlockRequested.connect([this] { showUnlock(); }));
-    m_subscriptions.push_back(m_prompter->pendingChanged.connect(
-        [this] { m_quick->setAttention(!m_prompter->prompts().empty()); }));
-    m_subscriptions.push_back(m_quick->attentionRequested.connect([this] { m_prompter->presentOldest(); }));
+    m_subscriptions.push_back(m_unlock->declined.connect([this] {
+        if (browser::Server* server = m_browser ? m_browser->server() : nullptr)
+            server->unlockDeclined();
+    }));
 
     m_copies = std::make_unique<app::CopyMerger>(m_services.session);
     m_subscriptions.push_back(m_copies->copiesChanged.connect([this] { offerCopies(); }));
     m_subscriptions.push_back(
         m_copies->finished.connect([this](const app::CopiesMerged& result) { copiesMerged(result); }));
 
-    m_subscriptions.push_back(m_services.preferences.changed.connect([this] { applyPreferences(); }));
+    m_subscriptions.push_back(m_services.preferences.changed.connect([this] {
+        applyPreferences();
+        quitIfIdle();
+    }));
     m_subscriptions.push_back(m_services.session.stateChanged.connect([this](app::State state) {
         if (state != app::State::Unlocked)
             m_services.clipboard.clearSecret();
@@ -105,7 +120,9 @@ Shell::Shell(Services& services, ShellOptions options)
 
 Shell::~Shell()
 {
+    *m_alive = false;
     m_quickActivity.reset();
+    m_unlock.reset();
     m_main.reset();
     // The server's questions go before the prompter that shows them.
     m_browser.reset();
@@ -120,7 +137,6 @@ void Shell::applyPreferences()
     session.setAutoLockMinutes(preferences.autoLockMinutes());
     session.setLockOnSystemEvents(preferences.lockOnScreenLock());
     m_services.clipboard.setClearAfterSeconds(preferences.clipboardClearSeconds());
-    m_quick->setStatusItemVisible(m_options.statusItems && preferences.showInMenuBar());
     if (m_browser)
         m_browser->apply();
 
@@ -160,7 +176,7 @@ void Shell::closeWindow()
 {
     if (!m_main)
         return;
-    if (!m_quick->isStatusItemVisible()) {
+    if (!keepsRunning() && !m_quick->isOpen()) {
         quit();
         return;
     }
@@ -178,15 +194,39 @@ void Shell::showQuickAccess(const std::string&)
     m_quick->open();
 }
 
+void Shell::startInBackground()
+{
+    if (keepsRunning())
+        return;
+    // Started by the bus for a call that may open a window, which comes
+    // once the loop runs.
+    m_backgroundGrace = m_services.timers();
+    m_backgroundGrace->onTimeout = [this] { quitIfIdle(); };
+    m_backgroundGrace->start(kBackgroundGrace);
+}
+
+bool Shell::keepsRunning() const
+{
+    return m_browser && m_browser->isAvailable() && m_services.preferences.browserIntegration();
+}
+
+void Shell::quitIfIdle()
+{
+    if (m_backgroundGrace && m_backgroundGrace->isActive())
+        return;
+    if (!m_quitting && !m_main && !m_quick->isOpen() && !keepsRunning())
+        quit();
+}
+
 void Shell::showUnlock()
 {
-    if (m_quitting || m_services.session.state() != app::State::Locked)
-        return;
     // The main window in front already shows the form. Anything else is
     // raised only by a new window, which the compositor focuses as it maps.
-    if (m_main && m_main->window.window().isActive())
-        return;
-    m_quick->openCentred();
+    const bool inFront = m_main && m_main->window.window().isActive();
+    if (m_quitting || inFront || !m_unlock->show()) {
+        if (browser::Server* server = m_browser ? m_browser->server() : nullptr)
+            server->unlockDeclined();
+    }
 }
 
 static std::string fileNames(const std::vector<std::string>& paths)
@@ -256,6 +296,7 @@ void Shell::quit()
         return;
     m_quitting = true;
     m_quick->close();
+    m_unlock->close();
     m_browser.reset();
     m_services.clipboard.clearSecret();
     m_services.session.shutdown([this] {

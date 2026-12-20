@@ -247,6 +247,11 @@ bool ClientSession::isAssociated() const
     return stored && constantTimeEquals(*stored, m_association->key);
 }
 
+std::string ClientSession::clientName() const
+{
+    return m_association ? m_association->name : std::string();
+}
+
 std::vector<std::string> ClientSession::provenAssociations(const Value& keys) const
 {
     std::vector<std::string> names;

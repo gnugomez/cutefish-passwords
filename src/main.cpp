@@ -7,6 +7,7 @@
 #include "app/session.h"
 #include "app/system_events.h"
 #include "app/toolkit_clipboard.h"
+#include "browser/host.h"
 #include "browser/manifest.h"
 #include "browser/public_suffix.h"
 #include "browser/socket_location.h"
@@ -21,17 +22,20 @@
 #include "base/paths.h"
 #include "base/thread_pool.h"
 #include "ui/application.h"
-#include "ui/status_item.h"
 
 #include <csignal>
 #include <cstdio>
 #include <filesystem>
+#include <string_view>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
 #include <unistd.h>
 
 using namespace cutefish;
 using namespace passwords;
+
+static_assert(std::string_view(app::Service::kName) == passwords::browser::kApplicationService,
+              "the host activates the application by its bus name");
 
 // The application's themed icon: a padlock, as the theme has no other
 // icon for keeping secrets.
@@ -45,6 +49,8 @@ int main(int argc, char** argv)
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addOption(base::CommandLineOption("quick", "Open the quick access popup instead of the window."));
+    parser.addOption(base::CommandLineOption(
+        "background", "Start without a window, to answer browsers; as the session bus starts it."));
     parser.addOption(base::CommandLineOption(
         "config", "Use this settings file instead of the user's, as an instance of its own.", "file"));
     parser.process(argc, argv);
@@ -68,10 +74,14 @@ int main(int argc, char** argv)
         configPath = std::filesystem::absolute(parser.value("config")).lexically_normal().string();
     const std::string serviceName = shell::instanceServiceName(configPath);
     const bool quick = parser.isSet("quick");
+    const bool background = parser.isSet("background") && !quick;
 
     base::dbus::Connection* bus = application.sessionBus();
     app::Service service(serviceName);
     if (bus && service.publish(bus) && !service.claim()) {
+        // Already running, it answers browsers itself.
+        if (background)
+            return 0;
         const app::Request request = quick ? app::Request::QuickAccess : app::Request::Activate;
         if (app::handOffToRunningInstance(bus, request, application.arguments(), application.takeActivationToken(),
                                           std::chrono::seconds(3), serviceName))
@@ -100,7 +110,6 @@ int main(int argc, char** argv)
     shell::Services services{session, preferences, guard, files, urls, app::systemClock(), app::loopTimers()};
 
     shell::ShellOptions options;
-    options.statusItems = cutefish::ui::StatusItem::isSupported();
     options.restoresSize = true;
     options.iconSource = kIcon;
     options.exit = [&application] { application.quit(); };
@@ -135,6 +144,8 @@ int main(int argc, char** argv)
     const std::string token = application.takeActivationToken();
     if (quick)
         shell.showQuickAccess(token);
+    else if (background)
+        shell.startInBackground();
     else
         shell.activate(token);
     const int code = application.run();

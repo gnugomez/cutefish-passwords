@@ -35,23 +35,47 @@ static std::string_view trimmed(std::string_view text)
     return text.substr(start, end - start + 1);
 }
 
-std::vector<std::string> displayTags(const std::vector<std::string>& tags)
+// Each tag of the entry as another program splits them.
+template<typename Visit>
+static void forEachTag(const model::Entry& entry, Visit visit)
 {
-    std::vector<std::string> shown;
-    for (const std::string& tag : tags) {
+    for (const std::string& tag : entry.tags) {
         std::string_view rest = tag;
         while (true) {
             const size_t separator = rest.find_first_of(":;,");
             const std::string_view piece = trimmed(rest.substr(0, separator));
-            if (!piece.empty() && piece != kFavouriteTag
-                && std::find(shown.begin(), shown.end(), piece) == shown.end())
-                shown.emplace_back(piece);
+            if (!piece.empty())
+                visit(piece);
             if (separator == std::string_view::npos)
                 break;
             rest.remove_prefix(separator + 1);
         }
     }
+}
+
+static bool isHiddenTag(const model::Entry& entry, std::string_view tag)
+{
+    return tag == kFavouriteTag || (tag == browser::kPasskeyTag && browser::hasPasskey(entry));
+}
+
+std::vector<std::string> displayTags(const model::Entry& entry)
+{
+    std::vector<std::string> shown;
+    forEachTag(entry, [&](std::string_view tag) {
+        if (!isHiddenTag(entry, tag) && std::find(shown.begin(), shown.end(), tag) == shown.end())
+            shown.emplace_back(tag);
+    });
     return shown;
+}
+
+std::vector<std::string> hiddenTags(const model::Entry& entry)
+{
+    std::vector<std::string> hidden;
+    forEachTag(entry, [&](std::string_view tag) {
+        if (isHiddenTag(entry, tag) && std::find(hidden.begin(), hidden.end(), tag) == hidden.end())
+            hidden.emplace_back(tag);
+    });
+    return hidden;
 }
 
 bool isValidTag(std::string_view tag)
@@ -103,7 +127,7 @@ EntryDetailData entryDetailData(const model::Entry& entry)
     data.notes = std::string(entry.value(model::fields::Notes));
     for (const model::Attachment& attachment : entry.attachments)
         data.attachments.push_back({attachment.name, attachment.data ? uint64_t(attachment.data->size()) : 0});
-    data.tags = displayTags(entry.tags);
+    data.tags = displayTags(entry);
     data.created = entry.times.creation;
     data.modified = entry.times.lastModification;
     return data;

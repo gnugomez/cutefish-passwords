@@ -16,8 +16,9 @@ file-sync tool the user picks carries it between them.
   from Botan. This code implements the container format only.
 - **Secrets stay short-lived.** A locked database holds no decrypted
   content. Copied secrets leave the clipboard on a timer.
-- **Feels built in.** One instance, reachable from the menu bar, a keyboard
-  shortcut and the application itself; it locks with the screen.
+- **Feels built in.** One instance, reachable from the application, a
+  keyboard shortcut and the browsers; it locks with the screen and asks
+  for the password where it is needed, as the system would.
 
 ## Layers
 
@@ -132,9 +133,22 @@ does not open stays where it is.
 
 `app::ClipboardGuard` copies a secret, marks it as one for clipboard
 managers, and clears it after a time if the clipboard still holds it.
-`app::Preferences` is the settings file. `app::Service` owns
+`app::Preferences` is the settings file; keys it no longer knows are
+ignored, so an older file still loads. `app::Service` owns
 `org.cutefish.Passwords` on the session bus: a second launch calls it and
-exits.
+exits. The bus starts the application for that name with `--background`,
+which opens no window; open, quick access, lock and quit called on it
+then do what they say, open and quick access showing a window.
+
+### Lifetime
+
+There is no menu bar item. Closing the main window ends the application,
+after the last save, unless Browser Integration is on: then it keeps
+running without a window to answer the browsers, and starting it again
+shows the window through the single-instance handoff. Started in the
+background with the integration off it opens nothing and quits after a
+short grace unless something asked for a window meanwhile; the quick
+access window alone ends it too when it closes.
 
 ## ui
 
@@ -146,8 +160,14 @@ Views are passive: they are given data, draw it, and raise signals. The
 window connects them to the session. This keeps each view testable without
 a database file.
 
-A status item in the menu bar opens a search popup over the same session;
-`cutefish-passwords --quick` opens the same popup from a keyboard shortcut.
+`cutefish-passwords --quick` opens a small search window over the same
+session, centred and above other windows, from a keyboard shortcut; it
+closes when it loses the focus.
+
+The sidebar's category tiles keep 4.5:1 for their text and their glyphs
+against the theme's colours, whatever shows through the window: the light
+tile is opaque, and a badge's glyph is white or dark, whichever reads on
+its colour (`ui::textOn`).
 
 ## Browsers
 
@@ -161,19 +181,61 @@ manifest is replaced only after the user confirms, and removing ours never
 puts it back. Sites match by registrable domain when the system's public
 suffix list is installed.
 
+The browser starts `cutefish-passwords-browser-host`, which relays its
+messages to the socket. When nothing listens there, the host asks the bus
+to start `org.cutefish.Passwords` (`StartServiceByName`), keeps what the
+browser sends meanwhile, and waits up to five seconds for the socket; if the
+application cannot be started or never listens, it ends with an error and
+the browser reports the application as unavailable. A host given
+`--socket` starts nothing. Started this way with no database configured,
+the application answers that no database is open, and asks nothing.
+
 The server never releases a secret or changes the database on its own.
-`shell::BrowserPrompter` asks the user in a small window per question
-(pairing, access to a site's logins, saving a login, a new group, saving or
-using a passkey). Each is a new toplevel kept above other windows, because
-the compositor focuses a window as it maps and gives no other way to take
-the focus from the browser; while one waits the menu bar item shows a dot,
-and a press on it brings the oldest back. A question the browser withdraws
-closes its window. When a browser asks for the locked database, the unlock
-form opens in a window of its own unless the main window is in front.
+`shell::BrowserPrompter` asks the user in a prompt per question (pairing,
+access to a site's logins, saving a login, a new group, saving or using a
+passkey), and `shell::BrowserUnlock` asks for the password when a browser
+needs the locked database. All are `ui::PromptDialog`: a new toplevel
+without a title bar, so it cannot be dragged, centred on the screen and
+kept above other windows, because the compositor focuses a window as it
+maps and gives no other way to take the focus from the browser. Its body
+is the menus' translucent glass with the compositor's blur behind the
+rounded card only; nothing in it moves while it waits. It shows the
+application's icon, the question, the site's registrable domain large with
+the full host under it, and the name the asking browser was paired under.
+Return confirms; Escape, Cancel and a close by the compositor answer no, so
+a prompt is never left without an answer. A question the browser withdraws
+closes its window.
+
+### While locked
+
+Every request on a locked database is answered at once that the database
+is not open: the extension times some requests out after half a second,
+matches an error reply to the oldest request of the same action, and so
+cannot wait for a reply held back. Nothing is answered from memory while
+locked, not the database's hash nor whether a pairing is known: either
+would tell any process that can reach the socket which database is there
+and that a key is paired with it, and a hash reply makes the extension
+take the database as open and ask for logins on every page load.
+
+A request that carries `triggerUnlock` (the extension sends it on a gesture
+in the page: the in-field icon, a fill from the context menu or a shortcut,
+Redetect, Reopen database; never on a page load) shows one unlock prompt,
+unless the main window is in front, where the unlock form already is.
+Further requests while it is open change nothing. A wrong password stays
+in the prompt with the error under it; a key file remembered for the
+database is used with the password. On unlock the server pushes
+`database-unlocked` to every browser, on which the extension tests the
+association again and the page carries on to its logins, asking the
+site's access as usual. Cancelling answers nothing more and does not ask
+again until the next gesture. Locking withdraws every waiting question.
 
 ## Not built yet
 
 - Serving the Secret Service API from the database.
+- Naming the site in the unlock prompt: the extension's unlock request
+  carries no address.
+- Passkeys while locked: the extension does not ask to unlock for them, and
+  the page falls back to its other sign-in.
 - Unlocking with a fingerprint or a hardware key.
 
 ## Tests

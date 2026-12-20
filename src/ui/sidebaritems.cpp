@@ -164,7 +164,7 @@ static void takeCensus(const model::Database& database, const model::Group& grou
             ++census.codes;
         if (isFavourite(entry))
             ++census.favourites;
-        for (const std::string& tag : displayTags(entry.tags))
+        for (const std::string& tag : displayTags(entry))
             ++census.tags[tag];
     }
     for (const model::Group& child : group.groups)

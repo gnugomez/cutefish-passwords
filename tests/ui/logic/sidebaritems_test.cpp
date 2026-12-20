@@ -4,6 +4,8 @@
 #include "support/sampledatabase.h"
 #include "ui/sidebaritems.h"
 
+#include "browser/entry_fields.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -147,6 +149,32 @@ TEST(SidebarItems, AnEntryCountsOnceForATagItRepeats)
             EXPECT_EQ(item.count, size_t(1));
         }
     }
+}
+
+// The tag the protocol gives a passkey's entry is the Passkeys category's;
+// the same word on an entry without a passkey is the user's own tag.
+TEST(SidebarItems, ThePasskeyTagIsNotListedUnderTags)
+{
+    model::Database database;
+    database.meta.recycleBinEnabled = false;
+    database.root.entries.push_back(makeEntry(1, "Forum"));
+    database.root.entries.back().setValue(std::string(browser::passkey_fields::RelyingParty), "forum.example");
+    database.root.entries.back().tags = {std::string(browser::kPasskeyTag), "work"};
+    std::vector<std::string> tags;
+    for (const SidebarItem& item : buildSidebarItems(database, {.passkeys = 1})) {
+        if (item.kind == Kind::Tag)
+            tags.push_back(item.title);
+    }
+    EXPECT_EQ(tags, std::vector<std::string>{"work"});
+
+    database.root.entries.push_back(makeEntry(2, "Notes"));
+    database.root.entries.back().tags = {std::string(browser::kPasskeyTag)};
+    tags.clear();
+    for (const SidebarItem& item : buildSidebarItems(database, {.passkeys = 1})) {
+        if (item.kind == Kind::Tag)
+            tags.push_back(item.title + ":" + std::to_string(item.count.value_or(0)));
+    }
+    EXPECT_EQ(tags, (std::vector<std::string>{"Passkey:1", "work:1"}));
 }
 
 TEST(SidebarItems, GroupsNestDepthFirstWithoutTheRecycleBin)

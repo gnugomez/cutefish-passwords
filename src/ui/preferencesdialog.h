@@ -27,11 +27,11 @@ class Card;
 class Footnote;
 
 // The preferences' content: the database file with Change…, when to lock,
-// when to clear the clipboard and the menu bar item, in Settings' cards;
+// and when to clear the clipboard, in Settings' cards;
 // where backups go; and the browsers, when the integration is available.
 // Names: "preferences:path", "preferences:change", "preferences:lockAfter",
 // "preferences:lockWithScreen", "preferences:clearClipboard",
-// "preferences:menuBar", "preferences:backups", "preferences:revealBackups",
+// "preferences:backups", "preferences:revealBackups",
 // "preferences:browserIntegration", "preferences:browser:<id>",
 // "preferences:browserNote", "preferences:browserStatus".
 class PreferencesView : public cutefish::ui::View
@@ -69,7 +69,6 @@ private:
     PreferencesData m_data;
     Card* m_fileCard;
     Card* m_lockCard;
-    Card* m_menuCard;
     Card* m_backupCard;
     DatabaseRow* m_backups;
     Card* m_browserCard;
@@ -82,7 +81,6 @@ private:
     cutefish::ui::RowComboBox* m_lockAfter;
     cutefish::ui::Switch* m_lockWithScreen;
     cutefish::ui::RowComboBox* m_clearClipboard;
-    cutefish::ui::Switch* m_menuBar;
 };
 
 // The preferences in their dialog over the window, titled Settings as the

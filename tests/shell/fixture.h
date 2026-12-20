@@ -81,6 +81,9 @@ protected:
                        const std::map<std::string, EntryExtras>& extras = {});
     // Makes the shell (and its window, shown) over the preferences as they are.
     void start();
+    // The browser integration on, in the scratch directory, so the process
+    // stays with its window closed; before start().
+    void keepRunningForBrowsers();
     // The sample database chosen, unlocked through the window.
     void startUnlocked();
     // Types the password into the unlock view and waits for the outcome.

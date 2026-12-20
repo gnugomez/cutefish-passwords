@@ -43,9 +43,6 @@ public:
     int clipboardClearSeconds() const;
     void setClipboardClearSeconds(int seconds);
 
-    bool showInMenuBar() const;
-    void setShowInMenuBar(bool show);
-
     // The user interface's own identifier of the sidebar item last
     // selected; empty when none.
     std::string lastSidebarItem() const;

@@ -14,6 +14,8 @@
 #include "app/preferences.h"
 #include "browser/entry_fields.h"
 #include "browser/manifest.h"
+#include "shell/browserprompter.h"
+#include "shell/browserunlock.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
 #include "shell/shell.h"
@@ -171,7 +173,6 @@ int main(int argc, char** argv)
         NoBrowser urls;
         shell::Services services{session, preferences, guard, files, urls, [&now] { return now; }, uiTimers.factory()};
         shell::ShellOptions options;
-        options.statusItems = true;
         options.iconSource = "system-lock-screen";
         options.backupDirectory = scratch.file("backups");
         options.browser.available = true;
@@ -256,80 +257,59 @@ int main(int argc, char** argv)
         shell.settings()->dialog().close();
         TestDriver::waitFor([&driver] { return driver->dialog() == nullptr; });
 
-        // Each question a browser asks, as its window shows it.
-        std::vector<std::pair<std::string, ui::PromptContent>> prompts;
+        // Each question a browser asks, as the prompter shows it.
         {
-            ui::PromptContent content;
-            content.title = "Connect Browser";
-            content.site = "Household";
-            content.message = "A browser extension asks to connect to this database. Once connected, it can ask for "
-                              "the logins and passkeys of the sites you visit, and each site still asks you first. "
-                              "Name the browser to recognise it later.";
-            content.hasName = true;
-            content.name = "Browser";
-            content.confirmText = "Connect";
-            prompts.emplace_back("prompt-associate", content);
-        }
-        {
-            ui::PromptContent content;
-            content.title = "Allow Access";
-            content.site = "example.org";
-            content.host = "accounts.mail.example.org";
-            content.message = "This site asks for your logins. Choose the ones it may fill in.";
-            content.choices = {{"Mail", "sam@example.org", true}, {"Mail (work)", "sam.w@example.org", false}};
-            content.rememberText = "Remember for this site";
-            content.confirmText = "Allow";
-            content.cancelText = "Deny";
-            prompts.emplace_back("prompt-access", content);
-        }
-        {
-            ui::PromptContent content;
-            content.title = "Save Password";
-            content.site = "example.net";
-            content.host = "shop.example.net";
-            content.message = "Save the password for bob in “Browser Logins”?";
-            content.confirmText = "Save";
-            content.cancelText = "Not Now";
-            prompts.emplace_back("prompt-save", content);
-        }
-        {
-            ui::PromptContent content;
-            content.title = "Create Group";
-            content.message = "The browser extension asks to create the group “Shopping/Clothes” for the logins it "
-                              "saves.";
-            content.confirmText = "Create";
-            prompts.emplace_back("prompt-group", content);
-        }
-        {
-            ui::PromptContent content;
-            content.title = "Save Passkey";
-            content.site = "example.com";
-            content.host = "www.example.com";
-            content.message = "Save a passkey for alice? You can then sign in to this site with it, without a "
-                              "password.";
-            content.multipleChoice = false;
-            content.choices = {{"New Entry", {}, true}, {"Example", "Replaces the passkey for alice", false}};
-            content.confirmText = "Save";
-            prompts.emplace_back("prompt-passkey-register", content);
-        }
-        {
-            ui::PromptContent content;
-            content.title = "Sign In with Passkey";
-            content.site = "forum.example.org";
-            content.host = "forum.example.org";
-            content.message = "Choose the passkey to sign in to this site with.";
-            content.multipleChoice = false;
-            content.choices = {{"Forum (Passkey)", "sam", true}, {"Forum", "sam.alt", false}};
-            content.confirmText = "Sign In";
-            prompts.emplace_back("prompt-passkey-use", content);
-        }
-        for (auto& [state, content] : prompts) {
-            ui::PromptDialog prompt(content);
-            prompt.show();
-            if (cutefish::ui::Window* promptWindow = prompt.window()) {
-                promptWindow->setScale(scale);
-                saver.save(*promptWindow, state);
-            }
+            using namespace browser;
+            const auto entry = [](const char* title, const char* user) {
+                EntrySummary summary;
+                summary.title = title;
+                summary.userName = user;
+                return summary;
+            };
+            const auto capturePrompt = [&](const std::string& state, PromptHandle handle) {
+                const std::vector<ui::PromptDialog*> open = shell.prompter().prompts();
+                if (!open.empty() && open.back()->window()) {
+                    open.back()->window()->setScale(scale);
+                    saver.save(*open.back()->window(), state);
+                }
+                handle.reset();
+            };
+            AssociationRequest associate;
+            associate.databaseName = "Household";
+            capturePrompt("prompt-associate", shell.prompter().associate(associate, [](AssociationDecision) {}));
+            AccessRequest access;
+            access.pageUrl = "https://accounts.mail.example.org/login";
+            access.pageHost = "accounts.mail.example.org";
+            access.client = "Browser";
+            access.entries = {entry("Mail", "sam@example.org"), entry("Mail (work)", "sam.w@example.org")};
+            capturePrompt("prompt-access", shell.prompter().allowAccess(access, [](AccessDecision) {}));
+            SaveRequest save;
+            save.pageUrl = "https://shop.example.net/signup";
+            save.pageHost = "shop.example.net";
+            save.userName = "bob";
+            save.groupName = "Browser Logins";
+            save.client = "Browser";
+            capturePrompt("prompt-save", shell.prompter().saveLogin(save, [](bool) {}));
+            save.existing = entry("Shop", "bob");
+            capturePrompt("prompt-update", shell.prompter().saveLogin(save, [](bool) {}));
+            GroupRequest group;
+            group.path = "Shopping/Clothes";
+            group.client = "Browser";
+            capturePrompt("prompt-group", shell.prompter().createGroup(group, [](bool) {}));
+            PasskeyRegistrationRequest registration;
+            registration.origin = "https://www.example.com";
+            registration.rpId = "example.com";
+            registration.userName = "alice";
+            registration.client = "Browser";
+            registration.sameUser = {entry("Example", "alice")};
+            capturePrompt("prompt-passkey-register",
+                          shell.prompter().registerPasskey(registration, [](PasskeyRegistrationDecision) {}));
+            PasskeyAssertionRequest assertion;
+            assertion.origin = "https://forum.example.org";
+            assertion.rpId = "forum.example.org";
+            assertion.client = "Browser";
+            assertion.candidates = {entry("Forum (Passkey)", "sam"), entry("Forum", "sam.alt")};
+            capturePrompt("prompt-passkey-use", shell.prompter().usePasskey(assertion, [](std::optional<model::Uuid>) {}));
         }
 
         shell.showQuickAccess();
@@ -354,6 +334,16 @@ int main(int argc, char** argv)
         session.lock();
         driver->layout();
         saver.save(window.window(), "locked");
+        // A browser asks while it is locked: the unlock prompt, then with a
+        // wrong password.
+        if (shell.browserUnlock().show() && shell.browserUnlock().prompt()->window()) {
+            ui::PromptDialog* unlock = shell.browserUnlock().prompt();
+            unlock->window()->setScale(scale);
+            saver.save(*unlock->window(), "prompt-unlock");
+            unlock->showError("The password or key file is not correct.");
+            saver.save(*unlock->window(), "prompt-unlock-error");
+            shell.browserUnlock().close();
+        }
         shell.showQuickAccess();
         if (cutefish::ui::Window* popup = shell.quickAccess().window())
             saver.save(*popup, "quick-locked");

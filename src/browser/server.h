@@ -68,8 +68,11 @@ public:
 
     // A browser asked for the database while it is locked and wants the
     // user to unlock it. Raised at most once until the database locks or
-    // unlocks again.
+    // unlocks again, or the user declined.
     cutefish::base::Signal<> unlockRequested;
+    // The user dismissed the unlock that was asked for, or it was not
+    // shown: the next request to unlock asks again.
+    void unlockDeclined();
 
 private:
     class Connection;
