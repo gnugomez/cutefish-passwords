@@ -43,16 +43,13 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     // thin the text on it.
     mixer[PasswordsColor::CategoryTile] = dark ? withAlpha(ColorId::Text, 0.1) : ColorRecipe(ColorId::SecondBackground);
     mixer[PasswordsColor::CategoryCount] = dark ? withAlpha(ColorId::Text, 0.7) : ColorRecipe(ColorId::DisabledText);
-    mixer[PasswordsColor::CategoryInk] = dark ? ColorRecipe(ColorId::Background) : darker(ColorId::Text, 1.6);
     mixer[PasswordsColor::CategoryAll] = ColorId::Highlight;
-    // The stars' yellow; the accent palette has none.
-    mixer[PasswordsColor::CategoryFavourites] = Color::rgb(0xF0A800);
-    mixer[PasswordsColor::CategoryPasskeys] = accent::green;
-    mixer[PasswordsColor::CategoryCodes] = accent::orange;
-    mixer[PasswordsColor::CategorySecurity] = ColorId::DestructiveAction;
-    // The grey lightened over a dark tile, so its edge still shows.
-    mixer[PasswordsColor::CategorySecurityClear] = dark ? lighter(accent::grey, 1.6) : ColorRecipe(accent::grey);
-    mixer[PasswordsColor::CategoryDeleted] = dark ? lighter(accent::grey, 1.6) : ColorRecipe(accent::grey);
+    mixer[PasswordsColor::CategoryFavourites] = Color::rgb(0xFFC400);
+    mixer[PasswordsColor::CategoryPasskeys] = Color::rgb(0x30C352);
+    mixer[PasswordsColor::CategoryCodes] = Color::rgb(0xFF9500);
+    mixer[PasswordsColor::CategorySecurity] = Color::rgb(0xFF3B30);
+    mixer[PasswordsColor::CategorySecurityClear] = Color::rgb(0x8E8E93);
+    mixer[PasswordsColor::CategoryDeleted] = Color::rgb(0x8E8E93);
     mixer[PasswordsColor::RecommendationBackground] = ColorId::SecondBackground;
 }
 
@@ -72,12 +69,14 @@ double contrastRatio(const Color& a, const Color& b)
     return (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
 }
 
-Color textOn(const Color& fill)
+Color selectedFill(const Color& badge)
 {
-    const Color light = Theme::current().highlightedText;
-    const Color ink = color(PasswordsColor::CategoryInk);
-    const double onLight = contrastRatio(light, fill);
-    return onLight >= 4.5 || onLight >= contrastRatio(ink, fill) ? light : ink;
+    const Color text = Theme::current().highlightedText;
+    Color fill = badge;
+    // Darkened in small steps, keeping the hue, until the text reads.
+    for (int step = 0; step < 40 && contrastRatio(text, fill) < 3.0; ++step)
+        fill = Color{uint8_t(fill.r * 0.96), uint8_t(fill.g * 0.96), uint8_t(fill.b * 0.96), fill.a};
+    return fill;
 }
 
 double scaleOf(const View* view)

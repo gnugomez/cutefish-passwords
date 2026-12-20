@@ -220,9 +220,10 @@ protected:
         const double glyph = metrics::tileGlyph;
         const double badgeX = padding;
         const double badgeY = padding;
-        const Color fill = m_color.resolve();
-        const Color onFill = textOn(fill);
-        m_glyph->setColor(m_current ? fill : onFill);
+        const Color onFill = Theme::current().highlightedText;
+        // A badge is its colour under a white glyph; selected, the tile takes
+        // the colour and the badge and glyph swap.
+        m_glyph->setColor(m_current ? selectedFill(m_color.resolve()) : onFill);
         m_glyph->setGeometry({snap(badgeX + (badge - glyph) / 2, scale), snap(badgeY + (badge - glyph) / 2, scale),
                               glyph, glyph});
         const Color text = m_current ? onFill : sidebarTextColor(this);
@@ -243,12 +244,12 @@ protected:
     {
         const Theme& theme = Theme::current();
         const RoundedShape tile{theme.bigRadius, 0, themeCorners()};
-        painter.drawRoundedRect(localRect(), tile, m_current ? m_color.resolve() : color(PasswordsColor::CategoryTile));
+        painter.drawRoundedRect(localRect(), tile, m_current ? selectedFill(m_color.resolve()) : color(PasswordsColor::CategoryTile));
         if (m_pressed)
             painter.drawRoundedRect(localRect(), tile, color(ColorId::ItemPressed));
         const double badge = metrics::tileBadge;
         painter.drawRoundedRect({metrics::tilePadding, metrics::tilePadding, badge, badge}, {badge / 2},
-                                m_current ? textOn(m_color.resolve()) : m_color.resolve());
+                                m_current ? Theme::current().highlightedText : m_color.resolve());
     }
 
 private:
