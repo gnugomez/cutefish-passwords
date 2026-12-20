@@ -35,8 +35,8 @@ struct UnlockScenario : Scenario
 TEST(UnlockScenario, ShowsTheDatabase)
 {
     UnlockScenario scenario;
-    EXPECT_EQ(scenario.driver.text("unlock:name"), "Household");
-    EXPECT_EQ(scenario.driver.text("unlock:path"), "/srv/vaults/household.kdbx");
+    EXPECT_EQ(scenario.driver.text("unlock:name"), "Passwords Is Locked");
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “Household” to unlock.");
     EXPECT_TRUE(scenario.driver.hasFocus("unlock:password"));
     EXPECT_FALSE(scenario.driver.shows("unlock:error"));
     EXPECT_FALSE(scenario.driver.shows("unlock:busy"));
@@ -48,7 +48,7 @@ TEST(UnlockScenario, NameFallsBackToTheFile)
     UnlockScenario scenario;
     scenario.unlock().setDatabase("", "/srv/vaults/household.kdbx");
     scenario.driver.layout();
-    EXPECT_EQ(scenario.driver.text("unlock:name"), "household.kdbx");
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “household.kdbx” to unlock.");
 }
 
 TEST(UnlockScenario, ReturnUnlocks)

@@ -85,9 +85,9 @@ UnlockView::~UnlockView() = default;
 
 void UnlockView::setDatabase(std::string name, std::string path)
 {
-    m_name->setText(name.empty() ? fileName(path) : std::move(name));
-    m_path->setText(std::move(path));
-    requestLayout();
+    m_databaseName = name.empty() ? fileName(path) : std::move(name);
+    m_databasePath = std::move(path);
+    retranslate();
 }
 
 void UnlockView::setKeyFile(std::string path)
@@ -132,6 +132,11 @@ void UnlockView::focusPassword()
 void UnlockView::retranslate()
 {
     m_form->retranslate();
+    m_name->setText(tr("Passwords Is Locked"));
+    m_path->setText(m_databaseName.empty()
+                        ? std::string()
+                        : format(tr("Enter the password for “{name}” to unlock."), {{"name", m_databaseName}}));
+    m_path->setToolTip(m_databasePath);
     m_chooseKeyFile->setText(tr("Use a Key File…"));
     m_clearKeyFile->setToolTip(tr("Remove Key File"));
     m_other->setText(tr("Open Another Database…"));

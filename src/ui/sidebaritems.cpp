@@ -4,6 +4,7 @@
 #include "ui/sidebaritems.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 namespace passwords::ui {
@@ -89,62 +90,130 @@ std::optional<std::string> tagOfItemId(std::string_view id)
     return std::string(id.substr(sidebar_ids::TagPrefix.size()));
 }
 
+bool isCategory(SidebarItem::Kind kind)
+{
+    switch (kind) {
+    case SidebarItem::Kind::AllItems:
+    case SidebarItem::Kind::Passkeys:
+    case SidebarItem::Kind::OneTimeCodes:
+    case SidebarItem::Kind::Security:
+    case SidebarItem::Kind::RecentlyDeleted:
+        return true;
+    case SidebarItem::Kind::Section:
+    case SidebarItem::Kind::Group:
+    case SidebarItem::Kind::Tag:
+        return false;
+    }
+    return false;
+}
+
 static bool isRecycleBin(const model::Database& database, const model::Group& group)
 {
     return !database.meta.recycleBinUuid.isNull() && group.uuid == database.meta.recycleBinUuid;
 }
 
-static void addGroups(const model::Database& database, const model::Group& parent, int depth,
-                      std::vector<SidebarItem>& items)
+static bool hasCode(const model::Entry& entry)
 {
+    return !entry.value(model::fields::Otp).empty() || !entry.value("TOTP Seed").empty();
+}
+
+static size_t countEntries(const model::Group& group)
+{
+    size_t count = group.entries.size();
+    for (const model::Group& child : group.groups)
+        count += countEntries(child);
+    return count;
+}
+
+// Adds each group's line before those of the groups within it, and returns
+// the entries of the groups it added.
+static size_t addGroups(const model::Database& database, const model::Group& parent, int depth,
+                        std::vector<SidebarItem>& items)
+{
+    size_t total = 0;
     for (const model::Group& group : parent.groups) {
         if (isRecycleBin(database, group))
             continue;
-        items.push_back({groupItemId(group.uuid), SidebarItem::Kind::Group, group.name, "group", depth});
-        addGroups(database, group, depth + 1, items);
+        const size_t index = items.size();
+        items.push_back({groupItemId(group.uuid), SidebarItem::Kind::Group, group.name, "group", depth, std::nullopt});
+        const size_t count = group.entries.size() + addGroups(database, group, depth + 1, items);
+        items[index].count = count;
+        total += count;
     }
+    return total;
 }
 
-static void collectTags(const model::Database& database, const model::Group& group, std::set<std::string>& tags)
+struct Census
+{
+    size_t entries = 0;
+    size_t codes = 0;
+    std::map<std::string, size_t> tags;
+};
+
+static void takeCensus(const model::Database& database, const model::Group& group, Census& census)
 {
     if (isRecycleBin(database, group))
         return;
     for (const model::Entry& entry : group.entries) {
+        ++census.entries;
+        if (hasCode(entry))
+            ++census.codes;
+        // A tag an entry carries twice counts the entry once.
+        std::set<std::string> seen;
         for (const std::string& tag : entry.tags) {
-            if (!tag.empty())
-                tags.insert(tag);
+            if (!tag.empty() && seen.insert(tag).second)
+                ++census.tags[tag];
         }
     }
     for (const model::Group& child : group.groups)
-        collectTags(database, child, tags);
+        takeCensus(database, child, census);
 }
 
-std::vector<SidebarItem> buildSidebarItems(const model::Database& database)
+static const model::Group* findGroup(const model::Group& group, const model::Uuid& uuid)
+{
+    if (group.uuid == uuid)
+        return &group;
+    for (const model::Group& child : group.groups) {
+        if (const model::Group* found = findGroup(child, uuid))
+            return found;
+    }
+    return nullptr;
+}
+
+std::vector<SidebarItem> buildSidebarItems(const model::Database& database, const SidebarCounts& counts)
 {
     using Kind = SidebarItem::Kind;
+    Census census;
+    takeCensus(database, database.root, census);
+
     std::vector<SidebarItem> items;
-    items.push_back({std::string(sidebar_ids::AllItems), Kind::AllItems, "All Items", "all-items", 0});
-    items.push_back({std::string(sidebar_ids::OneTimeCodes), Kind::OneTimeCodes, "One-Time Codes", "one-time-codes", 0});
+    items.push_back({std::string(sidebar_ids::AllItems), Kind::AllItems, "All", "all-items", 0, census.entries});
+    if (counts.passkeys)
+        items.push_back({std::string(sidebar_ids::Passkeys), Kind::Passkeys, "Passkeys", "passkey", 0, counts.passkeys});
+    items.push_back({std::string(sidebar_ids::OneTimeCodes), Kind::OneTimeCodes, "Codes", "one-time-codes", 0, census.codes});
+    items.push_back({std::string(sidebar_ids::Security), Kind::Security, "Security",
+                     counts.securityRecommendations > 0 ? "security" : "security-clear", 0,
+                     counts.securityRecommendations});
     if (database.meta.recycleBinEnabled || !database.meta.recycleBinUuid.isNull()) {
-        items.push_back(
-            {std::string(sidebar_ids::RecentlyDeleted), Kind::RecentlyDeleted, "Recently Deleted", "recently-deleted", 0});
+        const model::Group* bin =
+            database.meta.recycleBinUuid.isNull() ? nullptr : findGroup(database.root, database.meta.recycleBinUuid);
+        items.push_back({std::string(sidebar_ids::RecentlyDeleted), Kind::RecentlyDeleted, "Deleted",
+                         "recently-deleted", 0, bin ? countEntries(*bin) : 0});
     }
 
     std::vector<SidebarItem> groups;
     addGroups(database, database.root, 0, groups);
     if (!groups.empty()) {
-        items.push_back({std::string(sidebar_ids::GroupsSection), Kind::Section, "Groups", {}, 0});
+        items.push_back({std::string(sidebar_ids::GroupsSection), Kind::Section, "Groups", {}, 0, std::nullopt});
         items.insert(items.end(), groups.begin(), groups.end());
     }
 
-    std::set<std::string> found;
-    collectTags(database, database.root, found);
-    std::vector<std::string> tags(found.begin(), found.end());
-    std::sort(tags.begin(), tags.end(), lessIgnoringCase);
+    std::vector<std::pair<std::string, size_t>> tags(census.tags.begin(), census.tags.end());
+    std::sort(tags.begin(), tags.end(), [](const auto& a, const auto& b) { return lessIgnoringCase(a.first, b.first); });
     if (!tags.empty()) {
-        items.push_back({std::string(sidebar_ids::TagsSection), Kind::Section, "Tags", {}, 0});
-        for (const std::string& tag : tags)
-            items.push_back({tagItemId(tag), Kind::Tag, tag, "tag", 0});
+        items.push_back({std::string(sidebar_ids::TagsSection), Kind::Section, "Tags", {}, 0, std::nullopt});
+        for (const auto& [tag, count] : tags)
+            items.push_back({tagItemId(tag), Kind::Tag, tag, "tag", 0, count});
     }
     return items;
 }

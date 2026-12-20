@@ -23,11 +23,13 @@ class GlyphButton;
 class LinkLabel;
 class UnlockForm;
 
-// What the window shows while the database is locked: its name and file, the
+// What the window shows while the database is locked: that it is, whose
+// password unlocks it (the file's path in the sentence's tooltip), the
 // password, an optional key file, and Unlock. Return in the field unlocks.
-// Names: "unlock:name", "unlock:path", "unlock:password", "unlock:keyFile"
-// (choose), "unlock:keyFileName", "unlock:clearKeyFile", "unlock:error",
-// "unlock:busy", "unlock:submit", "unlock:other".
+// Names: "unlock:name" (the heading), "unlock:path" (the sentence),
+// "unlock:password", "unlock:keyFile" (choose), "unlock:keyFileName",
+// "unlock:clearKeyFile", "unlock:error", "unlock:busy", "unlock:submit",
+// "unlock:other".
 class UnlockView : public cutefish::ui::View
 {
 public:
@@ -67,6 +69,8 @@ private:
     void updateState();
 
     std::string m_keyFile;
+    std::string m_databaseName;
+    std::string m_databasePath;
     cutefish::ui::Icon* m_glyph;
     cutefish::ui::Label* m_name;
     cutefish::ui::Label* m_path;

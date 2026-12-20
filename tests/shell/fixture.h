@@ -98,6 +98,10 @@ protected:
     // The pointer over the view, as a row's actions show only then, and a
     // click on its action.
     bool clickInRow(const std::string& row, const std::string& action);
+    // A click on a field of the entry shown, and an item of the menu it opens.
+    bool chooseForField(const std::string& key, const std::string& item);
+    // The file the unlock view names, which its text shows by name only.
+    std::string unlockPath();
     // The ticker: the newest timer the window's controllers made.
     FakeTimer* ticker();
 

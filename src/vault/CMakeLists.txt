@@ -11,6 +11,7 @@ add_library(passwords-vault STATIC
     generator.cpp
     merge.cpp
     search.cpp
+    security.cpp
     storage.cpp
     totp.cpp
 )

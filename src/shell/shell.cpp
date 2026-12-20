@@ -54,6 +54,11 @@ Shell::Shell(Services& services, ShellOptions options)
     m_quickController = std::make_unique<QuickAccessController>(*m_quick, m_services);
     m_quickController->onShowEntry = [this](const model::Uuid& uuid) { showEntry(uuid); };
     m_quickController->onOpenApplication = [this] { activate(); };
+    m_quickController->onNewEntry = [this] {
+        activate();
+        if (m_main && m_services.session.state() == app::State::Unlocked)
+            m_main->editing.newEntry();
+    };
     m_subscriptions.push_back(m_quick->openApplicationRequested.connect([this] { activate(); }));
     m_subscriptions.push_back(m_quick->lockRequested.connect([this] { lock(); }));
     m_subscriptions.push_back(m_quick->quitRequested.connect([this] { quit(); }));

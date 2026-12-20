@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "ui/entryrows.h"
+
 #include "base/signal.h"
 #include "ui/window.h"
 
@@ -27,9 +29,12 @@ class Sidebar;
 class UnlockView;
 class WelcomeView;
 
-// The application's one window. Its header holds the search field over the
-// entry list, New Entry and the main menu's button; under it the window shows
-// one content at a time. Names: "header:search", "header:add", "header:menu".
+// The application's one window. Its header holds, over the entry list, the
+// list's heading (the sidebar selection's name and count), Sort By and New
+// Password; at its end the search field and the main menu's button. Under it
+// the window shows one content at a time. Names: "header:listTitle",
+// "header:listCount", "header:sort", "header:add", "header:search",
+// "header:menu".
 class PasswordsWindow
 {
 public:
@@ -72,12 +77,29 @@ public:
     void openGenerator();
     cutefish::ui::Toast& toast() const { return *m_toast; }
 
+    // Over the entry list: the selection's name and how many entries it lists.
+    void setListHeading(std::string title, std::string count);
+    // "Search", or "Search" and the selection's name, for what the search
+    // looks through.
+    void setSearchPlaceholder(std::string text);
+    const std::string& searchPlaceholder() const { return m_searchPlaceholder; }
+
+    // The order the Sort By menus show as chosen, without telling
+    // sortOrderChanged.
+    void setSortOrder(SortOrder order);
+    SortOrder sortOrder() const { return m_sortOrder; }
+    // Under the header's sort button.
+    void openSortMenu();
+    cutefish::ui::Menu* sortMenu() const { return m_sortMenu.get(); }
+
     const std::string& searchText() const;
     // Without telling searchTextChanged.
     void setSearchText(std::string text);
     void focusSearch();
 
     cutefish::base::Signal<std::string> searchTextChanged;
+    // The user chose another order from a Sort By menu.
+    cutefish::base::Signal<SortOrder> sortOrderChanged;
     cutefish::base::Signal<> newEntryRequested;
     cutefish::base::Signal<> lockRequested;
     cutefish::base::Signal<> preferencesRequested;
@@ -95,6 +117,8 @@ private:
     void bindShortcuts();
     void buildMainMenu();
     void openHeaderMenu();
+    void fillSortMenu(cutefish::ui::Menu& menu);
+    void chooseSortOrder(SortOrder order);
     void openAbout();
     void retranslate();
     void updateBackground();
@@ -112,6 +136,9 @@ private:
     cutefish::base::Subscription m_generateRequested;
     std::unique_ptr<cutefish::ui::Menu> m_mainMenu;
     std::unique_ptr<cutefish::ui::Menu> m_headerMenu;
+    std::unique_ptr<cutefish::ui::Menu> m_sortMenu;
+    SortOrder m_sortOrder;
+    std::string m_searchPlaceholder;
     std::unique_ptr<cutefish::ui::AboutDialog> m_about;
     bool m_settingSearch = false;
     std::string m_iconSource = "cutefish-passwords";

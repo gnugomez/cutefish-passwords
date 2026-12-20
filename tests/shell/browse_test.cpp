@@ -4,8 +4,11 @@
 #include "fixture.h"
 
 #include "shell/browsercontroller.h"
+#include "ui/browserview.h"
 #include "ui/entrydetail.h"
+#include "ui/entryeditor.h"
 #include "ui/entrylist.h"
+#include "ui/passwordswindow.h"
 #include "ui/sidebar.h"
 #include "ui/sidebaritems.h"
 #include "vault/search.h"
@@ -77,7 +80,7 @@ TEST_F(ShellTest, CopyingAPasswordShowsAToastAndClearsLater)
 {
     startUnlocked();
     selectTitle("Mail");
-    EXPECT_TRUE(clickInRow("detail:field:Password", "detail:copy:Password"));
+    EXPECT_TRUE(chooseForField("Password", "Copy Password"));
     EXPECT_EQ(clipboard.text, "mail secret");
     EXPECT_TRUE(clipboard.secret);
     EXPECT_TRUE(driver().showsText("Password copied. It will be cleared from the clipboard in 30 seconds."));
@@ -90,7 +93,7 @@ TEST_F(ShellTest, CopyingAPasswordShowsAToastAndClearsLater)
     clipboardTimer().fire();
     EXPECT_TRUE(clipboard.text.empty());
 
-    EXPECT_TRUE(clickInRow("detail:field:UserName", "detail:copy:UserName"));
+    EXPECT_TRUE(chooseForField("UserName", "Copy User Name"));
     EXPECT_EQ(clipboard.text, "sam@example.org");
     EXPECT_FALSE(clipboard.secret);
     EXPECT_FALSE(clipboardTimer().isActive());
@@ -101,7 +104,7 @@ TEST_F(ShellTest, LockingTakesASecretOffTheClipboard)
 {
     startUnlocked();
     selectTitle("Mail");
-    clickInRow("detail:field:Password", "detail:copy:Password");
+    chooseForField("Password", "Copy Password");
     ASSERT_EQ(clipboard.text, "mail secret");
     session->lock();
     EXPECT_TRUE(clipboard.text.empty());
@@ -111,12 +114,12 @@ TEST_F(ShellTest, RevealedValuesAreMaskedAgain)
 {
     startUnlocked();
     selectTitle("Mail");
-    driver().click("detail:reveal:Password");
+    EXPECT_TRUE(chooseForField("Password", "Show Password"));
     EXPECT_TRUE(window().entryDetail().isRevealed("Password"));
     selectTitle("Chat");
     EXPECT_FALSE(window().entryDetail().isRevealed("Password"));
 
-    driver().click("detail:reveal:Password");
+    chooseForField("Password", "Show Password");
     ASSERT_TRUE(window().entryDetail().isRevealed("Password"));
     session->lock();
     driver().layout();
@@ -149,7 +152,8 @@ TEST_F(ShellTest, OneTimeCodesTickWhileShown)
     EXPECT_EQ(driver().text("detail:value:otp"), second.substr(0, 3) + " " + second.substr(3));
     EXPECT_TRUE(timer->isActive());
 
-    clickInRow("detail:field:otp", "detail:copy:otp");
+    // A click on the code copies it.
+    driver().click("detail:field:otp");
     EXPECT_EQ(clipboard.text, second);
     EXPECT_TRUE(clipboard.secret);
 
@@ -181,10 +185,10 @@ TEST_F(ShellTest, WebsitesOpenOnlyOverTheWeb)
 {
     startUnlocked();
     selectTitle("Mail");
-    clickInRow("detail:field:URL", "detail:open:URL");
+    chooseForField("URL", "Open Website");
     ASSERT_EQ(urls.opened, std::vector<std::string>{"https://mail.example.org/login"});
     selectTitle("Chat");
-    clickInRow("detail:field:URL", "detail:open:URL");
+    chooseForField("URL", "Open Website");
     EXPECT_EQ(urls.opened.back(), "https://chat.example.org");
 
     app::test::OtherProgram other(databasePath, kPassword);
@@ -249,4 +253,105 @@ TEST_F(ShellTest, AnExternalChangeKeepsTheSelection)
     EXPECT_EQ(window().entryList().selected(), mail);
     ASSERT_TRUE(window().entryDetail().entry());
     EXPECT_EQ(window().entryDetail().entry()->title, "Mail");
+}
+
+TEST_F(ShellTest, SecurityListsWhatShouldBeChanged)
+{
+    writeDatabase(databasePath, {
+        {"", {{"Forum", "sam", "1234", "forum.example.org", {}, {}},
+              {"Shop", "sam", "shared-horse-staple-91", "shop.example.org", {}, {}},
+              {"Video", "sam", "shared-horse-staple-91", "video.example.org", {}, {}},
+              {"Mail", "sam", "Vq7#mZ2!pL9@xR4$tW", "mail.example.org", {}, {}}}},
+    });
+    preferences->setDatabasePath(databasePath);
+    start();
+    unlockWith(kPassword);
+    ASSERT_EQ(session->state(), app::State::Unlocked);
+    EXPECT_EQ(driver().text("sidebar:count:security"), "3");
+    EXPECT_EQ(shell->browser()->securityReport().issues.size(), 3u);
+
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::Security));
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Forum", "Shop", "Video"}));
+    EXPECT_EQ(driver().text("header:listTitle"), "Security");
+    EXPECT_EQ(driver().text("header:listCount"), "3 Recommendations");
+    EXPECT_EQ(window().searchPlaceholder(), "Search Security");
+    const std::vector<ui::EntryRow>& rows = window().entryList().rows();
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_EQ(rows[0].subtitle, "Easily guessed password");
+    EXPECT_EQ(rows[1].subtitle, "Reused password");
+    for (const ui::EntryRow& row : rows)
+        EXPECT_TRUE(row.subtitleIsWarning);
+
+    selectTitle("Shop");
+    ASSERT_TRUE(driver().shows("detail:recommendation"));
+    EXPECT_EQ(driver().text("detail:recommendation:text"),
+              "You use this password for 1 other item too. Use a password of its own for each account.");
+    driver().click("detail:changePassword");
+    EXPECT_TRUE(window().browserView().isEditing());
+    window().entryEditor().cancelRequested.emit();
+
+    // Counted again when the database changes; Deleted is left out.
+    window().entryList().contextMenuRequested.emit(uuidOf("Video"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Delete Password"));
+    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Forum"});
+    EXPECT_EQ(driver().text("sidebar:count:security"), "1");
+    EXPECT_EQ(driver().text("header:listCount"), "1 Recommendation");
+    EXPECT_EQ(driver().text("sidebar:count:deleted"), "1");
+}
+
+TEST_F(ShellTest, NoRecommendationsForTheSample)
+{
+    startUnlocked();
+    EXPECT_EQ(driver().text("sidebar:count:security"), "0");
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::Security));
+    EXPECT_TRUE(listedTitles().empty());
+    EXPECT_TRUE(driver().showsText("No Security Recommendations"));
+}
+
+TEST_F(ShellTest, ThePlaceNamesTheListAndTheSearch)
+{
+    startUnlocked();
+    EXPECT_EQ(driver().text("header:listTitle"), "All");
+    EXPECT_EQ(driver().text("header:listCount"), "3 Items");
+    EXPECT_EQ(window().searchPlaceholder(), "Search");
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::OneTimeCodes));
+    EXPECT_EQ(driver().text("header:listTitle"), "Codes");
+    EXPECT_EQ(driver().text("header:listCount"), "1 Item");
+    EXPECT_EQ(window().searchPlaceholder(), "Search Codes");
+    window().sidebar().selectByUser(groupId(*session, "Work"));
+    EXPECT_EQ(driver().text("header:listTitle"), "Work");
+    EXPECT_EQ(window().searchPlaceholder(), "Search Work");
+}
+
+TEST_F(ShellTest, TheSortMenuOrdersTheList)
+{
+    startUnlocked();
+    driver().click("header:sort");
+    ASSERT_TRUE(driver().choosePopupItem("Descending"));
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Mail", "Chat", "Bank"}));
+    // Websites first, in their order; none last.
+    driver().click("header:sort");
+    ASSERT_TRUE(driver().choosePopupItem("Website"));
+    driver().click("header:sort");
+    ASSERT_TRUE(driver().choosePopupItem("Ascending"));
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Chat", "Mail", "Bank"}));
+    // A search lists by relevance.
+    driver().focus("header:search");
+    driver().typeText("a");
+    EXPECT_EQ(window().sortOrder().key, ui::SortOrder::Key::Website);
+    const std::vector<std::string> found = listedTitles();
+    EXPECT_EQ(found.size(), 3u);
+}
+
+TEST_F(ShellTest, PasskeysShowOnceCounted)
+{
+    startUnlocked();
+    EXPECT_FALSE(driver().shows("sidebar:passkeys"));
+    shell->browser()->setPasskeyCount(2);
+    driver().layout();
+    ASSERT_TRUE(driver().shows("sidebar:passkeys"));
+    EXPECT_EQ(driver().text("sidebar:count:passkeys"), "2");
+    shell->browser()->setPasskeyCount(std::nullopt);
+    driver().layout();
+    EXPECT_FALSE(driver().shows("sidebar:passkeys"));
 }

@@ -7,6 +7,8 @@
 #include "app/session.h"
 #include "model/model.h"
 #include "vault/search.h"
+#include "vault/security.h"
+#include "ui/entryrows.h"
 
 #include "base/signal.h"
 #include "ui/geometry.h"
@@ -22,6 +24,7 @@ class Menu;
 }
 
 namespace passwords::ui {
+struct SidebarItem;
 class GroupNameDialog;
 class PasswordsWindow;
 }
@@ -32,8 +35,11 @@ struct Services;
 
 // The unlocked database in the window's three columns: the sidebar's
 // selection as search options, refined by the header's search text, gives
-// the entry list's rows from the session; the selected entry fills the
-// detail. A change to the database refreshes them all, keeping the
+// the entry list's rows from the session, in the order chosen from Sort By
+// while nothing is searched for; the selected entry fills the detail. The
+// security analysis (weak and reused passwords, from the database alone)
+// runs on the event loop once per change of the database, for the Security
+// category, its count and the details' recommendation. A change to the database refreshes them all, keeping the
 // selections where they still exist. Copying, opening the website, saving
 // attachments, the context menus, the recycle bin and the groups'
 // operations start here. Locking empties every view, so no secret stays in
@@ -62,6 +68,15 @@ public:
     // selection that holds no entries (Recently Deleted without a bin).
     std::optional<vault::SearchOptions> searchOptions() const;
     bool isTickerRunning() const;
+    const vault::SecurityReport& securityReport() const { return m_security; }
+
+    // How many entries the Passkeys category lists, once something can tell;
+    // nullopt, the default, leaves the category out of the sidebar.
+    void setPasskeyCount(std::optional<size_t> count);
+
+    // Delete Password in the editor: asks, then leaves the editor and
+    // removes the entry.
+    void deleteFromEditor(const model::Uuid& uuid);
 
     // The detail's Edit, or the context menu's: the editing controller
     // starts the editor.
@@ -73,6 +88,8 @@ private:
     void clear();
     void refresh();
     void refreshRows();
+    void updateHeading(size_t count);
+    std::vector<ui::SidebarItem> sidebarItems() const;
     void showSelected();
     void updateTicker();
     void tick();
@@ -84,6 +101,7 @@ private:
     void saveAttachment(const std::string& name);
     void removeEntry(const model::Uuid& uuid);
     void recycleEntry(const model::Uuid& uuid);
+    void recoverEntry(const model::Uuid& uuid);
     void deletePermanently(const model::Uuid& uuid);
     void emptyRecentlyDeleted();
     void entryMenu(const model::Uuid& uuid, cutefish::ui::PointF position);
@@ -97,6 +115,9 @@ private:
     ui::PasswordsWindow& m_window;
     Services& m_services;
     std::string m_search;
+    ui::SortOrder m_sort;
+    vault::SecurityReport m_security;
+    std::optional<size_t> m_passkeys;
     std::unique_ptr<app::Timer> m_ticker;
     std::unique_ptr<cutefish::ui::Menu> m_menu;
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_confirmation;

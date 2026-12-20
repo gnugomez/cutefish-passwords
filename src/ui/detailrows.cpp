@@ -8,6 +8,7 @@
 #include "ui/widgets.h"
 
 #include "base/i18n.h"
+#include "ui/button.h"
 #include "ui/color_provider.h"
 #include "ui/icon.h"
 #include "ui/label.h"
@@ -32,11 +33,6 @@ double glyphInset()
     return (metrics::glyphButton - metrics::rowGlyph) / 2;
 }
 
-static double secondaryFontSize()
-{
-    return std::max(1.0, Theme::current().fontSize() - 1);
-}
-
 double placeTrailing(const std::vector<View*>& buttons, double width, double height, double scale)
 {
     double right = width - metrics::cardHorizontalPadding + glyphInset();
@@ -46,16 +42,6 @@ double placeTrailing(const std::vector<View*>& buttons, double width, double hei
         button->setGeometry({right, top, metrics::glyphButton, metrics::glyphButton});
     }
     return right + glyphInset();
-}
-
-// Two lines of text centred in the row, each on a device pixel.
-static void placeTwoLines(Label* first, Label* second, double x, double width, double height, double scale)
-{
-    const double firstHeight = std::ceil(first->sizeHint().height);
-    const double secondHeight = std::ceil(second->sizeHint().height);
-    const double top = snap((height - firstHeight - secondHeight) / 2, scale);
-    first->setGeometry({x, top, width, firstHeight});
-    second->setGeometry({x, top + firstHeight, width, secondHeight});
 }
 
 void CardRow::setSeparatorVisible(bool visible)
@@ -76,6 +62,28 @@ void CardRow::paint(Painter& painter)
                                color(ColorId::Separator));
 }
 
+// A name at the start and a value at the end of a one-line row: the name
+// keeps its width up to half the row, the value takes what is left.
+static void placeNameAndValue(Label* name, Label* value, double height, double end, double scale)
+{
+    const double x = metrics::cardHorizontalPadding;
+    const double room = std::max(0.0, end - x);
+    const double nameWidth = std::min(std::ceil(name->sizeHint().width), std::floor(room / 2));
+    const double baseline = snap(height / 2 + name->capHeight() / 2, scale);
+    name->setGeometry({x, baseline - name->baselineOffset(), nameWidth, name->sizeHint().height});
+    const double valueX = x + nameWidth + metrics::rowSpacing;
+    value->setGeometry({valueX, baseline - value->baselineOffset(), std::max(0.0, end - valueX),
+                        value->sizeHint().height});
+}
+
+static void paintPressed(Painter& painter, const View& row)
+{
+    // Inside the card's padding, so its corners stay clear of the card's.
+    const double inset = metrics::cardHorizontalPadding / 2;
+    const RectF rect = row.localRect().adjusted(inset, 2, -inset, -2);
+    painter.drawRoundedRect(rect, {Theme::current().smallRadius, 0, themeCorners()}, color(ColorId::ItemPressed));
+}
+
 FieldRow::FieldRow(std::string name, std::string label, std::string value, bool isProtected)
     : m_key(std::move(name))
     , m_value(std::move(value))
@@ -86,28 +94,11 @@ FieldRow::FieldRow(std::string name, std::string label, std::string value, bool 
     setLayoutHints(fillingWidth());
     m_label = addChild<Label>(std::move(label));
     m_label->setName("detail:label:" + m_key);
-    m_label->setFontSize(secondaryFontSize());
-    m_label->setColor(ColorId::DisabledText);
     m_label->setElide(Label::Elide::Right);
     m_valueLabel = addChild<Label>();
     m_valueLabel->setName("detail:value:" + m_key);
     m_valueLabel->setElide(Label::Elide::Right);
-    if (m_protected) {
-        m_reveal = addChild<GlyphButton>("reveal");
-        m_reveal->setName("detail:reveal:" + m_key);
-        m_reveal->onClicked = [this] {
-            setRevealed(!m_revealed);
-            if (onRevealToggled)
-                onRevealToggled(m_revealed);
-        };
-    }
-    m_copy = addChild<GlyphButton>("copy");
-    m_copy->setName("detail:copy:" + m_key);
-    m_copy->setVisible(false);
-    m_copy->onClicked = [this] {
-        if (onCopy)
-            onCopy();
-    };
+    m_valueLabel->setTextAlignment(Label::TextAlignment::Right);
     updateValue();
 }
 
@@ -119,24 +110,6 @@ void FieldRow::setRevealed(bool revealed)
     updateValue();
 }
 
-void FieldRow::setOpenable(bool openable)
-{
-    if (openable == (m_open != nullptr))
-        return;
-    if (openable) {
-        m_open = addChild<GlyphButton>("open-link");
-        m_open->setName("detail:open:" + m_key);
-        m_open->onClicked = [this] {
-            if (onOpen)
-                onOpen();
-        };
-    } else {
-        std::unique_ptr<View> gone = takeChild(m_open);
-        m_open = nullptr;
-    }
-    requestLayout();
-}
-
 std::string FieldRow::shownValue() const
 {
     return m_valueLabel->text();
@@ -144,52 +117,93 @@ std::string FieldRow::shownValue() const
 
 void FieldRow::updateValue()
 {
-    const bool masked = m_protected && !m_revealed;
-    if (masked) {
+    const bool shown = !m_protected || m_revealed || isHovered();
+    if (shown) {
+        m_valueLabel->setText(m_value);
+    } else {
         std::string dots;
         for (int i = 0; i < kMaskLength; ++i)
             dots += kMaskCharacter;
         m_valueLabel->setText(dots);
-    } else {
-        m_valueLabel->setText(m_value);
     }
-    m_valueLabel->setFontFamily(m_protected && m_revealed ? monospaceFamily() : std::string());
-    if (m_reveal) {
-        m_reveal->setGlyph(m_revealed ? "conceal" : "reveal");
-        m_reveal->setToolTip(m_revealed ? tr("Hide") : tr("Show"));
-    }
+    m_valueLabel->setFontFamily(m_protected && shown ? monospaceFamily() : std::string());
     requestLayout();
 }
 
 SizeF FieldRow::sizeHint() const
 {
-    return {0, metrics::twoLineRowHeight};
+    return {0, metrics::rowHeight};
 }
 
 double FieldRow::heightForWidth(double) const
 {
-    return metrics::twoLineRowHeight;
+    return metrics::rowHeight;
 }
 
 void FieldRow::layout()
 {
     const double scale = scaleOf(this);
     const double width = geometry().width;
-    const double height = geometry().height;
-    std::vector<View*> trailing{m_copy};
-    if (m_open)
-        trailing.push_back(m_open);
-    if (m_reveal)
-        trailing.push_back(m_reveal);
-    const double end = placeTrailing(trailing, width, height, scale) - metrics::rowSpacing;
-    const double x = metrics::cardHorizontalPadding;
-    m_valueLabel->setColor(ColorId::Text);
-    placeTwoLines(m_label, m_valueLabel, x, std::max(0.0, end - x), height, scale);
+    m_label->setColor(ColorId::Text);
+    m_valueLabel->setColor(ColorId::DisabledText);
+    placeNameAndValue(m_label, m_valueLabel, geometry().height, width - metrics::cardHorizontalPadding, scale);
+}
+
+void FieldRow::paint(Painter& painter)
+{
+    if (m_pressed)
+        paintPressed(painter, *this);
+    CardRow::paint(painter);
 }
 
 void FieldRow::hoverChanged()
 {
-    m_copy->setVisible(isHovered());
+    if (m_protected && !m_revealed)
+        updateValue();
+}
+
+void FieldRow::pointerPress(const PointerEvent& event)
+{
+    if (event.button != MouseButton::Left)
+        return;
+    m_pressed = true;
+    requestPaint();
+}
+
+void FieldRow::pointerRelease(const PointerEvent& event)
+{
+    if (!m_pressed)
+        return;
+    m_pressed = false;
+    requestPaint();
+    if (localRect().contains(event.position) && onClicked)
+        onClicked(mapToWindow(event.position));
+}
+
+InfoRow::InfoRow(std::string name, std::string label, std::string value)
+{
+    setName("detail:info:" + name);
+    setLayoutHints(fillingWidth());
+    m_label = addChild<Label>(std::move(label));
+    m_label->setElide(Label::Elide::Right);
+    m_value = addChild<Label>(std::move(value));
+    m_value->setName("detail:info:" + name + ":value");
+    m_value->setElide(Label::Elide::Right);
+    m_value->setTextAlignment(Label::TextAlignment::Right);
+}
+
+SizeF InfoRow::sizeHint() const
+{
+    return {0, metrics::rowHeight};
+}
+
+void InfoRow::layout()
+{
+    const double width = geometry().width;
+    m_label->setColor(ColorId::Text);
+    m_value->setColor(ColorId::DisabledText);
+    placeNameAndValue(m_label, m_value, geometry().height, width - metrics::cardHorizontalPadding,
+                      scaleOf(this));
 }
 
 void CountdownRing::setFraction(double fraction)
@@ -225,25 +239,16 @@ void CountdownRing::paint(Painter& painter)
 CodeRow::CodeRow(std::string label)
 {
     setName("detail:field:otp");
-    setTracksHover(true);
     setLayoutHints(fillingWidth());
     m_label = addChild<Label>(std::move(label));
-    m_label->setFontSize(secondaryFontSize());
-    m_label->setColor(ColorId::DisabledText);
     m_label->setElide(Label::Elide::Right);
     m_code = addChild<Label>();
     m_code->setName("detail:value:otp");
     m_code->setFontFeatures({{"tnum", 1}});
     m_code->setElide(Label::Elide::Right);
+    m_code->setTextAlignment(Label::TextAlignment::Right);
     m_ring = addChild<CountdownRing>();
     m_ring->setName("detail:countdown");
-    m_copy = addChild<GlyphButton>("copy");
-    m_copy->setName("detail:copy:otp");
-    m_copy->setVisible(false);
-    m_copy->onClicked = [this] {
-        if (onCopy)
-            onCopy();
-    };
 }
 
 void CodeRow::setCode(const std::string& code, double fractionRemaining)
@@ -263,7 +268,7 @@ std::string CodeRow::shownCode() const
 
 SizeF CodeRow::sizeHint() const
 {
-    return {0, metrics::twoLineRowHeight};
+    return {0, metrics::rowHeight};
 }
 
 void CodeRow::layout()
@@ -271,20 +276,106 @@ void CodeRow::layout()
     const double scale = scaleOf(this);
     const double width = geometry().width;
     const double height = geometry().height;
-    const double copyStart = placeTrailing({m_copy}, width, height, scale);
     const double ring = metrics::countdown;
-    // In the slot a reveal button takes in the rows above, so the column of
-    // controls stays straight.
-    const double slot = copyStart - glyphInset() - metrics::glyphButton;
-    const double ringX = snap(slot + (metrics::glyphButton - ring) / 2, scale);
+    const double ringX = snap(width - metrics::cardHorizontalPadding - ring, scale);
     m_ring->setGeometry({ringX, snap((height - ring) / 2, scale), ring, ring});
-    const double x = metrics::cardHorizontalPadding;
-    placeTwoLines(m_label, m_code, x, std::max(0.0, ringX - metrics::rowSpacing - x), height, scale);
+    m_label->setColor(ColorId::Text);
+    m_code->setColor(ColorId::DisabledText);
+    placeNameAndValue(m_label, m_code, height, ringX - Theme::current().mediumSpacing, scale);
 }
 
-void CodeRow::hoverChanged()
+void CodeRow::paint(Painter& painter)
 {
-    m_copy->setVisible(isHovered());
+    if (m_pressed)
+        paintPressed(painter, *this);
+    CardRow::paint(painter);
+}
+
+void CodeRow::pointerPress(const PointerEvent& event)
+{
+    if (event.button != MouseButton::Left)
+        return;
+    m_pressed = true;
+    requestPaint();
+}
+
+void CodeRow::pointerRelease(const PointerEvent& event)
+{
+    if (!m_pressed)
+        return;
+    m_pressed = false;
+    requestPaint();
+    if (localRect().contains(event.position) && onCopy)
+        onCopy();
+}
+
+RecommendationCard::RecommendationCard(std::string heading, std::string text, std::string action)
+{
+    setName("detail:recommendation");
+    setLayoutHints(fillingWidth());
+    auto* glyph = addChild<Icon>("warning", 24);
+    glyph->setColor(ColorId::DestructiveAction);
+    m_glyph = glyph;
+    m_heading = addChild<Label>(std::move(heading));
+    m_heading->setName("detail:recommendation:heading");
+    m_heading->setFontSize(metrics::listTitleSize);
+    m_heading->setWeight(700);
+    m_heading->setWrap(true);
+    m_heading->setTextAlignment(Label::TextAlignment::Center);
+    m_text = addChild<Label>(std::move(text));
+    m_text->setName("detail:recommendation:text");
+    m_text->setWrap(true);
+    m_text->setWrapAnywhere(false);
+    m_text->setTextAlignment(Label::TextAlignment::Center);
+    auto* button = addChild<Button>(std::move(action));
+    button->setName("detail:changePassword");
+    button->onClicked = [this] {
+        if (onAction)
+            onAction();
+    };
+    m_button = button;
+}
+
+SizeF RecommendationCard::sizeHint() const
+{
+    return {0, heightForWidth(0)};
+}
+
+double RecommendationCard::heightForWidth(double width) const
+{
+    const double inner = std::max(1.0, width - 2 * metrics::cardHorizontalPadding);
+    const double spacing = Theme::current().mediumSpacing;
+    return 2 * metrics::cardVerticalPadding + 24 + spacing + std::ceil(m_heading->heightForWidth(inner)) + spacing / 2
+           + std::ceil(m_text->heightForWidth(inner)) + spacing * 1.5 + std::ceil(m_button->sizeHint().height);
+}
+
+void RecommendationCard::layout()
+{
+    const double scale = scaleOf(this);
+    const double width = geometry().width;
+    const double inner = std::max(0.0, width - 2 * metrics::cardHorizontalPadding);
+    const double spacing = Theme::current().mediumSpacing;
+    const double x = metrics::cardHorizontalPadding;
+    double y = metrics::cardVerticalPadding;
+    m_glyph->setGeometry({snap((width - 24) / 2, scale), y, 24, 24});
+    y += 24 + spacing;
+    const double headingHeight = std::ceil(m_heading->heightForWidth(inner));
+    m_heading->setColor(ColorId::Text);
+    m_heading->setGeometry({x, y, inner, headingHeight});
+    y += headingHeight + spacing / 2;
+    const double textHeight = std::ceil(m_text->heightForWidth(inner));
+    m_text->setColor(ColorId::Text);
+    m_text->setGeometry({x, y, inner, textHeight});
+    y += textHeight + spacing * 1.5;
+    const SizeF button = m_button->sizeHint();
+    const double buttonWidth = std::min(inner, std::ceil(button.width));
+    m_button->setGeometry({snap((width - buttonWidth) / 2, scale), snap(y, scale), buttonWidth, std::ceil(button.height)});
+}
+
+void RecommendationCard::paint(Painter& painter)
+{
+    const Theme& theme = Theme::current();
+    painter.drawRoundedRect(localRect(), {theme.bigRadius, 0, themeCorners()}, color(PasswordsColor::RecommendationBackground));
 }
 
 AttachmentRow::AttachmentRow(std::string name, std::string size)

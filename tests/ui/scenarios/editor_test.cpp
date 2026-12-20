@@ -236,7 +236,7 @@ TEST(EditorScenario, NewEntryStartsOnTheTitle)
     scenario.driver.layout();
     EXPECT_TRUE(scenario.editor().isNew());
     EXPECT_TRUE(scenario.driver.hasFocus("editor:input:Title"));
-    EXPECT_EQ(scenario.driver.text("editor:heading"), "New Entry");
+    EXPECT_EQ(scenario.driver.text("editor:heading"), "New Password");
     scenario.driver.typeText("Bank");
     scenario.driver.layout();
     EXPECT_EQ(scenario.driver.text("editor:heading"), "Bank");

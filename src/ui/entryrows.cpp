@@ -46,14 +46,58 @@ EntryRow entryRowFor(const model::Entry& entry)
     row.uuid = entry.uuid;
     row.title = std::string(trimmed(entry.value(model::fields::Title)));
     row.iconId = entry.iconId;
+    row.created = entry.times.creation;
+    row.modified = entry.times.lastModification;
+    if (const std::string_view url = trimmed(entry.value(model::fields::Url)); !url.empty())
+        row.website = urlHost(url);
     row.hasUserName = !entry.value(model::fields::UserName).empty();
     row.hasVerificationCode = !entry.value(model::fields::Otp).empty() || !entry.value("TOTP Seed").empty();
     const std::string_view userName = trimmed(entry.value(model::fields::UserName));
     if (!userName.empty())
         row.subtitle = std::string(userName);
-    else if (const std::string_view url = trimmed(entry.value(model::fields::Url)); !url.empty())
-        row.subtitle = urlHost(url);
+    else
+        row.subtitle = row.website;
     return row;
+}
+
+static char asciiLower(char c)
+{
+    return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+}
+
+static bool lessIgnoringCase(const std::string& a, const std::string& b)
+{
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                        [](char x, char y) { return asciiLower(x) < asciiLower(y); });
+}
+
+void sortRows(std::vector<EntryRow>& rows, SortOrder order)
+{
+    using Key = SortOrder::Key;
+    const bool ascending = order.ascending;
+    switch (order.key) {
+    case Key::Title:
+        if (!ascending)
+            std::reverse(rows.begin(), rows.end());
+        return;
+    case Key::Website:
+        std::stable_sort(rows.begin(), rows.end(), [ascending](const EntryRow& a, const EntryRow& b) {
+            if (a.website.empty() || b.website.empty())
+                return !a.website.empty() && b.website.empty();
+            return ascending ? lessIgnoringCase(a.website, b.website) : lessIgnoringCase(b.website, a.website);
+        });
+        return;
+    case Key::DateCreated:
+        std::stable_sort(rows.begin(), rows.end(), [ascending](const EntryRow& a, const EntryRow& b) {
+            return ascending ? a.created < b.created : b.created < a.created;
+        });
+        return;
+    case Key::DateEdited:
+        std::stable_sort(rows.begin(), rows.end(), [ascending](const EntryRow& a, const EntryRow& b) {
+            return ascending ? a.modified < b.modified : b.modified < a.modified;
+        });
+        return;
+    }
 }
 
 // The length of the UTF-8 sequence a lead byte starts; 1 for a stray byte.

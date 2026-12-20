@@ -12,6 +12,8 @@
 #include "ui/passwordswindow.h"
 #include "ui/unlockview.h"
 
+#include "ui/menu.h"
+
 #include "ui/application.h"
 #include "ui/theme.h"
 
@@ -79,6 +81,34 @@ int main(int argc, char** argv)
 
         showDatabase(capture.window, database);
         capture.save("browser-none");
+
+        // Hovering the password shows it; a click on a field offers to copy it.
+        showDatabase(capture.window, database, fullEntryUuid());
+        capture.window.entryDetail().setVerificationCode("492039", 0.6);
+        capture.hover("detail:field:Password");
+        capture.save("browser-hover-password");
+        capture.driver.click("detail:field:UserName");
+        if (capture.window.entryDetail().fieldMenu() && capture.window.entryDetail().fieldMenu()->window())
+            capture.saveWindow(*capture.window.entryDetail().fieldMenu()->window(), "menu-field");
+        if (capture.window.entryDetail().fieldMenu())
+            capture.window.entryDetail().fieldMenu()->close();
+        capture.window.openSortMenu();
+        if (capture.window.sortMenu() && capture.window.sortMenu()->window())
+            capture.saveWindow(*capture.window.sortMenu()->window(), "menu-sort");
+        if (capture.window.sortMenu())
+            capture.window.sortMenu()->close();
+
+        showSecurity(capture.window, database, {uuidOf(52), uuidOf(53), uuidOf(62)});
+        capture.save("browser-security");
+        showSecurity(capture.window, database, {});
+        capture.save("browser-security-empty");
+
+        // An entry in Deleted: Recover, and the way to delete it for good.
+        showDatabase(capture.window, database, uuidOf(1));
+        passwords::ui::EntryDetailData deleted = *capture.window.entryDetail().entry();
+        deleted.inRecentlyDeleted = true;
+        capture.window.entryDetail().setEntry(deleted);
+        capture.save("browser-deleted");
 
         capture.window.focusSearch();
         capture.driver.typeText("zzzz");

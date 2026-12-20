@@ -181,7 +181,9 @@ int main(int argc, char** argv)
         driver->layout();
         saver.save(window.window(), "browser");
         hover(*driver, "detail:field:Password");
-        driver->click("detail:copy:Password");
+        saver.save(window.window(), "browser-hover");
+        driver->click("detail:field:Password");
+        driver->choosePopupItem("Copy Password");
         saver.save(window.window(), "browser-copied");
 
         driver->click("header:add");

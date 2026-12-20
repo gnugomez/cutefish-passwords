@@ -21,6 +21,7 @@
 #include "ui/header_button.h"
 #include "ui/header_button_group.h"
 #include "ui/keys.h"
+#include "ui/label.h"
 #include "ui/menu.h"
 #include "ui/search_field.h"
 #include "ui/theme.h"
@@ -36,22 +37,33 @@ using cutefish::i18n::tr;
 
 namespace passwords::ui {
 
-// The header's tools over the window buttons' line: the search field over the
-// entry list, New Entry and the main menu's button at the end. It lies in a
-// WindowHeader, under its buttons.
+// The header's tools over the window buttons' line: the list's heading,
+// Sort By and New Password over the entry list, the search field and the main
+// menu's button at the end. It lies in a WindowHeader, under its buttons.
 class PasswordsWindow::HeaderBar : public View
 {
 public:
     explicit HeaderBar(BrowserView* browser)
         : m_browser(browser)
     {
+        listTitle = addChild<Label>();
+        listTitle->setName("header:listTitle");
+        listTitle->setFontSize(metrics::listTitleSize);
+        listTitle->setWeight(700);
+        listTitle->setElide(Label::Elide::Right);
+        listCount = addChild<Label>();
+        listCount->setName("header:listCount");
+        listCount->setFontSize(metrics::subtitleSize - 1);
+        listCount->setElide(Label::Elide::Right);
+        listPlate = addChild<HeaderButtonGroup>();
+        sort = listPlate->addButton("sort");
+        sort->setName("header:sort");
+        add = listPlate->addButton("add");
+        add->setName("header:add");
         search = addChild<SearchField>();
         search->setName("header:search");
         // Settings' search field: its glyphs 8 from the ends and 4 from the text.
         search->setIconMetrics(8, 4, 4);
-        addPlate = addChild<HeaderButtonGroup>();
-        add = addPlate->addButton("add");
-        add->setName("header:add");
         menuPlate = addChild<HeaderButtonGroup>();
         menu = menuPlate->addButton("main-menu");
         menu->setName("header:menu");
@@ -61,13 +73,18 @@ public:
     {
         m_browsing = browsing;
         search->setVisible(browsing);
-        addPlate->setVisible(browsing);
+        listPlate->setVisible(browsing);
+        listTitle->setVisible(browsing);
+        listCount->setVisible(browsing);
         requestLayout();
     }
 
-    SearchField* search;
-    HeaderButtonGroup* addPlate;
+    Label* listTitle;
+    Label* listCount;
+    HeaderButtonGroup* listPlate;
+    HeaderButton* sort;
     HeaderButton* add;
+    SearchField* search;
     HeaderButtonGroup* menuPlate;
     HeaderButton* menu;
 
@@ -110,17 +127,30 @@ protected:
         const SizeF menuSize = menuPlate->sizeHint();
         right -= menuSize.width;
         menuPlate->setGeometry({snap(right, scale), plateTop, menuSize.width, plate});
-        if (addPlate->isVisible()) {
-            const SizeF addSize = addPlate->sizeHint();
-            right -= metrics::plateGap + addSize.width;
-            addPlate->setGeometry({snap(right, scale), plateTop, addSize.width, plate});
-        }
-        if (m_browsing) {
-            const double left = m_browser->sidebarEdge() + metrics::listMargin;
-            const double fieldWidth = std::max(0.0, m_browser->listEdge() - metrics::listMargin - left);
-            search->setGeometry({left, snap(centre - metrics::searchHeight / 2, scale), fieldWidth,
-                                 metrics::searchHeight});
-        }
+        if (!m_browsing)
+            return;
+
+        const double listLeft = m_browser->sidebarEdge();
+        const double listRight = m_browser->listEdge();
+        const SizeF listSize = listPlate->sizeHint();
+        const double plateX = snap(listRight - metrics::listMargin - listSize.width, scale);
+        listPlate->setGeometry({plateX, plateTop, listSize.width, plate});
+        // The heading lines up with the rows' text.
+        const double textX = snap(listLeft + metrics::listMargin + metrics::listRowPadding, scale);
+        const double textWidth = std::max(0.0, plateX - metrics::plateGap - textX);
+        const double titleHeight = std::ceil(listTitle->sizeHint().height);
+        const double countHeight = listCount->text().empty() ? 0 : std::ceil(listCount->sizeHint().height);
+        const double top = snap((metrics::headerHeight - titleHeight - countHeight) / 2, scale);
+        listTitle->setColor(PasswordsColor::TitleText);
+        listTitle->setGeometry({textX, top, textWidth, titleHeight});
+        listCount->setColor(ColorId::DisabledText);
+        listCount->setGeometry({textX, top + titleHeight, textWidth, countHeight});
+
+        const double searchRight = snap(right - metrics::plateGap, scale);
+        const double searchLeft =
+            snap(std::max(listRight + metrics::listMargin, searchRight - metrics::searchMaximumWidth), scale);
+        search->setGeometry({searchLeft, snap(centre - metrics::searchHeight / 2, scale),
+                             std::max(0.0, searchRight - searchLeft), metrics::searchHeight});
     }
 
 private:
@@ -211,6 +241,7 @@ PasswordsWindow::PasswordsWindow(Options options)
     bar->onStep = [this](int rows) { entryList().moveSelection(rows); };
     bar->onLeaveSearch = [this] { entryList().setFocus(FocusReason::Keyboard); };
     bar->add->onClicked = [this] { newEntryRequested.emit(); };
+    bar->sort->onClicked = [this] { openSortMenu(); };
     bar->menu->onClicked = [this] { openHeaderMenu(); };
 
     bindShortcuts();
@@ -285,6 +316,72 @@ void PasswordsWindow::showContent(Content content)
         break;
     }
     m_root->requestLayout();
+}
+
+void PasswordsWindow::setListHeading(std::string title, std::string count)
+{
+    m_root->bar->listTitle->setText(std::move(title));
+    m_root->bar->listCount->setText(std::move(count));
+    m_root->bar->requestLayout();
+}
+
+void PasswordsWindow::setSearchPlaceholder(std::string text)
+{
+    m_searchPlaceholder = std::move(text);
+    m_root->bar->search->setPlaceholder(m_searchPlaceholder.empty() ? std::string(tr("Search")) : m_searchPlaceholder);
+}
+
+void PasswordsWindow::setSortOrder(SortOrder order)
+{
+    m_sortOrder = order;
+}
+
+void PasswordsWindow::chooseSortOrder(SortOrder order)
+{
+    if (order == m_sortOrder)
+        return;
+    m_sortOrder = order;
+    sortOrderChanged.emit(order);
+}
+
+void PasswordsWindow::fillSortMenu(Menu& menu)
+{
+    using Key = SortOrder::Key;
+    const auto addKey = [this, &menu](std::string text, Key key) {
+        const size_t index = menu.addItem(std::move(text), [this, key] {
+            SortOrder order = m_sortOrder;
+            order.key = key;
+            chooseSortOrder(order);
+        });
+        menu.setItemChecked(index, m_sortOrder.key == key);
+    };
+    addKey(tr("Title"), Key::Title);
+    addKey(tr("Website"), Key::Website);
+    addKey(tr("Date Created"), Key::DateCreated);
+    addKey(tr("Date Edited"), Key::DateEdited);
+    menu.addSeparator();
+    const auto addDirection = [this, &menu](std::string text, bool ascending) {
+        const size_t index = menu.addItem(std::move(text), [this, ascending] {
+            SortOrder order = m_sortOrder;
+            order.ascending = ascending;
+            chooseSortOrder(order);
+        });
+        menu.setItemChecked(index, m_sortOrder.ascending == ascending);
+    };
+    addDirection(tr("Ascending"), true);
+    addDirection(tr("Descending"), false);
+}
+
+void PasswordsWindow::openSortMenu()
+{
+    if (m_content != Content::Browser)
+        return;
+    m_sortMenu = std::make_unique<Menu>();
+    fillSortMenu(*m_sortMenu);
+    HeaderButton* button = m_root->bar->sort;
+    button->setChecked(true);
+    m_sortMenu->onClosed = [button] { button->setChecked(false); };
+    m_sortMenu->popupFor(m_root->bar->listPlate);
 }
 
 const std::string& PasswordsWindow::searchText() const
@@ -389,7 +486,7 @@ void PasswordsWindow::buildMainMenu()
     application->setItemKeyEquivalent(quitItem, "q", ctrl);
 
     Menu* file = m_mainMenu->addSubmenu(tr("File"));
-    const size_t newEntry = file->addItem(tr("New Entry"), [this] { newEntryRequested.emit(); });
+    const size_t newEntry = file->addItem(tr("New Password"), [this] { newEntryRequested.emit(); });
     file->setItemKeyEquivalent(newEntry, "n", ctrl);
     file->addSeparator();
     const size_t lock = file->addItem(tr("Lock"), [this] { lockRequested.emit(); });
@@ -425,6 +522,15 @@ void PasswordsWindow::buildMainMenu()
         edit->setItemEnabled(find, browsing());
     };
 
+    Menu* view = m_mainMenu->addSubmenu(tr("View"));
+    Menu* sortBy = view->addSubmenu(tr("Sort By"));
+    // Made again as it opens, to show the order chosen since.
+    sortBy->onAboutToShow = [this, sortBy] {
+        sortBy->clear();
+        fillSortMenu(*sortBy);
+    };
+    fillSortMenu(*sortBy);
+
     Menu* windowMenu = m_mainMenu->addSubmenu(tr("Window"));
     windowMenu->setRole(MenuRole::Windows);
     windowMenu->addItem(tr("Minimize"), [this] { m_window.minimize(); });
@@ -437,7 +543,7 @@ void PasswordsWindow::openHeaderMenu()
 {
     m_headerMenu = std::make_unique<Menu>();
     const bool browsing = m_content == Content::Browser;
-    const size_t newEntry = m_headerMenu->addItem(tr("New Entry"), [this] { newEntryRequested.emit(); });
+    const size_t newEntry = m_headerMenu->addItem(tr("New Password"), [this] { newEntryRequested.emit(); });
     m_headerMenu->setItemKeyEquivalent(newEntry, "n", ControlModifier);
     m_headerMenu->setItemEnabled(newEntry, browsing);
     const size_t lock = m_headerMenu->addItem(tr("Lock"), [this] { lockRequested.emit(); });
@@ -470,8 +576,9 @@ void PasswordsWindow::openAbout()
 void PasswordsWindow::retranslate()
 {
     m_window.setTitle(tr("Passwords"));
-    m_root->bar->search->setPlaceholder(tr("Search"));
-    m_root->bar->add->setToolTip(tr("New Entry"));
+    m_root->bar->search->setPlaceholder(m_searchPlaceholder.empty() ? std::string(tr("Search")) : m_searchPlaceholder);
+    m_root->bar->add->setToolTip(tr("New Password"));
+    m_root->bar->sort->setToolTip(tr("Sort By"));
     m_root->bar->menu->setToolTip(tr("Menu"));
     m_root->welcome->retranslate();
     m_root->unlock->retranslate();

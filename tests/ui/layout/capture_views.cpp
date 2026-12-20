@@ -155,6 +155,7 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
 
         quick.view().setDatabaseName("Household");
         quick.setState(QuickAccessView::State::Unlocked);
+        quick.view().setSectionTitle("Recently Created");
         quick.setRows(quickRows(database, 6));
         quick.open();
         if (quick.window()) {
@@ -162,6 +163,7 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
             capture.saveWindow(*quick.window(), "quick");
         }
         quick.view().setSelectedIndex(2);
+        quick.view().setSectionTitle({});
         quick.setRows({});
         if (quick.window())
             capture.saveWindow(*quick.window(), "quick-no-results");

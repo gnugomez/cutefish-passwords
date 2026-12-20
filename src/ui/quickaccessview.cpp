@@ -4,6 +4,7 @@
 #include "ui/quickaccessview.h"
 
 #include "ui/style.h"
+#include "ui/detailrows.h"
 #include "ui/unlockform.h"
 #include "ui/widgets.h"
 
@@ -35,6 +36,10 @@ static constexpr double kRowMargin = 5;
 static constexpr double kRowHeight = 44;
 static constexpr double kTile = 28;
 static constexpr double kListGap = 6;
+// The popup's name with New Password and Open Passwords at its end.
+static constexpr double kTitleHeight = 34;
+// Over the rows while they are not a search's results.
+static constexpr double kSectionHeight = 22;
 static constexpr double kHintsHeight = 30;
 static constexpr double kHintSpacing = 10;
 static constexpr double kHintKeyGap = 4;
@@ -216,6 +221,27 @@ private:
 QuickAccessView::QuickAccessView()
 {
     setName("quick");
+    m_title = addChild<Label>();
+    m_title->setName("quick:title");
+    m_title->setWeight(700);
+    m_title->setElide(Label::Elide::Right);
+    m_add = addChild<GlyphButton>("add");
+    m_add->setName("quick:add");
+    m_add->onClicked = [this] {
+        newEntryRequested.emit();
+        closeRequested.emit();
+    };
+    m_window = addChild<GlyphButton>("window");
+    m_window->setName("quick:window");
+    m_window->onClicked = [this] {
+        openApplicationRequested.emit();
+        closeRequested.emit();
+    };
+    m_section = addChild<Label>();
+    m_section->setName("quick:section");
+    m_section->setWeight(600);
+    m_section->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
+    m_section->setElide(Label::Elide::Right);
     m_search = addChild<SearchBox>(*this);
     m_search->setName("quick:search");
     m_search->setIconMetrics(8, 4, 4);
@@ -276,6 +302,17 @@ void QuickAccessView::setRows(std::vector<EntryRow> rows)
     m_rows = std::move(rows);
     m_selected = m_rows.empty() ? std::nullopt : std::optional<size_t>(0);
     rebuildRows();
+}
+
+void QuickAccessView::setSectionTitle(std::string title)
+{
+    m_section->setText(std::move(title));
+    updateState();
+}
+
+const std::string& QuickAccessView::sectionTitle() const
+{
+    return m_section->text();
 }
 
 void QuickAccessView::setSelectedIndex(size_t index)
@@ -349,7 +386,10 @@ void QuickAccessView::showError(std::string message)
 
 void QuickAccessView::retranslate()
 {
-    m_search->setPlaceholder(tr("Search Passwords"));
+    m_title->setText(tr("Passwords"));
+    m_add->setToolTip(tr("New Password"));
+    m_window->setToolTip(tr("Open Passwords"));
+    m_search->setPlaceholder(tr("Search"));
     m_empty->setText(tr("No Results"));
     const std::string control = m_commandKeys ? "\u2318" : std::string(tr("Ctrl+"));
     const std::string enter = tr("Enter");
@@ -456,6 +496,10 @@ void QuickAccessView::updateState()
     const bool locked = m_state == State::Locked;
     const bool none = m_state == State::NoDatabase;
     m_search->setVisible(unlocked);
+    m_title->setVisible(unlocked);
+    m_add->setVisible(unlocked);
+    m_window->setVisible(unlocked);
+    m_section->setVisible(unlocked && !m_section->text().empty() && !m_rows.empty());
     for (QuickAccessRow* row : m_rowViews)
         row->setVisible(unlocked);
     m_empty->setVisible(unlocked && m_rows.empty());
@@ -486,6 +530,11 @@ void QuickAccessView::updateHints()
         hint->requestLayout();
 }
 
+double QuickAccessView::listTop() const
+{
+    return kTitleHeight + metrics::searchHeight + kListGap + (m_section->isVisible() ? kSectionHeight : 0);
+}
+
 double QuickAccessView::listHeight() const
 {
     return std::max<size_t>(1, m_rows.size()) * kRowHeight;
@@ -501,7 +550,7 @@ double QuickAccessView::heightForWidth(double width) const
     const double inner = std::max(1.0, width - 2 * kFormPadding);
     switch (m_state) {
     case State::Unlocked:
-        return kMargin + metrics::searchHeight + kListGap + listHeight() + kRowMargin + kHintsHeight;
+        return listTop() + listHeight() + kRowMargin + kHintsHeight;
     case State::Locked: {
         double height = kFormPadding;
         if (m_name->isVisible())
@@ -526,8 +575,28 @@ void QuickAccessView::layout()
     if (m_state == State::Unlocked) {
         const double margin = snap(kMargin, scale);
         const double rowMargin = snap(kRowMargin, scale);
-        m_search->setGeometry({margin, margin, std::max(0.0, width - 2 * margin), metrics::searchHeight});
-        double y = snap(kMargin + metrics::searchHeight + kListGap, scale);
+        // The title's capitals and the buttons' glyphs share a middle.
+        const double middle = snap(kTitleHeight / 2 + 1, scale);
+        const double button = metrics::glyphButton;
+        double right = width - margin + glyphInset();
+        for (GlyphButton* glyph : {m_window, m_add}) {
+            right -= button;
+            glyph->setGeometry({snap(right, scale), snap(middle - button / 2, scale), button, button});
+        }
+        const double titleX = margin + 4;
+        const double titleBaseline = snap(middle + m_title->capHeight() / 2, scale);
+        m_title->setColor(ColorId::Text);
+        m_title->setGeometry({titleX, titleBaseline - m_title->baselineOffset(),
+                              std::max(0.0, right - metrics::rowSpacing - titleX), m_title->sizeHint().height});
+        m_search->setGeometry({margin, kTitleHeight, std::max(0.0, width - 2 * margin), metrics::searchHeight});
+        double y = snap(kTitleHeight + metrics::searchHeight + kListGap, scale);
+        if (m_section->isVisible()) {
+            const double sectionHeight = std::ceil(m_section->sizeHint().height);
+            m_section->setColor(ColorId::DisabledText);
+            m_section->setGeometry({titleX, y + snap((kSectionHeight - sectionHeight) / 2, scale),
+                                    std::max(0.0, width - 2 * titleX), sectionHeight});
+            y += kSectionHeight;
+        }
         for (QuickAccessRow* row : m_rowViews) {
             row->setGeometry({rowMargin, y, std::max(0.0, width - 2 * rowMargin), kRowHeight});
             y += kRowHeight;
@@ -601,7 +670,7 @@ void QuickAccessView::paint(Painter& painter)
 {
     if (m_state != State::Unlocked)
         return;
-    const double y = kMargin + metrics::searchHeight + kListGap + listHeight() + kRowMargin;
+    const double y = listTop() + listHeight() + kRowMargin;
     const double pixel = 1 / painter.scale();
     painter.drawHorizontalLine(kMargin, y - pixel, std::max(0.0, geometry().width - 2 * kMargin),
                                color(ColorId::MenuSeparator));

@@ -21,11 +21,13 @@ class SearchField;
 
 namespace passwords::ui {
 
+class GlyphButton;
 class QuickAccessRow;
 class UnlockForm;
 
-// What the menu bar's popup shows: while unlocked a search field over the
-// matching entries, while locked a small unlock form, and without a
+// What the menu bar's popup shows: while unlocked its name with New Password
+// and Open Passwords, a search field over the matching entries (under a
+// section title while they are not a search's results), while locked a small unlock form, and without a
 // database a line that leads to the application. The search field has the
 // keyboard: Up and Down move the selection, Return copies the selected
 // entry's password, Control+B its user name, Control+T its code and
@@ -33,7 +35,8 @@ class UnlockForm;
 // are; the hints under the list say so and act when clicked. Escape asks
 // to close. After each action closeRequested follows.
 //
-// Names: "quick:search", "quick:row:<n>", "quick:empty", "quick:hint:password",
+// Names: "quick:title", "quick:add", "quick:window", "quick:section",
+// "quick:search", "quick:row:<n>", "quick:empty", "quick:hint:password",
 // "quick:hint:userName", "quick:hint:code", "quick:hint:open", "quick:name",
 // the unlock form's "quick:password", "quick:error", "quick:busy",
 // "quick:submit", and "quick:noDatabase" with "quick:openApp".
@@ -60,6 +63,9 @@ public:
     const std::vector<EntryRow>& rows() const { return m_rows; }
     std::optional<size_t> selectedIndex() const { return m_selected; }
     void setSelectedIndex(size_t index);
+    // Over the rows, such as "Recently Created"; empty for none.
+    void setSectionTitle(std::string title);
+    const std::string& sectionTitle() const;
     // Shown over the unlock form.
     void setDatabaseName(std::string name);
     // How the hints write Control: as the Command key's symbol under that
@@ -90,6 +96,8 @@ public:
     cutefish::base::Signal<model::Uuid> showEntryRequested;
     cutefish::base::Signal<std::string> unlockRequested;
     cutefish::base::Signal<> openApplicationRequested;
+    // The title's New Password; the caller starts a new entry in the window.
+    cutefish::base::Signal<> newEntryRequested;
     cutefish::base::Signal<> closeRequested;
 
 protected:
@@ -110,6 +118,7 @@ private:
     void rowClicked(size_t index);
     void updateState();
     void updateHints();
+    double listTop() const;
     double listHeight() const;
 
     State m_state = State::NoDatabase;
@@ -117,6 +126,10 @@ private:
     std::optional<size_t> m_selected;
     bool m_commandKeys = false;
     bool m_settingSearch = false;
+    cutefish::ui::Label* m_title;
+    GlyphButton* m_add;
+    GlyphButton* m_window;
+    cutefish::ui::Label* m_section;
     SearchBox* m_search;
     std::vector<QuickAccessRow*> m_rowViews;
     cutefish::ui::Label* m_empty;

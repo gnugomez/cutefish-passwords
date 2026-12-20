@@ -156,6 +156,37 @@ TEST(QuickAccessScenario, KeyboardCopiesThePassword)
     EXPECT_EQ(scenario.searches.size(), 2u);
 }
 
+TEST(QuickAccessScenario, TitleRowAndSection)
+{
+    QuickScenario scenario;
+    int added = 0;
+    int opened = 0;
+    auto a = scenario.quick.view().newEntryRequested.connect([&] { ++added; });
+    auto b = scenario.quick.view().openApplicationRequested.connect([&] { ++opened; });
+    scenario.quick.view().setSectionTitle("Recently Created");
+    scenario.quick.open();
+    auto popup = scenario.popup();
+    ASSERT_TRUE(popup);
+    EXPECT_EQ(popup->text("quick:title"), "Passwords");
+    EXPECT_EQ(popup->text("quick:section"), "Recently Created");
+    // Title, search, section, rows, top to bottom.
+    EXPECT_LT(popup->frame("quick:title").bottom(), popup->frame("quick:search").y);
+    EXPECT_LT(popup->frame("quick:search").bottom(), popup->frame("quick:section").y);
+    EXPECT_LE(popup->frame("quick:section").bottom(), popup->frame("quick:row:0").y);
+    popup->click("quick:add");
+    EXPECT_EQ(added, 1);
+    EXPECT_FALSE(scenario.quick.isOpen());
+
+    // While searching, no section.
+    scenario.quick.view().setSectionTitle({});
+    scenario.quick.open();
+    popup = scenario.popup();
+    EXPECT_FALSE(popup->shows("quick:section"));
+    popup->click("quick:window");
+    EXPECT_EQ(opened, 1);
+    EXPECT_FALSE(scenario.quick.isOpen());
+}
+
 TEST(QuickAccessScenario, OtherShortcuts)
 {
     QuickScenario scenario;

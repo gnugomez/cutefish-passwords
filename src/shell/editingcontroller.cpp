@@ -100,6 +100,8 @@ EditingController::EditingController(ui::PasswordsWindow& window, Services& serv
     ui::EntryEditor& editor = m_window.entryEditor();
     m_subscriptions.push_back(editor.saveRequested.connect([this](ui::EntryEditData data) { save(data); }));
     m_subscriptions.push_back(editor.cancelRequested.connect([this] { m_window.browserView().endEditing(); }));
+    m_subscriptions.push_back(editor.deleteRequested.connect(
+        [this] { m_browser.deleteFromEditor(m_window.entryEditor().original().uuid); }));
     m_subscriptions.push_back(editor.otpTextChanged.connect(
         [this](std::string text) { m_window.entryEditor().setOtpValid(isValidOtpText(text)); }));
 

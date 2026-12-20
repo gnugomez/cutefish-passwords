@@ -19,11 +19,13 @@ class ScrollView;
 namespace passwords::ui {
 
 class SidebarList;
-class SidebarRow;
+class SidebarPlace;
 
-// The window's first column: the fixed lines, the groups as an indented tree
-// and the tags, under section headings. A line is named "sidebar:" and its
-// id, its glyph and label "sidebar:glyph:" and "sidebar:label:" and the id.
+// The window's first column: the categories as tiles two to a row, each with
+// its count, then the groups as an indented tree and the tags, under section
+// headings, each with its count. A tile or line is named "sidebar:" and its
+// id, its glyph, label and count "sidebar:glyph:", "sidebar:label:" and
+// "sidebar:count:" and the id.
 // A click selects a line; Up, Down, Home and End move the selection while the
 // sidebar has the keyboard.
 class Sidebar : public cutefish::ui::View
@@ -65,17 +67,17 @@ protected:
     bool keyPress(const cutefish::ui::KeyEvent& event) override;
 
 private:
-    friend class SidebarRow;
+    friend class SidebarPlace;
 
-    void rowPressed(SidebarRow* row);
-    void select(SidebarRow* row);
+    void rowPressed(SidebarPlace* row);
+    void select(SidebarPlace* row);
 
     std::vector<SidebarItem> m_items;
     std::string m_current;
     cutefish::ui::ScrollView* m_scroll;
     SidebarList* m_list;
     // The selectable lines, in order.
-    std::vector<SidebarRow*> m_rows;
+    std::vector<SidebarPlace*> m_rows;
 };
 
 } // namespace passwords::ui

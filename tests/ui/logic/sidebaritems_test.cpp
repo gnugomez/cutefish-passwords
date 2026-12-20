@@ -50,24 +50,103 @@ TEST(SidebarItems, ItemIdsRoundTrip)
     EXPECT_FALSE(tagOfItemId(std::string(sidebar_ids::AllItems)));
 }
 
-TEST(SidebarItems, EmptyDatabaseHasTheFixedItemsOnly)
+TEST(SidebarItems, EmptyDatabaseHasTheCategoriesOnly)
 {
     model::Database database;
     database.meta.recycleBinEnabled = false;
     const std::vector<SidebarItem> items = buildSidebarItems(database);
-    EXPECT_EQ(ids(items), (std::vector<std::string>{"all", "otp"}));
+    EXPECT_EQ(ids(items), (std::vector<std::string>{"all", "otp", "security"}));
     EXPECT_EQ(items[0].kind, Kind::AllItems);
     EXPECT_EQ(items[1].kind, Kind::OneTimeCodes);
+    EXPECT_EQ(items[2].kind, Kind::Security);
+    for (const SidebarItem& item : items) {
+        EXPECT_TRUE(isCategory(item.kind));
+        EXPECT_EQ(item.count, size_t(0));
+    }
+    // No recommendation: the all-clear glyph.
+    EXPECT_EQ(items[2].icon, "security-clear");
 }
 
 TEST(SidebarItems, RecentlyDeletedFollowsTheRecycleBin)
 {
     model::Database database;
     database.meta.recycleBinEnabled = true;
-    EXPECT_EQ(ids(buildSidebarItems(database)), (std::vector<std::string>{"all", "otp", "deleted"}));
+    EXPECT_EQ(ids(buildSidebarItems(database)), (std::vector<std::string>{"all", "otp", "security", "deleted"}));
     database.meta.recycleBinEnabled = false;
     database.meta.recycleBinUuid = uuidOf(5);
     EXPECT_EQ(ids(buildSidebarItems(database)).back(), "deleted");
+}
+
+TEST(SidebarItems, PasskeysShowOnlyWhileCounted)
+{
+    model::Database database;
+    database.meta.recycleBinEnabled = true;
+    SidebarCounts counts;
+    counts.passkeys = 3;
+    const std::vector<SidebarItem> items = buildSidebarItems(database, counts);
+    // The tiles in the order they read, two to a row.
+    EXPECT_EQ(ids(items), (std::vector<std::string>{"all", "passkeys", "otp", "security", "deleted"}));
+    EXPECT_EQ(items[1].kind, Kind::Passkeys);
+    EXPECT_EQ(items[1].count, size_t(3));
+    EXPECT_EQ(items[1].icon, "passkey");
+}
+
+TEST(SidebarItems, SecurityTakesItsCountFromTheCaller)
+{
+    SidebarCounts counts;
+    counts.securityRecommendations = 4;
+    const std::vector<SidebarItem> items = buildSidebarItems(sampleDatabase(), counts);
+    const auto security = std::find_if(items.begin(), items.end(),
+                                       [](const SidebarItem& item) { return item.kind == Kind::Security; });
+    ASSERT_NE(security, items.end());
+    EXPECT_EQ(security->count, size_t(4));
+    EXPECT_EQ(security->icon, "security");
+}
+
+TEST(SidebarItems, CountsFollowWhatEachPlaceLists)
+{
+    const model::Database database = sampleDatabase();
+    const std::vector<SidebarItem> items = buildSidebarItems(database);
+    const auto countOf = [&items](const std::string& id) -> std::optional<size_t> {
+        for (const SidebarItem& item : items) {
+            if (item.id == id)
+                return item.count;
+        }
+        return std::nullopt;
+    };
+    EXPECT_EQ(countOf("all"), allEntries(database).size());
+    size_t codes = 0;
+    for (const model::Entry* entry : allEntries(database))
+        codes += !entry->value(model::fields::Otp).empty();
+    EXPECT_EQ(countOf("otp"), codes);
+    EXPECT_EQ(countOf("deleted"), size_t(1));
+    // A group counts the groups within it.
+    const SidebarItem* work = findTitle(items, "Work");
+    const SidebarItem* servers = findTitle(items, "Servers");
+    const SidebarItem* legacy = findTitle(items, "Legacy");
+    ASSERT_TRUE(work && servers && legacy);
+    EXPECT_EQ(servers->count, size_t(4));
+    EXPECT_EQ(legacy->count, size_t(1));
+    EXPECT_EQ(work->count, size_t(10));
+    EXPECT_EQ(countOf(tagItemId("important")), size_t(4));
+    for (const SidebarItem& item : items) {
+        if (item.kind == Kind::Section) {
+            EXPECT_FALSE(item.count);
+        }
+    }
+}
+
+TEST(SidebarItems, AnEntryCountsOnceForATagItRepeats)
+{
+    model::Database database;
+    database.meta.recycleBinEnabled = false;
+    database.root.entries.push_back(makeEntry(1, "A"));
+    database.root.entries.back().tags = {"x", "x"};
+    for (const SidebarItem& item : buildSidebarItems(database)) {
+        if (item.kind == Kind::Tag) {
+            EXPECT_EQ(item.count, size_t(1));
+        }
+    }
 }
 
 TEST(SidebarItems, GroupsNestDepthFirstWithoutTheRecycleBin)

@@ -7,6 +7,7 @@
 
 #include "base/event_loop.h"
 #include "base/i18n.h"
+#include "base/locale.h"
 #include "ui/color_provider.h"
 #include "ui/icon.h"
 #include "ui/keys.h"
@@ -29,11 +30,15 @@ static std::string shownTitle(const SidebarItem& item)
 {
     switch (item.kind) {
     case SidebarItem::Kind::AllItems:
-        return tr("All Items");
+        return tr("All");
+    case SidebarItem::Kind::Passkeys:
+        return tr("Passkeys");
     case SidebarItem::Kind::OneTimeCodes:
-        return tr("One-Time Codes");
+        return tr("Codes");
+    case SidebarItem::Kind::Security:
+        return tr("Security");
     case SidebarItem::Kind::RecentlyDeleted:
-        return tr("Recently Deleted");
+        return tr("Deleted");
     case SidebarItem::Kind::Section:
         if (item.id == sidebar_ids::GroupsSection)
             return tr("Groups");
@@ -45,6 +50,28 @@ static std::string shownTitle(const SidebarItem& item)
         return item.title;
     }
     return item.title;
+}
+
+static std::string countText(const SidebarItem& item)
+{
+    return item.count ? cutefish::base::Locale::system().toString(int64_t(*item.count)) : std::string();
+}
+
+// The badge's and the selected tile's colour.
+static ColorRecipe categoryColor(const SidebarItem& item)
+{
+    switch (item.kind) {
+    case SidebarItem::Kind::Passkeys:
+        return PasswordsColor::CategoryPasskeys;
+    case SidebarItem::Kind::OneTimeCodes:
+        return PasswordsColor::CategoryCodes;
+    case SidebarItem::Kind::Security:
+        return item.count.value_or(0) > 0 ? PasswordsColor::CategorySecurity : PasswordsColor::CategorySecurityClear;
+    case SidebarItem::Kind::RecentlyDeleted:
+        return PasswordsColor::CategoryDeleted;
+    default:
+        return PasswordsColor::CategoryAll;
+    }
 }
 
 static bool windowActive(const View* view)
@@ -97,22 +124,15 @@ private:
     Label* m_label;
 };
 
-// One selectable line: its glyph and its title, indented by its depth.
-class SidebarRow : public View
+// A selectable place, a tile or a line.
+class SidebarPlace : public View
 {
 public:
-    SidebarRow(Sidebar& sidebar, const SidebarItem& item)
+    SidebarPlace(Sidebar& sidebar, const SidebarItem& item)
         : id(item.id)
         , m_sidebar(sidebar)
-        , m_depth(item.depth)
     {
         setName("sidebar:" + id);
-        m_glyph = addChild<Icon>(item.icon, metrics::sidebarGlyph);
-        m_glyph->setName("sidebar:glyph:" + id);
-        m_label = addChild<Label>(shownTitle(item));
-        m_label->setName("sidebar:label:" + id);
-        m_label->setFontSize(metrics::sidebarFontSize);
-        m_label->setElide(Label::Elide::Right);
     }
 
     const std::string id;
@@ -122,45 +142,14 @@ public:
         if (current == m_current)
             return;
         m_current = current;
+        currentChanged();
         requestPaint();
     }
 
     bool acceptsPointer() const override { return true; }
 
 protected:
-    void layout() override
-    {
-        const double width = geometry().width;
-        const double height = geometry().height;
-        const double x = 8 + m_depth * metrics::sidebarIndent;
-        // In device pixels from the window's top: the glyph is drawn whole on
-        // them, centred in the row, and the capitals' middle meets its middle
-        // with the baseline on a pixel, as Disk Utility's rows do.
-        const double scale = scaleOf(this);
-        const double origin = mapToWindow({}).y * scale;
-        const double side = std::max(1.0, double(std::lround(metrics::sidebarGlyph * scale)));
-        const double glyphTop = std::round(origin + (height * scale - side) / 2);
-        const double glyphMiddle = glyphTop + side / 2;
-        const Color text = sidebarTextColor(this);
-        m_glyph->setColor(text.withAlpha(text.a / 255.0 * 0.8));
-        m_glyph->setGeometry({x, (glyphTop - origin) / scale, side / scale, side / scale});
-        const double textX = x + metrics::sidebarGlyph + Theme::current().smallSpacing + 2;
-        m_label->setColor(text);
-        const double baseline = std::round(glyphMiddle + m_label->capHeight() * scale / 2);
-        m_label->setGeometry({textX, (baseline - origin) / scale - m_label->baselineOffset(),
-                              std::max(0.0, width - 8 - textX), m_label->sizeHint().height});
-    }
-
-    void paint(Painter& painter) override
-    {
-        const Theme& theme = Theme::current();
-        const RoundedShape shape{theme.mediumRadius, 0, themeCorners()};
-        if (m_current)
-            painter.drawRoundedRect(localRect(), shape, color(PasswordsColor::SidebarItemCurrentWash));
-        if (m_pressed || m_current)
-            painter.drawRoundedRect(localRect(), shape,
-                                    m_pressed ? color(ColorId::ItemPressed) : color(PasswordsColor::SidebarItemCurrent));
-    }
+    virtual void currentChanged() {}
 
     void pointerPress(const PointerEvent& event) override
     {
@@ -185,24 +174,176 @@ protected:
             m_sidebar.rowPressed(this);
     }
 
-private:
     Sidebar& m_sidebar;
-    int m_depth;
     bool m_current = false;
     bool m_pressed = false;
+};
+
+// A category: its badge and count over its name, filled with the category's
+// colour while selected.
+class SidebarTile : public SidebarPlace
+{
+public:
+    SidebarTile(Sidebar& sidebar, const SidebarItem& item)
+        : SidebarPlace(sidebar, item)
+        , m_color(categoryColor(item))
+    {
+        const Theme& theme = Theme::current();
+        m_glyph = addChild<Icon>(item.icon, metrics::tileGlyph);
+        m_glyph->setName("sidebar:glyph:" + id);
+        m_count = addChild<Label>(countText(item));
+        m_count->setName("sidebar:count:" + id);
+        m_count->setFontSize(theme.fontSize() + 3);
+        m_count->setWeight(600);
+        m_count->setFontFeatures({{"tnum", 1}});
+        m_count->setElide(Label::Elide::None);
+        m_label = addChild<Label>(shownTitle(item));
+        m_label->setName("sidebar:label:" + id);
+        m_label->setWeight(600);
+        m_label->setElide(Label::Elide::Right);
+    }
+
+protected:
+    void currentChanged() override { requestLayout(); }
+
+    void layout() override
+    {
+        const Theme& theme = Theme::current();
+        const double scale = scaleOf(this);
+        const double width = geometry().width;
+        const double height = geometry().height;
+        const double padding = metrics::tilePadding;
+        const double badge = metrics::tileBadge;
+        const double glyph = metrics::tileGlyph;
+        const double badgeX = padding;
+        const double badgeY = padding;
+        m_glyph->setColor(m_current ? m_color : ColorRecipe(ColorId::HighlightedText));
+        m_glyph->setGeometry({snap(badgeX + (badge - glyph) / 2, scale), snap(badgeY + (badge - glyph) / 2, scale),
+                              glyph, glyph});
+        const Color text = m_current ? theme.highlightedText : sidebarTextColor(this);
+        // The count's capitals centred on the badge, its end at the padding.
+        const SizeF count = m_count->sizeHint();
+        const double countWidth = std::ceil(count.width);
+        const double countBaseline = snap(badgeY + badge / 2 + m_count->capHeight() / 2, scale);
+        m_count->setColor(m_current ? theme.highlightedText : theme.disabledText);
+        m_count->setGeometry({std::max(badgeX + badge, width - padding - countWidth),
+                              countBaseline - m_count->baselineOffset(), countWidth, count.height});
+        m_label->setColor(text);
+        const double labelHeight = std::ceil(m_label->sizeHint().height);
+        m_label->setGeometry({padding, snap(height - padding + 2 - labelHeight, scale),
+                              std::max(0.0, width - 2 * padding), labelHeight});
+    }
+
+    void paint(Painter& painter) override
+    {
+        const Theme& theme = Theme::current();
+        const RoundedShape tile{theme.bigRadius, 0, themeCorners()};
+        painter.drawRoundedRect(localRect(), tile, m_current ? m_color.resolve() : color(PasswordsColor::CategoryTile));
+        if (m_pressed)
+            painter.drawRoundedRect(localRect(), tile, color(ColorId::ItemPressed));
+        const double badge = metrics::tileBadge;
+        painter.drawRoundedRect({metrics::tilePadding, metrics::tilePadding, badge, badge}, {badge / 2},
+                                m_current ? theme.highlightedText : m_color.resolve());
+    }
+
+private:
+    ColorRecipe m_color;
     Icon* m_glyph;
+    Label* m_count;
     Label* m_label;
 };
 
-// The headings and lines, one under another.
+// A group or a tag: its glyph, its title indented by its depth, and its count.
+class SidebarRow : public SidebarPlace
+{
+public:
+    SidebarRow(Sidebar& sidebar, const SidebarItem& item)
+        : SidebarPlace(sidebar, item)
+        , m_depth(item.depth)
+    {
+        m_glyph = addChild<Icon>(item.icon, metrics::sidebarGlyph);
+        m_glyph->setName("sidebar:glyph:" + id);
+        m_label = addChild<Label>(shownTitle(item));
+        m_label->setName("sidebar:label:" + id);
+        m_label->setFontSize(metrics::sidebarFontSize);
+        m_label->setElide(Label::Elide::Right);
+        m_count = addChild<Label>(countText(item));
+        m_count->setName("sidebar:count:" + id);
+        m_count->setFontSize(metrics::sidebarFontSize - 1);
+        m_count->setFontFeatures({{"tnum", 1}});
+        m_count->setElide(Label::Elide::None);
+        m_count->setVisible(!m_count->text().empty());
+    }
+
+protected:
+    void layout() override
+    {
+        const double width = geometry().width;
+        const double height = geometry().height;
+        const double x = 8 + m_depth * metrics::sidebarIndent;
+        // In device pixels from the window's top: the glyph is drawn whole on
+        // them, centred in the row, and the capitals' middle meets its middle
+        // with the baseline on a pixel, as Disk Utility's rows do.
+        const double scale = scaleOf(this);
+        const double origin = mapToWindow({}).y * scale;
+        const double side = std::max(1.0, double(std::lround(metrics::sidebarGlyph * scale)));
+        const double glyphTop = std::round(origin + (height * scale - side) / 2);
+        const double glyphMiddle = glyphTop + side / 2;
+        const Color text = sidebarTextColor(this);
+        m_glyph->setColor(text.withAlpha(text.a / 255.0 * 0.8));
+        m_glyph->setGeometry({x, (glyphTop - origin) / scale, side / scale, side / scale});
+        double end = width - 8;
+        if (m_count->isVisible()) {
+            const SizeF count = m_count->sizeHint();
+            const double countWidth = std::ceil(count.width);
+            const double baseline = std::round(glyphMiddle + m_count->capHeight() * scale / 2);
+            m_count->setColor(ColorId::DisabledText);
+            m_count->setGeometry({end - countWidth, (baseline - origin) / scale - m_count->baselineOffset(),
+                                  countWidth, count.height});
+            end -= countWidth + Theme::current().smallSpacing;
+        }
+        const double textX = x + metrics::sidebarGlyph + Theme::current().smallSpacing + 2;
+        m_label->setColor(text);
+        const double baseline = std::round(glyphMiddle + m_label->capHeight() * scale / 2);
+        m_label->setGeometry({textX, (baseline - origin) / scale - m_label->baselineOffset(),
+                              std::max(0.0, end - textX), m_label->sizeHint().height});
+    }
+
+    void paint(Painter& painter) override
+    {
+        const Theme& theme = Theme::current();
+        const RoundedShape shape{theme.mediumRadius, 0, themeCorners()};
+        if (m_current)
+            painter.drawRoundedRect(localRect(), shape, color(PasswordsColor::SidebarItemCurrentWash));
+        if (m_pressed || m_current)
+            painter.drawRoundedRect(localRect(), shape,
+                                    m_pressed ? color(ColorId::ItemPressed) : color(PasswordsColor::SidebarItemCurrent));
+    }
+
+private:
+    int m_depth;
+    Icon* m_glyph;
+    Label* m_label;
+    Label* m_count;
+};
+
+// The tiles two to a row, then the headings and lines, one under another.
 class SidebarList : public View
 {
 public:
     double heightForWidth(double) const override
     {
         double height = metrics::sidebarPadding / 2;
-        for (const auto& child : children())
-            height += heightOf(child.get());
+        size_t tiles = 0;
+        for (const auto& child : children()) {
+            if (dynamic_cast<const SidebarTile*>(child.get()))
+                ++tiles;
+            else
+                height += heightOf(child.get());
+        }
+        const size_t tileRows = (tiles + 1) / 2;
+        if (tileRows > 0)
+            height += tileRows * (metrics::tileHeight + metrics::tileGap);
         return height + metrics::sidebarPadding;
     }
 
@@ -213,11 +354,26 @@ protected:
     {
         // The scroll view spans the column so its bar sits at the trailing
         // edge; the lines keep the column's padding.
+        const double scale = scaleOf(this);
         const double side = metrics::sidebarPadding;
         const double width = std::max(0.0, geometry().width - 2 * side);
+        const double tileWidth = std::max(0.0, snap((width - metrics::tileGap) / 2, scale));
         double y = metrics::sidebarPadding / 2;
+        size_t tile = 0;
         for (const auto& child : children()) {
             const double before = child->geometry().y;
+            if (dynamic_cast<SidebarTile*>(child.get())) {
+                const double x = tile % 2 == 0 ? side : side + width - tileWidth;
+                child->setGeometry({x, y, tileWidth, metrics::tileHeight});
+                if (tile % 2 == 1)
+                    y += metrics::tileHeight + metrics::tileGap;
+                ++tile;
+                continue;
+            }
+            if (tile % 2 == 1) {
+                y += metrics::tileHeight + metrics::tileGap;
+                ++tile;
+            }
             if (auto* heading = dynamic_cast<SidebarHeading*>(child.get())) {
                 heading->setGeometry({side, y, width, heading->height()});
             } else {
@@ -264,14 +420,18 @@ void Sidebar::setItems(std::vector<SidebarItem> items)
     }
     m_rows.clear();
 
+    bool firstHeading = true;
     for (const SidebarItem& item : m_items) {
         if (item.kind == SidebarItem::Kind::Section) {
-            m_list->addChild<SidebarHeading>(item, m_list->children().empty());
+            // Under the tiles, a heading keeps a line's gap above it.
+            m_list->addChild<SidebarHeading>(item, firstHeading);
+            firstHeading = false;
             continue;
         }
-        SidebarRow* row = m_list->addChild<SidebarRow>(*this, item);
-        row->setCurrent(item.id == m_current);
-        m_rows.push_back(row);
+        SidebarPlace* place = isCategory(item.kind) ? static_cast<SidebarPlace*>(m_list->addChild<SidebarTile>(*this, item))
+                                                    : m_list->addChild<SidebarRow>(*this, item);
+        place->setCurrent(item.id == m_current);
+        m_rows.push_back(place);
     }
     m_list->requestLayout();
     m_scroll->requestLayout();
@@ -281,7 +441,7 @@ void Sidebar::setItems(std::vector<SidebarItem> items)
 void Sidebar::setCurrent(const std::string& id)
 {
     m_current = id;
-    for (SidebarRow* row : m_rows)
+    for (SidebarPlace* row : m_rows)
         row->setCurrent(row->id == id);
 }
 
@@ -290,14 +450,14 @@ void Sidebar::retranslate()
     setItems(m_items);
 }
 
-void Sidebar::rowPressed(SidebarRow* row)
+void Sidebar::rowPressed(SidebarPlace* row)
 {
     select(row);
 }
 
 void Sidebar::selectByUser(const std::string& id)
 {
-    for (SidebarRow* row : m_rows) {
+    for (SidebarPlace* row : m_rows) {
         if (row->id == id) {
             select(row);
             return;
@@ -305,7 +465,7 @@ void Sidebar::selectByUser(const std::string& id)
     }
 }
 
-void Sidebar::select(SidebarRow* row)
+void Sidebar::select(SidebarPlace* row)
 {
     if (!row)
         return;
@@ -325,7 +485,7 @@ bool Sidebar::keyPress(const KeyEvent& event)
     if (m_rows.empty())
         return false;
     const auto current = std::find_if(m_rows.begin(), m_rows.end(),
-                                      [this](const SidebarRow* row) { return row->id == m_current; });
+                                      [this](const SidebarPlace* row) { return row->id == m_current; });
     const bool none = current == m_rows.end();
     switch (event.key) {
     case key::Up:

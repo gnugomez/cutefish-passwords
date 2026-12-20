@@ -11,6 +11,12 @@
 #include "ui/entryrows.h"
 #include "ui/quickaccess.h"
 
+#include "base/i18n.h"
+
+#include <algorithm>
+
+using cutefish::i18n::tr;
+
 namespace passwords::shell {
 
 QuickAccessController::QuickAccessController(ui::QuickAccess& quick, Services& services)
@@ -56,6 +62,10 @@ QuickAccessController::QuickAccessController(ui::QuickAccess& quick, Services& s
         if (onOpenApplication)
             onOpenApplication();
     }));
+    m_subscriptions.push_back(view.newEntryRequested.connect([this] {
+        if (onNewEntry)
+            onNewEntry();
+    }));
     m_subscriptions.push_back(view.closeRequested.connect([this] { m_quick.close(); }));
     m_subscriptions.push_back(view.unlockRequested.connect([this](std::string password) {
         app::Session& session = m_services.session;
@@ -99,18 +109,35 @@ void QuickAccessController::updateState()
 void QuickAccessController::updateRows(const std::string& query)
 {
     std::vector<ui::EntryRow> rows;
-    if (m_services.session.state() == app::State::Unlocked) {
-        const size_t limit = ui::QuickAccessView::maximumRows;
+    const size_t limit = ui::QuickAccessView::maximumRows;
+    if (m_services.session.state() == app::State::Unlocked && query.empty()) {
+        // Before a search, the newest entries first; ties keep title order.
+        const std::vector<const model::Entry*> entries = m_services.session.search(query);
+        std::vector<size_t> order(entries.size());
+        for (size_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+        const auto newest = order.begin() + std::ptrdiff_t(std::min(limit, order.size()));
+        std::partial_sort(order.begin(), newest, order.end(), [&entries](size_t a, size_t b) {
+            const model::Time first = entries[a]->times.creation;
+            const model::Time second = entries[b]->times.creation;
+            return first != second ? first > second : a < b;
+        });
+        for (auto index = order.begin(); index != newest; ++index)
+            rows.push_back(ui::entryRowFor(*entries[*index]));
+    } else if (m_services.session.state() == app::State::Unlocked) {
         for (const model::Entry* entry : m_services.session.search(query)) {
             rows.push_back(ui::entryRowFor(*entry));
             if (rows.size() == limit)
                 break;
         }
+    }
+    if (m_services.session.state() == app::State::Unlocked) {
         // The flag is worked out from the field alone; the session knows
         // whether the entry really gives a code.
         for (ui::EntryRow& row : rows)
             row.hasVerificationCode = row.hasVerificationCode && m_services.session.oneTimeCode(row.uuid).has_value();
     }
+    m_quick.view().setSectionTitle(query.empty() ? std::string(tr("Recently Created")) : std::string());
     m_quick.setRows(std::move(rows));
 }
 

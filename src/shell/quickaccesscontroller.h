@@ -36,6 +36,8 @@ public:
     // "Show in Passwords": the window, raised, with the entry selected.
     std::function<void(const model::Uuid&)> onShowEntry;
     std::function<void()> onOpenApplication;
+    // The popup's New Password: the window, with a new entry in its editor.
+    std::function<void()> onNewEntry;
 
 private:
     void updateState();

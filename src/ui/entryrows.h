@@ -7,6 +7,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace passwords::ui {
 
@@ -17,8 +18,15 @@ struct EntryRow
 
     model::Uuid uuid;
     std::string title;
-    // The user name, or the website's host when there is none.
+    // The user name, or the website's host when there is none; what is wrong
+    // with the password where the list shows security recommendations.
     std::string subtitle;
+    // The subtitle is a recommendation, shown in the destructive colour.
+    bool subtitleIsWarning = false;
+    // The website's host, empty for none: what sorting by website uses.
+    std::string website;
+    model::Time created = 0;
+    model::Time modified = 0;
     int iconId = 0;
     // What the quick access popup offers to copy besides the password.
     bool hasUserName = false;
@@ -26,6 +34,27 @@ struct EntryRow
 };
 
 EntryRow entryRowFor(const model::Entry& entry);
+
+// How the list orders its rows when it is not showing a search's results.
+struct SortOrder
+{
+    enum class Key {
+        Title,
+        Website,
+        DateCreated,
+        DateEdited,
+    };
+
+    bool operator==(const SortOrder&) const = default;
+
+    Key key = Key::Title;
+    bool ascending = true;
+};
+
+// Orders rows that come in title order, as an empty search lists them: ties
+// keep that order, rows without a website go last whatever the direction,
+// and Title only turns the order round when descending.
+void sortRows(std::vector<EntryRow>& rows, SortOrder order);
 
 // The host of a URL, without a user part, a port or a leading "www."; the
 // text itself, trimmed, when it does not look like a URL.
