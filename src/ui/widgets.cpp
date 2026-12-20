@@ -1,0 +1,260 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "ui/widgets.h"
+
+#include "ui/entryrows.h"
+#include "ui/style.h"
+
+#include "ui/color_provider.h"
+#include "ui/icon.h"
+#include "ui/label.h"
+#include "ui/painter.h"
+#include "ui/theme.h"
+
+#include <algorithm>
+#include <cmath>
+
+using namespace cutefish::ui;
+
+namespace passwords::ui {
+
+static constexpr Color kWhite = Color::rgb(0xFFFFFF);
+
+GlyphButton::GlyphButton(std::string glyph, double glyphSize)
+    : m_glyph(std::move(glyph))
+    , m_glyphSize(glyphSize)
+{
+    m_icon = addChild<Icon>(m_glyph, glyphSize);
+    m_icon->setColor(ColorId::Highlight);
+    m_overlay = addChild<Icon>(m_glyph, glyphSize);
+    m_overlay->setColor(kWhite);
+    m_overlay->setOpacity(0.5);
+    m_overlay->setVisible(false);
+}
+
+void GlyphButton::setGlyph(std::string glyph)
+{
+    if (glyph == m_glyph)
+        return;
+    m_glyph = std::move(glyph);
+    m_icon->setIconName(m_glyph);
+    m_overlay->setIconName(m_glyph);
+}
+
+void GlyphButton::setColor(std::optional<ColorRecipe> color)
+{
+    m_icon->setColor(std::move(color));
+}
+
+SizeF GlyphButton::sizeHint() const
+{
+    return {metrics::glyphButton, metrics::glyphButton};
+}
+
+void GlyphButton::layout()
+{
+    const double scale = scaleOf(this);
+    const double x = snap((geometry().width - m_glyphSize) / 2, scale);
+    const double y = snap((geometry().height - m_glyphSize) / 2, scale);
+    m_icon->setGeometry({x, y, m_glyphSize, m_glyphSize});
+    m_overlay->setGeometry({x, y, m_glyphSize, m_glyphSize});
+}
+
+void GlyphButton::enabledChanged()
+{
+    m_icon->setOpacity(isEnabled() ? 1 : 0.35);
+}
+
+void GlyphButton::pointerPress(const PointerEvent& event)
+{
+    if (event.button != MouseButton::Left)
+        return;
+    m_pressed = true;
+    m_overlay->setVisible(true);
+}
+
+void GlyphButton::pointerMove(const PointerEvent& event)
+{
+    if (m_pressed)
+        m_overlay->setVisible(localRect().contains(event.position));
+}
+
+void GlyphButton::pointerRelease(const PointerEvent& event)
+{
+    if (!m_pressed)
+        return;
+    m_pressed = false;
+    m_overlay->setVisible(false);
+    if (localRect().contains(event.position) && onClicked)
+        onClicked();
+}
+
+LinkLabel::LinkLabel(std::string text)
+{
+    m_label = addChild<Label>(std::move(text));
+    m_label->setColor(ColorId::Highlight);
+}
+
+void LinkLabel::setText(std::string text)
+{
+    m_label->setText(std::move(text));
+    requestLayout();
+}
+
+SizeF LinkLabel::sizeHint() const
+{
+    return m_label->sizeHint();
+}
+
+void LinkLabel::layout()
+{
+    m_label->setGeometry(localRect());
+}
+
+void LinkLabel::pointerPress(const PointerEvent& event)
+{
+    if (event.button != MouseButton::Left)
+        return;
+    m_pressed = true;
+    m_label->setOpacity(0.6);
+}
+
+void LinkLabel::pointerRelease(const PointerEvent& event)
+{
+    if (!m_pressed)
+        return;
+    m_pressed = false;
+    m_label->setOpacity(1);
+    if (localRect().contains(event.position) && onClicked)
+        onClicked();
+}
+
+Card::Card()
+{
+    setSpacing(0);
+    setLayoutHints(fillingWidth());
+}
+
+void Card::paint(Painter& painter)
+{
+    const Theme& theme = Theme::current();
+    painter.drawRoundedRect(localRect(), {theme.bigRadius, 0, themeCorners()}, theme.secondBackground);
+}
+
+SectionLabel::SectionLabel(std::string text)
+{
+    m_label = addChild<Label>(std::move(text));
+    m_label->setWeight(500);
+    m_label->setColor(PasswordsColor::TitleText);
+    setLayoutHints(fillingWidth());
+}
+
+SizeF SectionLabel::sizeHint() const
+{
+    const SizeF label = m_label->sizeHint();
+    return {label.width + 2 * metrics::cardHorizontalPadding, label.height};
+}
+
+double SectionLabel::heightForWidth(double) const
+{
+    return m_label->sizeHint().height;
+}
+
+void SectionLabel::layout()
+{
+    m_label->setGeometry({metrics::cardHorizontalPadding, 0,
+                          std::max(0.0, geometry().width - 2 * metrics::cardHorizontalPadding),
+                          m_label->sizeHint().height});
+}
+
+EmptyState::EmptyState()
+{
+    m_title = addChild<Label>();
+    m_title->setWeight(600);
+    m_title->setFontSize(metrics::titleSize);
+    m_title->setTextAlignment(Label::TextAlignment::Center);
+    m_title->setColor(ColorId::DisabledText);
+    m_note = addChild<Label>();
+    m_note->setTextAlignment(Label::TextAlignment::Center);
+    m_note->setWrap(true);
+    m_note->setColor(ColorId::DisabledText);
+}
+
+void EmptyState::setTexts(std::string title, std::string note)
+{
+    m_title->setText(std::move(title));
+    m_note->setText(std::move(note));
+    m_note->setVisible(!m_note->text().empty());
+    requestLayout();
+}
+
+void EmptyState::setTopInset(double inset)
+{
+    m_topInset = inset;
+    requestLayout();
+}
+
+void EmptyState::layout()
+{
+    const double scale = scaleOf(this);
+    const double width = geometry().width;
+    const double inner = std::max(0.0, std::min(width - 2 * metrics::pagePadding, 280.0));
+    const double titleHeight = m_title->heightForWidth(inner);
+    const double gap = m_note->isVisible() ? 4 : 0;
+    const double noteHeight = m_note->isVisible() ? m_note->heightForWidth(inner) : 0;
+    const double room = std::max(0.0, geometry().height - m_topInset);
+    double y = m_topInset + snap((room - titleHeight - gap - noteHeight) / 2, scale);
+    const double left = snap((width - inner) / 2, scale);
+    m_title->setGeometry({left, y, inner, titleHeight});
+    y += titleHeight + gap;
+    m_note->setGeometry({left, y, inner, noteHeight});
+}
+
+LetterTile::LetterTile(double size)
+    : m_size(size)
+{
+    m_letter = addChild<Label>();
+    m_letter->setWeight(600);
+    m_letter->setElide(Label::Elide::None);
+    m_letter->setTextAlignment(Label::TextAlignment::Center);
+    m_letter->setFontSize(size >= metrics::detailTile ? metrics::welcomeTitleSize : 0);
+}
+
+void LetterTile::setText(const std::string& title)
+{
+    const std::string letter = monogram(title);
+    if (letter == m_letter->text())
+        return;
+    m_letter->setText(letter);
+    requestLayout();
+}
+
+void LetterTile::setSelected(bool selected)
+{
+    if (selected == m_selected)
+        return;
+    m_selected = selected;
+    requestLayout();
+    requestPaint();
+}
+
+void LetterTile::layout()
+{
+    const double scale = scaleOf(this);
+    m_letter->setColor(m_selected ? ColorRecipe(ColorId::HighlightedText) : ColorRecipe(PasswordsColor::TileText));
+    // The capitals' middle on the tile's middle, the baseline on a device pixel.
+    const double height = m_letter->sizeHint().height;
+    const double baseline = snap(geometry().height / 2 + m_letter->capHeight() / 2, scale);
+    m_letter->setGeometry({0, baseline - m_letter->baselineOffset(), geometry().width, height});
+}
+
+void LetterTile::paint(Painter& painter)
+{
+    const Theme& theme = Theme::current();
+    const double radius = m_size >= metrics::detailTile ? theme.bigRadius : theme.smallRadius;
+    painter.drawRoundedRect(localRect(), {radius, 0, themeCorners()},
+                            color(m_selected ? PasswordsColor::SelectedTile : PasswordsColor::Tile));
+}
+
+} // namespace passwords::ui

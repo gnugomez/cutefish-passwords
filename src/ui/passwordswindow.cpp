@@ -1,0 +1,452 @@
+// SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "ui/passwordswindow.h"
+
+#include "ui/browserview.h"
+#include "ui/entrydetail.h"
+#include "ui/entrylist.h"
+#include "ui/sidebar.h"
+#include "ui/style.h"
+#include "ui/unlockview.h"
+#include "ui/welcomeview.h"
+
+#include "base/i18n.h"
+#include "ui/about_dialog.h"
+#include "ui/application.h"
+#include "ui/color_provider.h"
+#include "ui/header_button.h"
+#include "ui/header_button_group.h"
+#include "ui/keys.h"
+#include "ui/menu.h"
+#include "ui/search_field.h"
+#include "ui/theme.h"
+#include "ui/toast.h"
+#include "ui/window_controls.h"
+#include "ui/window_header.h"
+
+#include <algorithm>
+#include <cmath>
+
+using namespace cutefish::ui;
+using cutefish::i18n::tr;
+
+namespace passwords::ui {
+
+// The header's tools over the window buttons' line: the search field over the
+// entry list, New Entry and the main menu's button at the end. It lies in a
+// WindowHeader, under its buttons.
+class PasswordsWindow::HeaderBar : public View
+{
+public:
+    explicit HeaderBar(BrowserView* browser)
+        : m_browser(browser)
+    {
+        search = addChild<SearchField>();
+        search->setName("header:search");
+        // Settings' search field: its glyphs 8 from the ends and 4 from the text.
+        search->setIconMetrics(8, 4, 4);
+        addPlate = addChild<HeaderButtonGroup>();
+        add = addPlate->addButton("add");
+        add->setName("header:add");
+        menuPlate = addChild<HeaderButtonGroup>();
+        menu = menuPlate->addButton("main-menu");
+        menu->setName("header:menu");
+    }
+
+    void setBrowsing(bool browsing)
+    {
+        m_browsing = browsing;
+        search->setVisible(browsing);
+        addPlate->setVisible(browsing);
+        requestLayout();
+    }
+
+    SearchField* search;
+    HeaderButtonGroup* addPlate;
+    HeaderButton* add;
+    HeaderButtonGroup* menuPlate;
+    HeaderButton* menu;
+
+    // Up and Down in the search field, which move the list's selection.
+    std::function<void(int rows)> onStep;
+    std::function<void()> onLeaveSearch;
+
+protected:
+    bool keyPress(const KeyEvent& event) override
+    {
+        if (!search->hasFocus() || (event.modifiers & (ControlModifier | AltModifier | SuperModifier)))
+            return false;
+        switch (event.key) {
+        case key::Down:
+        case key::Up:
+            if (onStep)
+                onStep(event.key == key::Down ? 1 : -1);
+            return true;
+        case key::Escape:
+            if (!search->text().empty())
+                search->setText({});
+            else if (onLeaveSearch)
+                onLeaveSearch();
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    void layout() override
+    {
+        const auto* header = static_cast<const WindowHeader*>(parent());
+        const double scale = scaleOf(this);
+        const double width = geometry().width;
+        // Centred on the window buttons, and as far from the end as from the top.
+        const double centre = header->buttonsTop() + window_controls::kButton / 2;
+        const double plate = HeaderButtonGroup::kSegment;
+        const double plateTop = snap(centre - plate / 2, scale);
+        double right = width - plateTop;
+        const SizeF menuSize = menuPlate->sizeHint();
+        right -= menuSize.width;
+        menuPlate->setGeometry({snap(right, scale), plateTop, menuSize.width, plate});
+        if (addPlate->isVisible()) {
+            const SizeF addSize = addPlate->sizeHint();
+            right -= metrics::plateGap + addSize.width;
+            addPlate->setGeometry({snap(right, scale), plateTop, addSize.width, plate});
+        }
+        if (m_browsing) {
+            const double left = m_browser->sidebarEdge() + metrics::listMargin;
+            const double fieldWidth = std::max(0.0, m_browser->listEdge() - metrics::listMargin - left);
+            search->setGeometry({left, snap(centre - metrics::searchHeight / 2, scale), fieldWidth,
+                                 metrics::searchHeight});
+        }
+    }
+
+private:
+    BrowserView* m_browser;
+    bool m_browsing = false;
+};
+
+class PasswordsWindow::Root : public View
+{
+public:
+    Root()
+    {
+        welcome = addChild<WelcomeView>();
+        unlock = addChild<UnlockView>();
+        browser = addChild<BrowserView>();
+        header = addChild<WindowHeader>(metrics::headerHeight);
+        header->setName("header");
+        header->setContentUnderButtons(true);
+        bar = header->setContent<HeaderBar>(browser);
+        browser->onColumnsMoved = [this] { bar->requestLayout(); };
+    }
+
+    bool acceptsPointer() const override { return false; }
+    bool acceptsFocus() const override { return true; }
+
+    WelcomeView* welcome;
+    UnlockView* unlock;
+    BrowserView* browser;
+    WindowHeader* header;
+    HeaderBar* bar;
+    std::function<void()> onLayout;
+
+protected:
+    void layout() override
+    {
+        const RectF rect = localRect();
+        welcome->setGeometry(rect);
+        unlock->setGeometry(rect);
+        browser->setGeometry(rect);
+        header->setGeometry({0, 0, rect.width, metrics::headerHeight});
+        bar->requestLayout();
+        if (onLayout)
+            onLayout();
+    }
+};
+
+PasswordsWindow::PasswordsWindow()
+    : PasswordsWindow(Options{})
+{
+}
+
+PasswordsWindow::PasswordsWindow(Options options)
+{
+    registerGlyphs();
+    m_window.resize({metrics::windowWidth, metrics::windowHeight});
+    m_window.setMinimumSize({metrics::windowMinimumWidth, metrics::windowMinimumHeight});
+    if (options.restoresSize)
+        m_window.setRestoresSize("Main");
+    auto root = std::make_unique<Root>();
+    m_root = root.get();
+    m_window.setContentView(std::move(root));
+    m_toast = std::make_unique<Toast>(&m_window);
+
+    m_root->onLayout = [this] { updateBackground(); };
+    m_window.onActiveChanged = [this] {
+        updateBackground();
+        // Views colour their text by it as they lay out.
+        m_window.requestLayout();
+        m_root->requestPaint();
+    };
+    m_window.onStatesChanged = [this] {
+        updateBackground();
+        m_root->requestLayout();
+    };
+    m_themeChanged = Theme::changed().connect([this] { updateBackground(); });
+
+    HeaderBar* bar = m_root->bar;
+    bar->search->onTextChanged = [this] {
+        if (!m_settingSearch)
+            searchTextChanged.emit(m_root->bar->search->text());
+    };
+    bar->onStep = [this](int rows) { entryList().moveSelection(rows); };
+    bar->onLeaveSearch = [this] { entryList().setFocus(FocusReason::Keyboard); };
+    bar->add->onClicked = [this] { newEntryRequested.emit(); };
+    bar->menu->onClicked = [this] { openHeaderMenu(); };
+
+    bindShortcuts();
+    retranslate();
+    m_languageChanged = Application::instance()->languageChanged.connect([this] { retranslate(); });
+    showContent(Content::Welcome);
+}
+
+PasswordsWindow::~PasswordsWindow() = default;
+
+WelcomeView& PasswordsWindow::welcomeView() const
+{
+    return *m_root->welcome;
+}
+
+UnlockView& PasswordsWindow::unlockView() const
+{
+    return *m_root->unlock;
+}
+
+BrowserView& PasswordsWindow::browserView() const
+{
+    return *m_root->browser;
+}
+
+Sidebar& PasswordsWindow::sidebar() const
+{
+    return m_root->browser->sidebar();
+}
+
+EntryList& PasswordsWindow::entryList() const
+{
+    return m_root->browser->entryList();
+}
+
+EntryDetail& PasswordsWindow::entryDetail() const
+{
+    return m_root->browser->entryDetail();
+}
+
+void PasswordsWindow::showContent(Content content)
+{
+    m_content = content;
+    m_root->welcome->setVisible(content == Content::Welcome);
+    m_root->unlock->setVisible(content == Content::Unlock);
+    m_root->browser->setVisible(content == Content::Browser);
+    m_root->bar->setBrowsing(content == Content::Browser);
+    switch (content) {
+    case Content::Welcome:
+        m_root->setFocus();
+        break;
+    case Content::Unlock:
+        m_root->unlock->focusPassword();
+        break;
+    case Content::Browser:
+        entryList().setFocus();
+        break;
+    }
+    m_root->requestLayout();
+}
+
+const std::string& PasswordsWindow::searchText() const
+{
+    return m_root->bar->search->text();
+}
+
+void PasswordsWindow::setSearchText(std::string text)
+{
+    m_settingSearch = true;
+    m_root->bar->search->setText(std::move(text));
+    m_settingSearch = false;
+}
+
+void PasswordsWindow::focusSearch()
+{
+    if (m_content != Content::Browser)
+        return;
+    m_root->bar->search->setFocus(FocusReason::Keyboard);
+    m_root->bar->search->selectAll();
+}
+
+void PasswordsWindow::copyField(const std::string& key)
+{
+    if (m_content != Content::Browser)
+        return;
+    const auto& entry = entryDetail().entry();
+    if (!entry)
+        return;
+    for (const EntryDetailData::Field& field : entry->fields) {
+        if (field.key == key) {
+            entryDetail().copyRequested.emit(key);
+            return;
+        }
+    }
+}
+
+void PasswordsWindow::copyVerificationCode()
+{
+    if (m_content != Content::Browser)
+        return;
+    const auto& entry = entryDetail().entry();
+    if (entry && entry->hasVerificationCode)
+        entryDetail().copyVerificationCodeRequested.emit();
+}
+
+void PasswordsWindow::bindShortcuts()
+{
+    const auto browsing = [this] { return m_content == Content::Browser; };
+    m_window.addShortcut(ControlModifier, key::letter('f'), [this] { focusSearch(); });
+    m_window.addShortcut(ControlModifier, key::letter('n'), [this, browsing] {
+        if (browsing())
+            newEntryRequested.emit();
+    });
+    m_window.addShortcut(ControlModifier, key::letter('l'), [this, browsing] {
+        if (browsing())
+            lockRequested.emit();
+    });
+    // Copy goes to the window only while no text field claims it.
+    m_window.addShortcut(ControlModifier, key::letter('b'), [this] { copyField(std::string(model::fields::UserName)); });
+    m_window.addShortcut(ControlModifier, key::letter('c'), [this] { copyField(std::string(model::fields::Password)); });
+    m_window.addShortcut(ControlModifier, key::letter('t'), [this] { copyVerificationCode(); });
+    m_window.addShortcut(ControlModifier, ',', [this] { preferencesRequested.emit(); });
+    m_window.addShortcut(ControlModifier, key::letter('q'), [] { Application::instance()->quit(); });
+}
+
+void PasswordsWindow::buildMainMenu()
+{
+    m_window.setMainMenu(nullptr);
+    m_mainMenu = std::make_unique<Menu>();
+    const uint32_t ctrl = ControlModifier;
+    const auto browsing = [this] { return m_content == Content::Browser; };
+
+    Menu* application = m_mainMenu->addSubmenu(tr("Passwords"));
+    application->setRole(MenuRole::Application);
+    application->addItem(tr("About Passwords"), [this] { openAbout(); });
+    application->addSeparator();
+    const size_t preferences = application->addItem(tr("Preferences…"), [this] { preferencesRequested.emit(); });
+    application->setItemKeyEquivalent(preferences, ",", ctrl);
+    application->addSeparator();
+    application->addItem(tr("Hide Passwords"), [this] { m_window.hideApplication(); });
+    application->addSeparator();
+    const size_t quit = application->addItem(tr("Quit Passwords"), [] { Application::instance()->quit(); });
+    application->setItemKeyEquivalent(quit, "q", ctrl);
+
+    Menu* file = m_mainMenu->addSubmenu(tr("File"));
+    const size_t newEntry = file->addItem(tr("New Entry"), [this] { newEntryRequested.emit(); });
+    file->setItemKeyEquivalent(newEntry, "n", ctrl);
+    file->addSeparator();
+    const size_t lock = file->addItem(tr("Lock"), [this] { lockRequested.emit(); });
+    file->setItemKeyEquivalent(lock, "l", ctrl);
+    file->onAboutToShow = [file, newEntry, lock, browsing] {
+        file->setItemEnabled(newEntry, browsing());
+        file->setItemEnabled(lock, browsing());
+    };
+
+    Menu* edit = m_mainMenu->addSubmenu(tr("Edit"));
+    const size_t userName = edit->addItem(tr("Copy User Name"),
+                                          [this] { copyField(std::string(model::fields::UserName)); });
+    edit->setItemKeyEquivalent(userName, "b", ctrl);
+    const size_t password = edit->addItem(tr("Copy Password"),
+                                          [this] { copyField(std::string(model::fields::Password)); });
+    edit->setItemKeyEquivalent(password, "c", ctrl);
+    const size_t code = edit->addItem(tr("Copy Verification Code"), [this] { copyVerificationCode(); });
+    edit->setItemKeyEquivalent(code, "t", ctrl);
+    edit->addSeparator();
+    const size_t find = edit->addItem(tr("Find"), [this] { focusSearch(); });
+    edit->setItemKeyEquivalent(find, "f", ctrl);
+    edit->onAboutToShow = [this, edit, userName, password, code, find, browsing] {
+        const auto& entry = entryDetail().entry();
+        const auto has = [&entry](std::string_view key) {
+            if (!entry)
+                return false;
+            return std::any_of(entry->fields.begin(), entry->fields.end(),
+                               [key](const EntryDetailData::Field& field) { return field.key == key; });
+        };
+        edit->setItemEnabled(userName, browsing() && has(model::fields::UserName));
+        edit->setItemEnabled(password, browsing() && has(model::fields::Password));
+        edit->setItemEnabled(code, browsing() && entry && entry->hasVerificationCode);
+        edit->setItemEnabled(find, browsing());
+    };
+
+    Menu* windowMenu = m_mainMenu->addSubmenu(tr("Window"));
+    windowMenu->setRole(MenuRole::Windows);
+    windowMenu->addItem(tr("Minimize"), [this] { m_window.minimize(); });
+    windowMenu->addItem(tr("Zoom"), [this] { m_window.setMaximized(!m_window.states().maximized); });
+
+    m_window.setMainMenu(m_mainMenu.get());
+}
+
+void PasswordsWindow::openHeaderMenu()
+{
+    m_headerMenu = std::make_unique<Menu>();
+    const bool browsing = m_content == Content::Browser;
+    const size_t newEntry = m_headerMenu->addItem(tr("New Entry"), [this] { newEntryRequested.emit(); });
+    m_headerMenu->setItemKeyEquivalent(newEntry, "n", ControlModifier);
+    m_headerMenu->setItemEnabled(newEntry, browsing);
+    const size_t lock = m_headerMenu->addItem(tr("Lock"), [this] { lockRequested.emit(); });
+    m_headerMenu->setItemKeyEquivalent(lock, "l", ControlModifier);
+    m_headerMenu->setItemEnabled(lock, browsing);
+    m_headerMenu->addSeparator();
+    const size_t preferences = m_headerMenu->addItem(tr("Preferences…"), [this] { preferencesRequested.emit(); });
+    m_headerMenu->setItemKeyEquivalent(preferences, ",", ControlModifier);
+    m_headerMenu->addItem(tr("About Passwords"), [this] { openAbout(); });
+    HeaderButton* button = m_root->bar->menu;
+    button->setChecked(true);
+    m_headerMenu->onClosed = [button] { button->setChecked(false); };
+    m_headerMenu->popupFor(m_root->bar->menuPlate);
+}
+
+void PasswordsWindow::openAbout()
+{
+    if (!m_about) {
+        m_about = std::make_unique<AboutDialog>(&m_window);
+        m_about->setName(tr("Passwords"));
+        m_about->setDescription(tr("Keeps your passwords in an encrypted file that belongs to you."));
+        m_about->setIconSource("cutefish-passwords");
+    }
+    m_about->show();
+}
+
+// The menus and an open About dialog are made again in the new language.
+void PasswordsWindow::retranslate()
+{
+    m_window.setTitle(tr("Passwords"));
+    m_root->bar->search->setPlaceholder(tr("Search"));
+    m_root->bar->add->setToolTip(tr("New Entry"));
+    m_root->bar->menu->setToolTip(tr("Menu"));
+    m_root->welcome->retranslate();
+    m_root->unlock->retranslate();
+    sidebar().retranslate();
+    entryList().retranslate();
+    entryDetail().retranslate();
+    buildMainMenu();
+    const bool about = m_about && m_about->isShown();
+    m_about.reset();
+    if (about)
+        openAbout();
+}
+
+void PasswordsWindow::updateBackground()
+{
+    m_window.setBackgroundColor(
+        color(m_window.isActive() ? ColorId::TranslucentWindowBackground : ColorId::TranslucentWindowBackgroundInactive));
+    const SizeF size = m_window.size();
+    m_window.setBackgroundBlur({0, 0, size.width, size.height}, Theme::current().windowRadius);
+}
+
+} // namespace passwords::ui
