@@ -92,7 +92,10 @@ protected:
 
 TEST_F(ImporterTest, ImportsEveryContentTypeAndALockedCollection)
 {
-    startProvider(sample());
+    std::vector<FakeProvider::Collection> collections = sample();
+    collections[0].items[0].created = 1'600'000'000;
+    collections[0].items[0].modified = 1'650'000'000;
+    startProvider(collections);
     const ImportReport report = import();
     EXPECT_TRUE(report.error.empty()) << report.error;
     EXPECT_EQ(report.imported, 4u);
@@ -104,6 +107,8 @@ TEST_F(ImporterTest, ImportsEveryContentTypeAndALockedCollection)
     EXPECT_EQ(mail->value(model::fields::Password), "hunter2");
     EXPECT_EQ(mail->value("user"), "alice");
     EXPECT_EQ(mail->value("xdg:schema"), "org.example.Mail");
+    EXPECT_EQ(mail->times.creation, 1'600'000'000);
+    EXPECT_EQ(mail->times.lastModification, 1'650'000'000);
     ASSERT_EQ(mail->customData.size(), 1u);
     EXPECT_EQ(mail->customData[0].key, ImportSourceKey);
     EXPECT_EQ(mail->customData[0].value, "/org/freedesktop/secrets/collection/login");
@@ -144,7 +149,10 @@ TEST_F(ImporterTest, NewerSourceWinsAndNewerHereIsKept)
     // The source changed after the import.
     provider->collection("login").items[0].secret = "changed there";
     provider->collection("login").items[0].modified = uint64_t(store.now + 100);
-    // The source changed, but the entry here is newer.
+    // The source changed, but the entry here changed after it.
+    model::Entry edited = *entryTitled("Storage key");
+    edited.setValue(model::fields::Password, "changed here", true);
+    ASSERT_TRUE(store.updateEntry(edited.uuid, edited));
     provider->collection("login").items[1].secret = "older change";
     provider->collection("login").items[1].modified = uint64_t(store.now - 100);
     provider->refresh();
@@ -154,7 +162,8 @@ TEST_F(ImporterTest, NewerSourceWinsAndNewerHereIsKept)
     EXPECT_EQ(report.updated, 1u);
     EXPECT_EQ(report.unchanged, 3u);
     EXPECT_EQ(entryTitled("Mail")->value(model::fields::Password), "changed there");
-    EXPECT_EQ(entryTitled("Storage key")->value(model::fields::Password), "k\xc3\xa9y");
+    EXPECT_EQ(entryTitled("Mail")->times.lastModification, store.now + 90);
+    EXPECT_EQ(entryTitled("Storage key")->value(model::fields::Password), "changed here");
 }
 
 TEST_F(ImporterTest, MatchesWhatAProgramStoredHereBeforeTheImport)

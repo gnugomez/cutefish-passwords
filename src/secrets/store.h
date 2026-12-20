@@ -66,6 +66,11 @@ public:
     // group, which is made if it is missing.
     virtual std::optional<model::Uuid> addEntry(model::Entry draft) = 0;
     virtual bool updateEntry(const model::Uuid& uuid, const model::Entry& edited) = 0;
+    // The same for an item imported from another provider: the entry
+    // keeps the times the source recorded (app::Session::addImportedEntry).
+    virtual std::optional<model::Uuid> addImportedEntry(model::Entry draft, model::Time created,
+                                                        model::Time modified) = 0;
+    virtual bool updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified) = 0;
     // Into the recycle bin when the database has one.
     virtual bool removeEntry(const model::Uuid& uuid) = 0;
     virtual bool setCollectionLabel(const std::string& label) = 0;

@@ -16,6 +16,7 @@ static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
 static constexpr const char* kBrowserIntegration = "Browser/enabled";
+static constexpr const char* kKeyring = "Keyring/enabled";
 static constexpr const char* kBrowserManifests = "Browser/manifests";
 static constexpr const char* kWriteInPlace = "Files/writeInPlace";
 static constexpr const char* kBackupsEnabled = "Files/backups";
@@ -171,6 +172,16 @@ bool Preferences::browserIntegration() const
 void Preferences::setBrowserIntegration(bool enabled)
 {
     storeBool(kBrowserIntegration, enabled);
+}
+
+bool Preferences::keyring() const
+{
+    return m_settings.boolValue(kKeyring, false);
+}
+
+void Preferences::setKeyring(bool enabled)
+{
+    storeBool(kKeyring, enabled);
 }
 
 std::vector<std::string> Preferences::browserManifests() const

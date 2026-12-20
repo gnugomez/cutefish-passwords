@@ -87,6 +87,34 @@ TEST(EditingTest, AddEntry)
     EXPECT_EQ(addEntry(database, test::uuidOf(77), makeEntry("x"), 2000), std::nullopt);
 }
 
+TEST(EditingTest, AddEntryWithTimesKeepsTheSourcesTimes)
+{
+    model::Database database = createDatabase("db", 1000);
+    const std::optional<model::Uuid> uuid =
+        addEntryWithTimes(database, database.root.uuid, makeEntry("Imported"), 1200, 1500, 2000);
+    ASSERT_TRUE(uuid);
+    const model::Entry& added = *findEntry(database, *uuid).item;
+    EXPECT_EQ(added.times.creation, 1200);
+    EXPECT_EQ(added.times.lastModification, 1500);
+    EXPECT_EQ(added.times.lastAccess, 1500);
+    EXPECT_EQ(added.times.locationChanged, 2000);
+    EXPECT_TRUE(added.history.empty());
+
+    // Unknown, in the future, or created after modified.
+    const model::Entry& unknown = *findEntry(database, *addEntryWithTimes(database, database.root.uuid,
+                                                                          makeEntry("a"), 0, 0, 2000)).item;
+    EXPECT_EQ(unknown.times.creation, 2000);
+    EXPECT_EQ(unknown.times.lastModification, 2000);
+    const model::Entry& future = *findEntry(database, *addEntryWithTimes(database, database.root.uuid,
+                                                                         makeEntry("b"), 1100, 9000, 2000)).item;
+    EXPECT_EQ(future.times.creation, 1100);
+    EXPECT_EQ(future.times.lastModification, 2000);
+    const model::Entry& reversed = *findEntry(database, *addEntryWithTimes(database, database.root.uuid,
+                                                                           makeEntry("c"), 1800, 1300, 2000)).item;
+    EXPECT_EQ(reversed.times.creation, 1300);
+    EXPECT_EQ(reversed.times.lastModification, 1300);
+}
+
 TEST(EditingTest, UpdateEntryKeepsHistory)
 {
     model::Database database = createDatabase("db", 1000);

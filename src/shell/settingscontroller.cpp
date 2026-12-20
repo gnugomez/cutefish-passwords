@@ -4,9 +4,11 @@
 #include "shell/settingscontroller.h"
 
 #include "shell/browserintegration.h"
+#include "shell/keyring.h"
 #include "shell/services.h"
 #include "shell/texts.h"
 
+#include "app/clipboard_guard.h"
 #include "app/preferences.h"
 #include "app/session.h"
 #include "ui/dialog_window.h"
@@ -56,6 +58,8 @@ void applyPreferencesData(const ui::PreferencesData& data, app::Preferences& pre
         preferences.setBackupsToKeep(data.backupsToKeep);
     if (data.browsersAvailable && data.browserIntegration != preferences.browserIntegration())
         preferences.setBrowserIntegration(data.browserIntegration);
+    if (data.keyringAvailable && data.keyring.enabled != preferences.keyring())
+        preferences.setKeyring(data.keyring.enabled);
 }
 
 // The folder lies in the database's folder or below it: whatever syncs
@@ -116,6 +120,83 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
     }));
     if (m_context.browsers)
         m_subscriptions.push_back(m_context.browsers->changed.connect([this] { refresh(); }));
+    if (m_context.keyring)
+        m_subscriptions.push_back(m_context.keyring->changed.connect([this] {
+            if (m_dialog->window())
+                refresh();
+        }));
+    m_subscriptions.push_back(m_dialog->keyringAction.connect(
+        [this](ui::KeyringAction action, std::string text) { keyringRequested(action, text); }));
+}
+
+void SettingsController::keyringRequested(ui::KeyringAction action, const std::string& text)
+{
+    Keyring* keyring = m_context.keyring;
+    if (!keyring)
+        return;
+    switch (action) {
+    case ui::KeyringAction::Import:
+        if (!keyring->startImport())
+            m_window.toast().show(tr("The import can’t start now."));
+        break;
+    case ui::KeyringAction::CancelImport:
+        keyring->cancelImport();
+        break;
+    case ui::KeyringAction::Copy:
+        m_services.clipboard.copyPlain(text);
+        m_window.toast().show(tr("Copied"));
+        break;
+    }
+    refresh();
+}
+
+ui::KeyringData keyringData(const Keyring& keyring, const app::Preferences& preferences, bool unlocked)
+{
+    ui::KeyringData data;
+    data.enabled = preferences.keyring();
+    data.group = keyring.groupName();
+    data.databaseUnlocked = unlocked;
+    const KeyringStatus& status = keyring.status();
+    switch (status.state) {
+    case KeyringStatus::State::Off:
+        data.status = ui::KeyringData::Status::Off;
+        break;
+    case KeyringStatus::State::Serving:
+        data.status = ui::KeyringData::Status::Serving;
+        break;
+    case KeyringStatus::State::Taken:
+        data.status = ui::KeyringData::Status::Taken;
+        data.owner = baseName(status.provider.executable);
+        break;
+    case KeyringStatus::State::Failed:
+        data.status = ui::KeyringData::Status::Failed;
+        data.error = status.error;
+        break;
+    }
+    data.activationFileTaken = status.activationFileTaken;
+    data.importing = keyring.isImporting();
+    if (const std::optional<secrets::ImportProgress>& progress = keyring.importProgress()) {
+        data.importCollection = progress->collection;
+        data.importItem = progress->itemIndex;
+        data.importItems = progress->itemCount;
+    }
+    if (const std::optional<secrets::ImportReport>& report = keyring.lastImport()) {
+        data.hasReport = true;
+        data.report.imported = report->imported;
+        data.report.updated = report->updated;
+        data.report.unchanged = report->unchanged;
+        data.report.failed = report->failed;
+        data.report.error = report->error;
+        for (const secrets::ImportFailure& failure : report->failures)
+            data.report.failures.push_back({failure.collection, failure.label, failure.reason});
+    }
+    if (status.state == KeyringStatus::State::Taken) {
+        const HandOverSteps steps = keyring.handOverSteps();
+        data.handOverCommands = steps.commands;
+        data.backCommands = steps.backCommands;
+        data.loginLines = keyring.loginStartLines();
+    }
+    return data;
 }
 
 SettingsController::~SettingsController() = default;
@@ -133,6 +214,10 @@ ui::PreferencesData SettingsController::currentData() const
     data.databaseUnlocked = session.state() == app::State::Unlocked;
     if (const std::optional<hardware::KeySlot> key = session.hardwareKey())
         data.hardwareKey = hardwareKeyName(*key);
+    if (m_context.keyring && m_context.keyring->isAvailable()) {
+        data.keyringAvailable = true;
+        data.keyring = keyringData(*m_context.keyring, m_services.preferences, data.databaseUnlocked);
+    }
     BrowserIntegration* browsers = m_context.browsers;
     if (!browsers || !browsers->isAvailable())
         return data;

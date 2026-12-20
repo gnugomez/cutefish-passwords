@@ -37,6 +37,19 @@ inline constexpr const char* ItemLabelProperty = "org.freedesktop.Secret.Item.La
 inline constexpr const char* ItemAttributesProperty = "org.freedesktop.Secret.Item.Attributes";
 inline constexpr const char* CollectionLabelProperty = "org.freedesktop.Secret.Collection.Label";
 
+// The desktop portal's secret backend (org.freedesktop.impl.portal.Secret):
+// served on the same connection, which the portal finds by the name above.
+inline constexpr const char* PortalPath = "/org/freedesktop/portal/desktop";
+inline constexpr const char* PortalSecretInterface = "org.freedesktop.impl.portal.Secret";
+inline constexpr const char* PortalRequestInterface = "org.freedesktop.impl.portal.Request";
+inline constexpr const char* PortalRequestPrefix = "/org/freedesktop/portal/desktop/request/";
+// The attribute naming the app a portal secret belongs to, and the schema
+// it is stored under, as the reference provider keeps them, so that an
+// imported per-app secret keeps opening the app's data.
+inline constexpr const char* PortalAppIdAttribute = "app_id";
+inline constexpr const char* PortalSchema = "org.freedesktop.portal.Secret";
+inline constexpr const char* SchemaAttribute = "xdg:schema";
+
 inline constexpr const char* PlainAlgorithm = "plain";
 inline constexpr const char* DhAlgorithm = "dh-ietf1024-sha256-aes128-cbc-pkcs7";
 

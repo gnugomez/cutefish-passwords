@@ -31,7 +31,8 @@ struct PromptContent
     // full host under it when that says more.
     std::string site;
     std::string host;
-    // Which browser asks, as the user named it when connecting it.
+    // Which browser asks, as the user named it when connecting it, or
+    // which app.
     std::string client;
     std::string message;
     // A name to type, as for a browser being connected.

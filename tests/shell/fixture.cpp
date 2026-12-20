@@ -68,16 +68,31 @@ void ShellTest::writeSampleDatabase(const std::string& path)
     ASSERT_TRUE(test::writeSampleDatabase(path, kPassword, now));
 }
 
-void ShellTest::start()
+static ShellOptions shellOptions(int& exits, const BrowserOptions& browser, const KeyringOptions& keyring,
+                                const std::string& backups)
 {
     ShellOptions options;
     options.iconSource = "system-lock-screen";
-    options.exit = [this] { ++exits; };
-    options.browser = browserOptions;
-    options.backupDirectory = scratch.file("backups");
-    shell = std::make_unique<Shell>(*services, std::move(options));
+    options.exit = [&exits] { ++exits; };
+    options.browser = browser;
+    options.keyring = keyring;
+    options.backupDirectory = backups;
+    return options;
+}
+
+void ShellTest::start()
+{
+    shell = std::make_unique<Shell>(*services,
+                                    shellOptions(exits, browserOptions, keyringOptions, scratch.file("backups")));
     shell->activate();
     driver();
+}
+
+void ShellTest::startInBackground()
+{
+    shell = std::make_unique<Shell>(*services,
+                                    shellOptions(exits, browserOptions, keyringOptions, scratch.file("backups")));
+    shell->startInBackground();
 }
 
 void ShellTest::keepRunningForBrowsers()

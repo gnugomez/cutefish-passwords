@@ -32,9 +32,10 @@ Each layer is a static library in `src/<layer>` with tests in
 | `vault` | `passwords-vault` | model, kdbx, Botan | Rules over a database: one-time codes, password generation, search, editing, merging, and the file on disk |
 | `hardware` | `passwords-hardware` | Botan, libusb (optional) | Hardware keys' HMAC-SHA1 challenge-response: listing keys and asking one, behind an interface a test fills with software keys |
 | `app` | `passwords-app` | vault, hardware, toolkit base | The running session: lock state, background work, timers, clipboard, preferences, the D-Bus service |
+| `secrets` | `passwords-secrets` | app, Botan, toolkit base | The desktop keyring's D-Bus API and the portal's secret backend over a group of the database, and the import from the keyring in use |
 | `browser` | `passwords-browser` | app, Botan | The browser extension's protocol over the session, its socket server, and the native messaging host it starts |
 | `ui` | `passwords-ui` | app, toolkit | Views and windows |
-| `shell` | `passwords-shell` | ui, browser | The running application: controllers between the views, the session and the browser server |
+| `shell` | `passwords-shell` | ui, secrets, browser | The running application: controllers between the views, the session, the keyring and the browser server |
 
 `passwords-browser-fields` is a small part of `browser` that only needs
 `model`: which fields hold further websites and passkeys. `ui` uses it to
@@ -198,13 +199,16 @@ then do what they say, open and quick access showing a window.
 
 ### Lifetime
 
-There is no menu bar item. Closing the main window ends the application,
-after the last save, unless Browser Integration is on: then it keeps
-running without a window to answer the browsers, and starting it again
-shows the window through the single-instance handoff. Started in the
-background with the integration off it opens nothing and quits after a
-short grace unless something asked for a window meanwhile; the quick
-access window alone ends it too when it closes.
+There is no menu bar item. One rule: the application keeps running while
+a background service is on, Browser Integration or the Keyring, and
+otherwise ends with its last window, after the last save. Without a window
+it answers the browsers and the apps, and starting it again shows the
+window through the single-instance handoff. Started in the background with
+both off it opens nothing and quits after a short grace unless something
+asked for a window meanwhile; the quick access window alone ends it too
+when it closes. Started in the background with the Keyring on, it serves
+and claims the keyring's name before anything slow, so that the bus call
+that started it is answered.
 
 ## ui
 
@@ -249,7 +253,7 @@ the application answers that no database is open, and asks nothing.
 The server never releases a secret or changes the database on its own.
 `shell::BrowserPrompter` asks the user in a prompt per question (pairing,
 access to a site's logins, saving a login, a new group, saving or using a
-passkey), and `shell::BrowserUnlock` asks for the password when a browser
+passkey), and `shell::UnlockPrompt` asks for the password when a browser
 needs the locked database. All are `ui::PromptDialog`: a new toplevel
 without a title bar, so it cannot be dragged, centred on the screen and
 kept above other windows, because the compositor focuses a window as it
@@ -285,9 +289,65 @@ association again and the page carries on to its logins, asking the
 site's access as usual. Cancelling answers nothing more and does not ask
 again until the next gesture. Locking withdraws every waiting question.
 
+## Keyring
+
+With the Keyring setting on, `shell::Keyring` serves the desktop keyring
+(`org.freedesktop.secrets`, the Secret Service API) from one group of the
+database, `Keyring`: an item is an entry, its attributes the entry's plain
+fields, its secret the password, or an attachment when it is not text.
+`secrets::Server` publishes its objects first and then asks for the name,
+never replacing an owner and never queueing behind one. While another
+program has the name, the setting says which (its executable's name, from
+the bus), the application watches the name and takes it as soon as it is
+free, and the Hand Over page shows the steps. Nothing is stopped by the
+application itself.
+
+On, it also writes
+`<data directory>/dbus-1/services/org.freedesktop.secrets.service`, which
+starts the installed application with `--background` for the name, and
+asks the bus to read its configuration again; the session bus reads the
+user's data directory before the system's, so this file wins over another
+keyring's. Off, it removes the file if it is ours (a file another program
+wrote is left alone and shown). Another settings file given with
+`--config` is another instance: it serves while it runs and writes no
+file.
+
+The same name serves the portal's secret backend
+(`org.freedesktop.impl.portal.Secret` at `/org/freedesktop/portal/desktop`),
+so the portal configuration that named the previous keyring's backend for
+that name keeps working unchanged. A sandboxed app's secret is an item with
+its `app_id` attribute, 64 random bytes made on first use and handed out
+only once saved; one imported from the previous keyring is handed out as
+it is. A dismissed unlock or a request the portal closes is answered
+cancelled.
+
+A locked database is asked for once for all waiting apps:
+`shell::KeyringPrompter` shows the unlock prompt the browsers use
+(`shell::UnlockPrompt`, one `ui::PromptDialog`) naming the app that asked
+(its executable's name, or the sandboxed app's id), with the hardware key's
+states and a wrong password in the prompt. Cancel, a close by the
+compositor, a withdrawn request and quitting answer locked; an unlock in
+the main window answers everyone waiting. While the main window is in
+front no prompt opens: the unlock form is there, a toast says which app
+waits, and the app waits for the unlock (a browser's request is declined
+instead, as the browser cannot wait). Quitting answers every waiting app
+and releases the name before the last save.
+
+"Import from the Current Keyring…" copies every item of the keyring that
+has the name now into the group, before taking over, keeping each item's
+created and modified times; running it again copies only what changed.
+It shows its progress, can be cancelled, and reports what was imported,
+updated, already there and not imported, with the reasons. The previous
+keyring keeps its own items, so going back loses nothing.
+
+The Hand Over page, shown while another program has the name, gives the
+commands that stop it for good when the user's service manager runs it
+(read from the manager over the bus: the unit and what triggers it), the
+commands that bring it back, and the lines of the login configuration that
+start a keyring at login. These are only shown, never run.
+
 ## Not built yet
 
-- Serving the Secret Service API from the database.
 - Naming the site in the unlock prompt: the extension's unlock request
   carries no address.
 - Passkeys while locked: the extension does not ask to unlock for them, and

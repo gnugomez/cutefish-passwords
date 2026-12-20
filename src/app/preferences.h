@@ -68,6 +68,11 @@ public:
     std::vector<std::string> browserManifests() const;
     void setBrowserManifests(std::vector<std::string> browsers);
 
+    // Serve other programs' secrets from the database as the desktop's
+    // keyring; off until the user turns it on.
+    bool keyring() const;
+    void setKeyring(bool enabled);
+
     // Saves write over the database file instead of replacing it.
     bool writeInPlace() const;
     void setWriteInPlace(bool enabled);

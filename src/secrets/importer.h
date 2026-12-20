@@ -21,8 +21,9 @@ class EventLoop;
 // collection's items (label, attributes, secret, content type, times),
 // unlocking a locked collection through the provider's own prompt, over
 // an encrypted session when the provider offers one, and writes them with
-// the same mapping the server uses (secrets/mapping.h). It never deletes
-// or changes anything in the source.
+// the same mapping the server uses (secrets/mapping.h), keeping the times
+// the source recorded. It never deletes or changes anything in the
+// source.
 //
 // Running it again changes nothing that is already here: an item matches
 // an entry with the same label and attributes that came from the same

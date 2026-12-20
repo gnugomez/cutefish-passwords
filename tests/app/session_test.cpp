@@ -295,6 +295,36 @@ TEST_F(SessionTest, NewCredentialsSurviveALockBeforeTheirSave)
     EXPECT_TRUE(OtherProgram(path, "new password").open());
 }
 
+TEST_F(SessionTest, ImportedEntriesKeepTheSourcesTimes)
+{
+    createUnlocked();
+    const model::Uuid root = session->database().root.uuid;
+    const std::optional<model::Uuid> uuid = session->addImportedEntry(root, entryTitled("imported"), now - 500, now - 200);
+    ASSERT_TRUE(uuid);
+    EXPECT_EQ(session->findEntry(*uuid)->times.creation, now - 500);
+    EXPECT_EQ(session->findEntry(*uuid)->times.lastModification, now - 200);
+
+    // A newer version from the source is dated as the source dates it,
+    // with the old one in the history.
+    model::Entry edited = *session->findEntry(*uuid);
+    edited.setValue(model::fields::Password, "changed there", true);
+    ASSERT_TRUE(session->updateImportedEntry(*uuid, edited, now - 100));
+    EXPECT_EQ(session->findEntry(*uuid)->times.lastModification, now - 100);
+    EXPECT_EQ(session->findEntry(*uuid)->history.size(), 1u);
+
+    // One older than the entry's last change, or in the future, is dated now.
+    edited.setValue(model::fields::Password, "again", true);
+    ASSERT_TRUE(session->updateImportedEntry(*uuid, edited, now - 300));
+    EXPECT_EQ(session->findEntry(*uuid)->times.lastModification, now);
+
+    // Ordinary edits keep being dated now.
+    edited = *session->findEntry(*uuid);
+    edited.setValue(model::fields::Notes, "mine");
+    ASSERT_TRUE(session->updateEntry(*uuid, edited));
+    EXPECT_EQ(session->findEntry(*uuid)->times.lastModification, now);
+    EXPECT_EQ(session->findEntry(*uuid)->history.size(), 3u);
+}
+
 TEST_F(SessionTest, QueriesAnswerFromTheDatabase)
 {
     createUnlocked();

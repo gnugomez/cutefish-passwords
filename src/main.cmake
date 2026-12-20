@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 add_executable(cutefish-passwords src/main.cpp)
-target_compile_definitions(cutefish-passwords PRIVATE PASSWORDS_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(cutefish-passwords PRIVATE PASSWORDS_VERSION="${PROJECT_VERSION}"
+    PASSWORDS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/cutefish-passwords")
 target_link_libraries(cutefish-passwords PRIVATE passwords-shell passwords-app-clipboard)
 target_compile_options(cutefish-passwords PRIVATE -Wall -Wextra)
 

@@ -56,6 +56,11 @@ Server::Impl::~Impl()
         if (call.finish)
             call.finish(std::string("The provider stopped"));
     }
+    std::vector<PortalRequest> requests = std::move(portalRequests);
+    portalRequests.clear();
+    for (PortalRequest& request : requests)
+        request.call->reply(uint32_t(2), dbus::VariantMap{});
+    portalObject.reset();
     prompts.clear();
     sessions.clear();
     items.clear();
@@ -119,6 +124,7 @@ void Server::Impl::clientGone(const std::string& name)
         }
     }
     std::erase_if(waiters, [&name](const Waiter& waiter) { return waiter.owner == name; });
+    dropPortalRequests(name);
 }
 
 size_t Server::Impl::countOwned(const std::string& owner) const
@@ -129,7 +135,7 @@ size_t Server::Impl::countOwned(const std::string& owner) const
     return count;
 }
 
-uint64_t Server::Impl::requestUnlock(const std::string& owner, std::function<void(bool)> done)
+uint64_t Server::Impl::requestUnlock(const std::string& owner, std::function<void(bool)> done, std::string appId)
 {
     if (store.isUnlocked()) {
         done(true);
@@ -140,7 +146,7 @@ uint64_t Server::Impl::requestUnlock(const std::string& owner, std::function<voi
         return 0;
     }
     const uint64_t id = nextWaiter++;
-    waiters.push_back(Waiter{id, owner, std::move(done)});
+    waiters.push_back(Waiter{id, owner, std::move(done), std::move(appId)});
     if (!asking)
         showUnlock();
     return id;
@@ -158,11 +164,12 @@ void Server::Impl::showUnlock()
         return;
     asking = true;
     const std::string first = waiters.front().owner;
-    identifying = options.identify(first, [this](Caller caller) {
+    const std::string appId = waiters.front().appId;
+    identifying = options.identify(first, [this, appId](Caller caller) {
         if (!asking || store.isUnlocked())
             return;
         std::weak_ptr<bool> token = alive;
-        PromptHandle handle = prompter.unlock(UnlockRequest{std::move(caller)}, [this, token](bool unlocked) {
+        PromptHandle handle = prompter.unlock(UnlockRequest{std::move(caller), appId}, [this, token](bool unlocked) {
             if (token.expired())
                 return;
             // Answered from within unlock() itself when it returns at once.
@@ -337,7 +344,8 @@ bool Server::publish()
         return false;
     if (d->published)
         return true;
-    if (!d->publishService() || !d->publishCollection()) {
+    if (!d->publishService() || !d->publishCollection() || (d->options.servePortal && !d->publishPortal())) {
+        d->portalObject.reset();
         d->collectionObjects.clear();
         d->serviceObject.reset();
         return false;
@@ -413,6 +421,11 @@ size_t Server::waitingCallCount() const
 bool Server::isAskingToUnlock() const
 {
     return d->asking;
+}
+
+size_t Server::portalRequestCount() const
+{
+    return d->portalRequests.size();
 }
 
 } // namespace passwords::secrets

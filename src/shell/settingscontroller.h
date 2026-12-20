@@ -4,6 +4,7 @@
 #pragma once
 
 #include "hardware/keys.h"
+#include "ui/keyringview.h"
 #include "ui/preferencesdata.h"
 
 #include "base/signal.h"
@@ -30,6 +31,7 @@ class PreferencesDialog;
 namespace passwords::shell {
 
 class BrowserIntegration;
+class Keyring;
 struct Services;
 
 // What Settings shows besides the preferences.
@@ -38,6 +40,8 @@ struct SettingsContext
     // Null: no Browsers section.
     BrowserIntegration* browsers = nullptr;
     std::string backupDirectory;
+    // Null: no Keyring section.
+    Keyring* keyring = nullptr;
 };
 
 // The Settings dialog over the preferences: it shows them, and each change
@@ -63,6 +67,7 @@ private:
     void changeDatabase();
     void changeBackupFolder();
     void toggleBrowser(const std::string& id, bool on);
+    void keyringRequested(ui::KeyringAction action, const std::string& text);
     void chooseHardwareKey();
     void confirmHardwareKey(std::optional<hardware::KeySlot> key);
     void listKeys();
@@ -82,6 +87,9 @@ private:
 };
 
 ui::PreferencesData preferencesData(const app::Preferences& preferences);
+// The Keyring pages' data, the hand-over steps while another program has
+// the keyring.
+ui::KeyringData keyringData(const Keyring& keyring, const app::Preferences& preferences, bool unlocked);
 // Writes what differs; the lock time is kept in whole minutes, rounded up.
 void applyPreferencesData(const ui::PreferencesData& data, app::Preferences& preferences);
 

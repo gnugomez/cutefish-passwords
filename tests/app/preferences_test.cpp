@@ -19,6 +19,7 @@ TEST(PreferencesTest, DefaultsWithoutAFile)
     EXPECT_EQ(preferences.lastSidebarItem(), "");
     EXPECT_TRUE(preferences.columnWidths().empty());
     EXPECT_EQ(preferences.keyFilePath("/any/db.kdbx"), "");
+    EXPECT_FALSE(preferences.keyring());
 }
 
 TEST(PreferencesTest, ValuesSurviveARoundTrip)
@@ -37,11 +38,12 @@ TEST(PreferencesTest, ValuesSurviveARoundTrip)
         preferences.setColumnWidths({180, 260, 400});
         preferences.setKeyFilePath("/home/me/Sync/Passwords.kdbx", "/media/key/my.key");
         preferences.setKeyFilePath("/other/db.kdbx", "/other/key");
+        preferences.setKeyring(true);
         // The same value again changes nothing.
         preferences.setClipboardClearSeconds(12);
         preferences.setColumnWidths({180, 260, 400});
     }
-    EXPECT_EQ(changes, 8);
+    EXPECT_EQ(changes, 9);
 
     Preferences preferences(file);
     EXPECT_EQ(preferences.databasePath(), "/home/me/Sync/Passwords.kdbx");
@@ -52,6 +54,7 @@ TEST(PreferencesTest, ValuesSurviveARoundTrip)
     EXPECT_EQ(preferences.columnWidths(), (std::vector<int>{180, 260, 400}));
     EXPECT_EQ(preferences.keyFilePath("/home/me/Sync/Passwords.kdbx"), "/media/key/my.key");
     EXPECT_EQ(preferences.keyFilePath("/other/db.kdbx"), "/other/key");
+    EXPECT_TRUE(preferences.keyring());
 
     preferences.setKeyFilePath("/other/db.kdbx", "");
     EXPECT_EQ(Preferences(file).keyFilePath("/other/db.kdbx"), "");

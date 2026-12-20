@@ -51,3 +51,25 @@ if(PASSWORDS_CAPTURE_DIRECTORY)
     set_tests_properties(shell-capture shell-capture-dark shell-capture-2x shell-capture-dark-1x
                          PROPERTIES LABELS capture RESOURCE_LOCK passwords-ui)
 endif()
+
+# The keyring over the whole application, on a session bus of its own
+# started for each test with no service directory, as the secrets layer's
+# bus tests run: the user's own bus and keyring are never reached, which
+# each test checks before it starts.
+find_program(SHELL_TEST_SECRET_CLIENT_EXECUTABLE secret-tool)
+add_executable(passwords-shell-keyring-tests
+    main.cpp
+    fixture.cpp
+    keyring_test.cpp
+    ${PROJECT_SOURCE_DIR}/tests/secrets/fake_provider.cpp
+    ${PROJECT_SOURCE_DIR}/tests/secrets/support.cpp
+)
+target_link_libraries(passwords-shell-keyring-tests PRIVATE passwords-shell passwords-shell-sample GTest::gtest)
+target_compile_options(passwords-shell-keyring-tests PRIVATE -Wall -Wextra)
+if(SHELL_TEST_SECRET_CLIENT_EXECUTABLE)
+    target_compile_definitions(passwords-shell-keyring-tests PRIVATE
+        PASSWORDS_TEST_SECRET_CLIENT="${SHELL_TEST_SECRET_CLIENT_EXECUTABLE}")
+endif()
+set_target_properties(passwords-shell-keyring-tests PROPERTIES TEST_LAUNCHER
+    "${DBUS_RUN_SESSION_EXECUTABLE};--config-file=${PROJECT_SOURCE_DIR}/tests/secrets/dbus-session.conf;--")
+gtest_discover_tests(passwords-shell-keyring-tests PROPERTIES LABELS scenario RESOURCE_LOCK passwords-ui TIMEOUT 120)

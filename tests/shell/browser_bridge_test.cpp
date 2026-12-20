@@ -9,7 +9,7 @@
 #include "browser/protocol.h"
 #include "shell/browserintegration.h"
 #include "shell/browserprompter.h"
-#include "shell/browserunlock.h"
+#include "shell/unlockprompt.h"
 #include "shell/settingscontroller.h"
 #include "ui/browserprompt.h"
 #include "ui/preferencesdialog.h"
@@ -194,9 +194,9 @@ protected:
     {
         TestDriver::waitFor([this] {
             peer->pump();
-            return shell->browserUnlock().isOpen();
+            return shell->unlockPrompt().isOpen();
         });
-        ui::PromptDialog* dialog = shell->browserUnlock().prompt();
+        ui::PromptDialog* dialog = shell->unlockPrompt().prompt();
         if (!dialog || !dialog->window())
             return nullptr;
         prompt = std::make_unique<TestDriver>(*dialog->window(), reportFailure);
@@ -409,7 +409,7 @@ TEST_F(BrowserBridgeTest, LoadingPagesWhileLockedAsksNothing)
     reply = exchange(loginRequest("https://example.com/login"));
     ASSERT_TRUE(reply);
     EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
-    EXPECT_FALSE(shell->browserUnlock().isOpen());
+    EXPECT_FALSE(shell->unlockPrompt().isOpen());
     EXPECT_TRUE(shell->prompter().prompts().empty());
     EXPECT_FALSE(shell->quickAccess().isOpen());
 }
@@ -447,10 +447,10 @@ TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
     // Wrong: it stays, says so, and is ready again.
     prompt->typeText("wrong");
     prompt->typeKey(key::Return);
-    ASSERT_TRUE(TestDriver::waitFor([this] { return !session->isBusy() && !shell->browserUnlock().prompt()->isBusy(); },
+    ASSERT_TRUE(TestDriver::waitFor([this] { return !session->isBusy() && !shell->unlockPrompt().prompt()->isBusy(); },
                                     std::chrono::seconds(20)));
     EXPECT_EQ(session->state(), app::State::Locked);
-    ASSERT_TRUE(shell->browserUnlock().isOpen());
+    ASSERT_TRUE(shell->unlockPrompt().isOpen());
     prompt->layout();
     EXPECT_EQ(prompt->text("prompt:error"), "The password or key file is not correct.");
     EXPECT_EQ(prompt->text("prompt:password"), "");
@@ -459,7 +459,7 @@ TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
     prompt->typeText(kPassword);
     prompt->typeKey(key::Return);
     ASSERT_TRUE(waitForState(app::State::Unlocked));
-    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->browserUnlock().isOpen(); }));
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
     // The window stays as it was: behind, and nothing of quick access.
     EXPECT_FALSE(shell->quickAccess().isOpen());
     reply = receive();
@@ -492,14 +492,14 @@ TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnlyOnTheNextGesture)
     ASSERT_TRUE(reply);
     ASSERT_NE(waitForUnlock(), nullptr);
     prompt->typeKey(key::Escape);
-    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->browserUnlock().isOpen(); }));
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
     EXPECT_FALSE(TestDriver::waitFor([this] { return peer->take().has_value(); }, std::chrono::milliseconds(100)));
-    EXPECT_FALSE(shell->browserUnlock().isOpen());
+    EXPECT_FALSE(shell->unlockPrompt().isOpen());
 
     // A page load still asks nothing.
     reply = exchange(hashRequest(false));
     ASSERT_TRUE(reply);
-    EXPECT_FALSE(shell->browserUnlock().isOpen());
+    EXPECT_FALSE(shell->unlockPrompt().isOpen());
 
     // The icon pressed again: the prompt again, and its close button
     // (as the compositor closes it) is a cancel too.
@@ -508,7 +508,7 @@ TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnlyOnTheNextGesture)
     ui::PromptDialog* unlock = waitForUnlock();
     ASSERT_NE(unlock, nullptr);
     unlock->window()->onCloseRequested();
-    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->browserUnlock().isOpen(); }));
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
     EXPECT_EQ(session->state(), app::State::Locked);
 }
 
@@ -543,7 +543,7 @@ TEST_F(BrowserBridgeTest, SeveralRequestsAtOnceShowOnePrompt)
     ASSERT_NE(unlock, nullptr);
     send(hashRequest(true));
     ASSERT_TRUE(receive());
-    EXPECT_EQ(shell->browserUnlock().prompt(), unlock);
+    EXPECT_EQ(shell->unlockPrompt().prompt(), unlock);
 
     prompt->typeText(kPassword);
     prompt->typeKey(key::Return);
@@ -580,7 +580,7 @@ TEST_F(BrowserBridgeTest, LockingWithdrawsAWaitingQuestion)
     ASSERT_NE(waitForUnlock(), nullptr);
     ASSERT_TRUE(session->unlock(app::Credentials(std::string(kPassword), {})));
     ASSERT_TRUE(waitForState(app::State::Unlocked));
-    EXPECT_FALSE(shell->browserUnlock().isOpen());
+    EXPECT_FALSE(shell->unlockPrompt().isOpen());
 }
 
 // The window in front shows the unlock form already: no prompt over it.
@@ -594,7 +594,7 @@ TEST_F(BrowserBridgeTest, NoPromptOverTheFormOrWithoutADatabase)
     std::optional<Value> reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
     EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
-    EXPECT_FALSE(TestDriver::waitFor([this] { return shell->browserUnlock().isOpen(); }, std::chrono::milliseconds(100)));
+    EXPECT_FALSE(TestDriver::waitFor([this] { return shell->unlockPrompt().isOpen(); }, std::chrono::milliseconds(100)));
 
     // Asked again from the browser, with the window behind: now it shows.
     driver().setActive(false);
@@ -608,7 +608,7 @@ TEST_F(BrowserBridgeTest, NoPromptOverTheFormOrWithoutADatabase)
     reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
     EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
-    EXPECT_FALSE(TestDriver::waitFor([this] { return shell->browserUnlock().isOpen(); }, std::chrono::milliseconds(100)));
+    EXPECT_FALSE(TestDriver::waitFor([this] { return shell->unlockPrompt().isOpen(); }, std::chrono::milliseconds(100)));
 }
 
 TEST_F(BrowserBridgeTest, TurningItOffStopsListening)

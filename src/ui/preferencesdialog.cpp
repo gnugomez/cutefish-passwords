@@ -5,6 +5,7 @@
 
 #include "ui/detailrows.h"
 #include "ui/formrows.h"
+#include "ui/keyringview.h"
 #include "ui/style.h"
 #include "ui/widgets.h"
 
@@ -206,6 +207,13 @@ PreferencesView::PreferencesView()
     m_browserStatus = addChild<Footnote>();
     m_browserStatus->setName("preferences:browserStatus");
 
+    m_keyringCard = addChild<Card>();
+    m_keyringCard->setName("preferences:keyringCard");
+    m_keyringRow = m_keyringCard->addChild<NavigationRow>();
+    m_keyringRow->setName("preferences:keyring");
+    m_keyringRow->setSeparatorVisible(false);
+    m_keyringRow->onClicked = [this] { keyringRequested.emit(); };
+
     retranslate();
 }
 
@@ -289,6 +297,25 @@ void PreferencesView::updateControls()
     m_browserStatus->setText(status);
     m_browserStatus->setProblem(!m_data.browserError.empty());
     m_browserStatus->setVisible(browsers && !status.empty());
+
+    m_keyringCard->setVisible(m_data.keyringAvailable);
+    std::string keyring = tr("Off");
+    if (m_data.keyring.enabled) {
+        switch (m_data.keyring.status) {
+        case KeyringData::Status::Taken:
+            keyring = tr("Waiting");
+            break;
+        case KeyringData::Status::Failed:
+            keyring = tr("Not Working");
+            break;
+        case KeyringData::Status::Off:
+        case KeyringData::Status::Serving:
+            keyring = tr("On");
+            break;
+        }
+    }
+    m_keyringRow->value()->setText(keyring);
+    m_keyringRow->requestLayout();
     requestLayout();
     m_database->requestLayout();
     m_backups->requestLayout();
@@ -328,7 +355,8 @@ void PreferencesView::rebuildBrowsers()
 std::vector<View*> PreferencesView::blocks() const
 {
     return {m_fileCard,  m_lockCard,      m_keyCard,     m_keyNote,     m_filesCard,
-            m_filesNote, m_backupWarning, m_revealBackups, m_browserCard, m_browserNote, m_browserStatus};
+            m_filesNote, m_backupWarning, m_revealBackups, m_browserCard, m_browserNote, m_browserStatus,
+            m_keyringCard};
 }
 
 void PreferencesView::retranslate()
@@ -339,6 +367,7 @@ void PreferencesView::retranslate()
     static_cast<SettingRow*>(m_lockWithScreen->parent())->label()->setText(tr("Lock When the Screen Locks"));
     static_cast<SettingRow*>(m_clearClipboard->parent())->label()->setText(tr("Clear Copied Passwords"));
     static_cast<SettingRow*>(m_browserSwitch->parent())->label()->setText(tr("Browser Integration"));
+    m_keyringRow->label()->setText(tr("Keyring"));
     m_hardwareKey->label->setText(tr("Hardware Key"));
     static_cast<SettingRow*>(m_saveMethod->parent())->label()->setText(tr("Saving"));
     m_saveMethod->setItems(std::vector<std::string>{tr("Replace the File Safely"), tr("Write Directly to the File")});
@@ -406,6 +435,43 @@ void PreferencesView::layout()
     }
 }
 
+// The dialog's content: the preferences, or the Keyring pages in their
+// place, the dialog as tall as the one shown.
+class PreferencesDialog::Pages : public View
+{
+public:
+    SizeF sizeHint() const override
+    {
+        const View* shown = current();
+        return shown ? shown->sizeHint() : SizeF{};
+    }
+
+    double heightForWidth(double width) const override
+    {
+        const View* shown = current();
+        return shown ? shown->heightForWidth(width) : 0;
+    }
+
+protected:
+    void layout() override
+    {
+        for (const auto& child : children()) {
+            if (child->isVisible())
+                child->setGeometry(localRect());
+        }
+    }
+
+private:
+    const View* current() const
+    {
+        for (const auto& child : children()) {
+            if (child->isVisible())
+                return child.get();
+        }
+        return nullptr;
+    }
+};
+
 PreferencesDialog::PreferencesDialog(Window* parent)
     : m_parent(parent)
 {
@@ -419,6 +485,10 @@ PreferencesDialog::~PreferencesDialog()
     m_changeBackupFolder.reset();
     m_browserToggled.reset();
     m_hardwareKeyRequested.reset();
+    m_keyringRequested.reset();
+    m_keyringToggled.reset();
+    m_keyringAction.reset();
+    m_keyringPage.reset();
     m_dialog.reset();
 }
 
@@ -427,6 +497,48 @@ void PreferencesDialog::setData(const PreferencesData& data)
     m_data = data;
     if (m_view)
         m_view->setData(data);
+    if (m_keyring)
+        m_keyring->setData(data.keyring);
+}
+
+KeyringView* PreferencesDialog::keyringView() const
+{
+    return m_keyring && m_keyring->isVisible() ? m_keyring : nullptr;
+}
+
+void PreferencesDialog::showKeyring(KeyringView::Page page)
+{
+    if (!m_keyring)
+        return;
+    m_view->setVisible(false);
+    m_keyring->setVisible(true);
+    m_keyring->setPage(page);
+    updateHeader();
+}
+
+void PreferencesDialog::back()
+{
+    if (!m_keyring || !m_keyring->isVisible())
+        return;
+    if (m_keyring->page() != KeyringView::Page::Overview) {
+        m_keyring->setPage(KeyringView::Page::Overview);
+    } else {
+        m_keyring->setVisible(false);
+        m_view->setVisible(true);
+    }
+    updateHeader();
+}
+
+void PreferencesDialog::updateHeader()
+{
+    if (!m_dialog)
+        return;
+    const bool keyring = m_keyring && m_keyring->isVisible();
+    m_dialog->setBackVisible(keyring);
+    m_dialog->setTitle(keyring ? m_keyring->title() : std::string(tr("Settings")));
+    m_pages->requestLayout();
+    if (m_dialog->window())
+        m_dialog->window()->contentView()->requestLayout();
 }
 
 void PreferencesDialog::show()
@@ -436,8 +548,22 @@ void PreferencesDialog::show()
         return;
     }
     m_dialog = std::make_unique<DialogWindow>(m_parent, tr("Settings"), kDialogWidth);
-    m_view = m_dialog->setContent<PreferencesView>();
+    m_pages = m_dialog->setContent<Pages>();
+    m_view = m_pages->addChild<PreferencesView>();
     m_view->setData(m_data);
+    m_keyring = m_pages->addChild<KeyringView>();
+    m_keyring->setVisible(false);
+    m_keyring->setData(m_data.keyring);
+    m_keyringRequested = m_view->keyringRequested.connect([this] { showKeyring(); });
+    m_keyringToggled = m_keyring->toggled.connect([this](bool on) {
+        m_data.keyring.enabled = on;
+        changed.emit(m_data);
+    });
+    m_keyringAction = m_keyring->action.connect([this](KeyringAction action, std::string text) {
+        keyringAction.emit(action, std::move(text));
+    });
+    m_keyringPage = m_keyring->pageRequested.connect([this](KeyringView::Page page) { showKeyring(page); });
+    m_dialog->onBack = [this] { back(); };
     m_changed = m_view->changed.connect([this](PreferencesData data) {
         m_data = data;
         changed.emit(std::move(data));
@@ -450,7 +576,12 @@ void PreferencesDialog::show()
     });
     m_hardwareKeyRequested = m_view->hardwareKeyRequested.connect([this] { hardwareKeyRequested.emit(); });
     m_dialog->window()->setBackgroundColor(ColorId::Background);
-    m_dialog->window()->addShortcut(NoModifier, key::Escape, [this] { close(); });
+    m_dialog->window()->addShortcut(NoModifier, key::Escape, [this] {
+        if (m_keyring && m_keyring->isVisible())
+            back();
+        else
+            close();
+    });
     m_dialog->onClosed = [this] {
         m_changed.reset();
         m_changeDatabase.reset();
@@ -458,7 +589,13 @@ void PreferencesDialog::show()
         m_changeBackupFolder.reset();
         m_browserToggled.reset();
         m_hardwareKeyRequested.reset();
+        m_keyringRequested.reset();
+        m_keyringToggled.reset();
+        m_keyringAction.reset();
+        m_keyringPage.reset();
         m_view = nullptr;
+        m_keyring = nullptr;
+        m_pages = nullptr;
     };
     m_dialog->show();
 }

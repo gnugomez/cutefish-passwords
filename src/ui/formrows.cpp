@@ -29,8 +29,7 @@ static constexpr double kLabelShare = 0.4;
 // A custom field's name gets this much room, its text being the user's.
 static constexpr double kCustomKeyWidth = 112;
 
-// The capitals' middle on the row's middle, on a device pixel.
-static double rowBaseline(const Label* label, double height, double scale)
+double rowBaseline(const Label* label, double height, double scale)
 {
     return snap(height / 2 + label->capHeight() / 2, scale);
 }

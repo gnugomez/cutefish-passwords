@@ -45,7 +45,7 @@ BrowserIntegration::~BrowserIntegration()
 
 void BrowserIntegration::apply()
 {
-    if (!m_options.available)
+    if (!m_options.available || m_shutDown)
         return;
     const bool wanted = m_services.preferences.browserIntegration();
     if (wanted && !m_server)
@@ -65,6 +65,12 @@ void BrowserIntegration::apply()
         if (!owner || (ours && *owner != m_options.hostPath))
             browser::installManifest(place->directory, place->family, m_options.hostPath, ours);
     }
+}
+
+void BrowserIntegration::shutdown()
+{
+    m_shutDown = true;
+    stop();
 }
 
 void BrowserIntegration::start()

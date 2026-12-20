@@ -40,6 +40,7 @@ add_library(passwords-ui STATIC
     formrows.cpp
     generatorview.cpp
     hardwarekeydialog.cpp
+    keyringview.cpp
     newdatabasedialog.cpp
     passwordswindow.cpp
     preferencesdialog.cpp

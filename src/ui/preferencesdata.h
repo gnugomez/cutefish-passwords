@@ -9,6 +9,70 @@
 
 namespace passwords::ui {
 
+// The keyring's page in Settings: serving other programs' secrets, and
+// moving them over from the program that serves them now.
+struct KeyringData
+{
+    bool operator==(const KeyringData&) const = default;
+
+    enum class Status {
+        Off,
+        Serving,
+        // Another program has the keyring's name.
+        Taken,
+        Failed,
+    };
+
+    struct Failure
+    {
+        bool operator==(const Failure&) const = default;
+
+        std::string collection;
+        std::string label;
+        std::string reason;
+    };
+
+    struct Report
+    {
+        bool operator==(const Report&) const = default;
+
+        size_t imported = 0;
+        size_t updated = 0;
+        size_t unchanged = 0;
+        size_t failed = 0;
+        std::vector<Failure> failures;
+        // Nothing could be read; in English.
+        std::string error;
+    };
+
+    bool enabled = false;
+    Status status = Status::Off;
+    // The group served.
+    std::string group;
+    // While Taken: the other program's file name, "" when unknown.
+    std::string owner;
+    // While Failed, in English.
+    std::string error;
+    // Another program's activation file is in the way.
+    bool activationFileTaken = false;
+    bool databaseUnlocked = false;
+
+    bool importing = false;
+    // While importing: the collection read and how far.
+    std::string importCollection;
+    size_t importItem = 0;
+    size_t importItems = 0;
+    bool hasReport = false;
+    Report report;
+
+    // To hand over from the other program, and to go back to it; empty
+    // commands when it runs in no unit of the user's.
+    std::vector<std::string> handOverCommands;
+    std::vector<std::string> backCommands;
+    // Lines of the login configuration that start a program at login.
+    std::vector<std::string> loginLines;
+};
+
 // What the preferences dialog shows and changes.
 struct PreferencesData
 {
@@ -65,6 +129,10 @@ struct PreferencesData
     std::string browserError;
     // Sites are matched exactly without the system's list of public suffixes.
     bool missingSuffixList = false;
+
+    // Without it, no Keyring section.
+    bool keyringAvailable = false;
+    KeyringData keyring;
 };
 
 // The choices the dialog offers, in seconds, 0 for never.

@@ -51,7 +51,7 @@ int main(int argc, char** argv)
     parser.addVersionOption();
     parser.addOption(base::CommandLineOption("quick", "Open the quick access popup instead of the window."));
     parser.addOption(base::CommandLineOption(
-        "background", "Start without a window, to answer browsers; as the session bus starts it."));
+        "background", "Start without a window, to answer browsers and other apps; as the session bus starts it."));
     parser.addOption(base::CommandLineOption(
         "config", "Use this settings file instead of the user's, as an instance of its own.", "file"));
     parser.process(argc, argv);
@@ -124,6 +124,14 @@ int main(int argc, char** argv)
     options.browser.publicSuffixListPath = std::string(browser::kSystemPublicSuffixList);
     options.browser.home = base::paths::home();
     options.browser.hostPath = browser::installedHostPath();
+    options.keyring.available = bus != nullptr;
+    options.keyring.bus = bus;
+    // Only the default instance is the one the bus starts for the keyring:
+    // another settings file is another instance, which serves while it runs.
+    if (configPath.empty())
+        options.keyring.dataHome = base::paths::dataHome();
+    options.keyring.executable = PASSWORDS_EXECUTABLE_PATH;
+    options.keyring.loginConfigDirectory = "/etc/pam.d";
     shell::Shell shell(services, std::move(options));
 
     auto activate = service.activateRequested.connect([&shell](const std::string& token) { shell.activate(token); });

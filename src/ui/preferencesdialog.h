@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "ui/keyringview.h"
 #include "ui/preferencesdata.h"
 
 #include "base/signal.h"
@@ -26,6 +27,7 @@ namespace passwords::ui {
 class Card;
 class Footnote;
 class LinkLabel;
+class NavigationRow;
 
 // The preferences' content in Settings' cards: the database file with
 // Change…, when to lock, when to clear the clipboard, the open database's
@@ -40,7 +42,8 @@ class LinkLabel;
 // "preferences:filesNote", "preferences:backupWarning",
 // "preferences:revealBackups",
 // "preferences:browserIntegration", "preferences:browser:<id>",
-// "preferences:browserNote", "preferences:browserStatus".
+// "preferences:browserNote", "preferences:browserStatus",
+// "preferences:keyring" (the row that opens the Keyring page).
 class PreferencesView : public cutefish::ui::View
 {
 public:
@@ -65,6 +68,8 @@ public:
     cutefish::base::Signal<std::string, bool> browserToggled;
     // Add… or Change… beside the hardware key.
     cutefish::base::Signal<> hardwareKeyRequested;
+    // The Keyring row.
+    cutefish::base::Signal<> keyringRequested;
 
 protected:
     void layout() override;
@@ -97,6 +102,8 @@ private:
     cutefish::ui::Switch* m_browserSwitch;
     std::vector<PreferencesData::Browser> m_shownBrowsers;
     std::vector<cutefish::ui::Switch*> m_browserSwitches;
+    Card* m_keyringCard;
+    NavigationRow* m_keyringRow;
     DatabaseRow* m_database;
     cutefish::ui::RowComboBox* m_lockAfter;
     cutefish::ui::Switch* m_lockWithScreen;
@@ -105,7 +112,9 @@ private:
 
 // The preferences in their dialog over the window, titled Settings as the
 // other applications' are. Each change is told at once; Escape or the
-// close button puts it away.
+// close button puts it away. The Keyring row replaces the content with
+// the Keyring pages in the same window, with the back button; Escape
+// there goes back a page.
 class PreferencesDialog
 {
 public:
@@ -126,6 +135,12 @@ public:
     // The dialog's window and content while shown.
     cutefish::ui::Window* window() const;
     PreferencesView* view() const { return m_view; }
+    // While a Keyring page shows.
+    KeyringView* keyringView() const;
+    void showKeyring(KeyringView::Page page = KeyringView::Page::Overview);
+    // One page back: from the keyring's report or steps to its overview,
+    // from there to the preferences.
+    void back();
 
     cutefish::base::Signal<PreferencesData> changed;
     cutefish::base::Signal<> changeDatabaseRequested;
@@ -133,9 +148,20 @@ public:
     cutefish::base::Signal<> changeBackupFolderRequested;
     cutefish::base::Signal<std::string, bool> browserToggled;
     cutefish::base::Signal<> hardwareKeyRequested;
+    cutefish::base::Signal<KeyringAction, std::string> keyringAction;
 
 private:
+    class Pages;
+
+    void updateHeader();
+
     cutefish::ui::Window* m_parent;
+    Pages* m_pages = nullptr;
+    KeyringView* m_keyring = nullptr;
+    cutefish::base::Subscription m_keyringRequested;
+    cutefish::base::Subscription m_keyringToggled;
+    cutefish::base::Subscription m_keyringAction;
+    cutefish::base::Subscription m_keyringPage;
     PreferencesData m_data;
     std::unique_ptr<cutefish::ui::DialogWindow> m_dialog;
     PreferencesView* m_view = nullptr;
