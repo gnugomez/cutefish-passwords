@@ -36,7 +36,8 @@ struct SecurityReport
 };
 
 // Every entry outside the recycle bin whose password is weak, or is the same,
-// byte for byte, as another such entry's. Entries without a password and the
+// byte for byte, as another such entry's. Entries without a password, those
+// the user excluded from the check (Entry::qualityCheck false) and the
 // entries' history are not looked at.
 SecurityReport analyzeSecurity(const model::Database& database);
 

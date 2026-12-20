@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "support/sampledatabase.h"
+
+#include "browser/entry_fields.h"
+#include "ui/entrydetaildata.h"
 #include "ui/entryeditdata.h"
+#include "vault/totp.h"
 
 #include <gtest/gtest.h>
 
@@ -83,7 +87,8 @@ TEST(EntryEditData, UneditedRoundTripIsEqual)
     model::Entry legacy = makeEntry(4, "Legacy");
     legacy.setValue("TOTP Seed", "JBSWY3DPEHPK3PXP", true);
     legacy.setValue("TOTP Settings", "30;6");
-    EXPECT_EQ(entryEditData(legacy).otp, "JBSWY3DPEHPK3PXP");
+    // Shown as the link the other forms make, which a save writes alone.
+    EXPECT_EQ(entryEditData(legacy).otp, vault::toOtpAuthUri(*vault::totpConfig(legacy)));
     EXPECT_TRUE(entryEditData(legacy).customFields.empty());
     EXPECT_EQ(applyEntryEdit(entryEditData(legacy), legacy), legacy);
 }
@@ -150,7 +155,7 @@ TEST(EntryEditData, OneTimePassword)
     EntryEditData data = entryEditData(legacy);
     data.otp = "otpauth://totp/new?secret=GEZDGNBVGY3TQOJQ";
     const model::Entry edited = applyEntryEdit(data, legacy);
-    EXPECT_EQ(edited.value(model::fields::Otp), "otpauth://totp/new?secret=GEZDGNBVGY3TQOJQ");
+    EXPECT_EQ(edited.value(model::fields::Otp), vault::toOtpAuthUri(*vault::parseOtpAuthUri(data.otp)));
     EXPECT_TRUE(edited.field(model::fields::Otp)->isProtected);
     EXPECT_EQ(edited.field("TOTP Seed"), nullptr);
     EXPECT_EQ(edited.field("TOTP Settings"), nullptr);
@@ -158,6 +163,117 @@ TEST(EntryEditData, OneTimePassword)
     data.otp.clear();
     const model::Entry cleared = applyEntryEdit(data, edited);
     EXPECT_EQ(cleared.field(model::fields::Otp), nullptr);
+}
+
+TEST(EntryEditData, RemovingTheCodeRemovesEveryFormOfIt)
+{
+    model::Entry entry = makeEntry(5, "Both");
+    entry.setValue(model::fields::Otp, "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", true);
+    entry.setValue(std::string(vault::kTimeOtpSecretBase32Field), "JBSWY3DPEHPK3PXP", true);
+    entry.setValue(std::string(vault::kTimeOtpPeriodField), "30", true);
+    EntryEditData data = entryEditData(entry);
+    EXPECT_TRUE(data.customFields.empty());
+    data.otp.clear();
+    const model::Entry cleared = applyEntryEdit(data, entry);
+    for (const model::StringField& field : cleared.strings)
+        EXPECT_FALSE(vault::isTotpField(field.key)) << field.key;
+    EXPECT_FALSE(vault::totpConfig(cleared));
+
+    // A new code replaces both forms with the link alone.
+    data.otp = "otpauth://totp/y?secret=GEZDGNBVGY3TQOJQ";
+    const model::Entry replaced = applyEntryEdit(data, entry);
+    EXPECT_EQ(replaced.field(std::string(vault::kTimeOtpSecretBase32Field)), nullptr);
+    EXPECT_EQ(vault::totpConfig(replaced)->secret, vault::parseOtpAuthUri(data.otp)->secret);
+}
+
+TEST(EntryEditData, EmailIsAFieldOfItsOwn)
+{
+    model::Entry entry = makeEntry(6, "Mail");
+    entry.setValue(std::string(kEmailField), "sam@example.org");
+    EntryEditData data = entryEditData(entry);
+    EXPECT_EQ(data.email, "sam@example.org");
+    EXPECT_TRUE(data.customFields.empty());
+    EXPECT_TRUE(isReservedFieldName("email"));
+    EXPECT_EQ(applyEntryEdit(data, entry), entry);
+
+    data.email.clear();
+    EXPECT_EQ(applyEntryEdit(data, entry).field(std::string(kEmailField)), nullptr);
+    model::Entry bare = makeEntry(7, "Bare");
+    EntryEditData added = entryEditData(bare);
+    added.email = "new@example.org";
+    EXPECT_EQ(applyEntryEdit(added, bare).value(std::string(kEmailField)), "new@example.org");
+}
+
+TEST(EntryEditData, FurtherWebsitesKeepTheirFields)
+{
+    model::Entry entry = makeEntry(8, "Sites");
+    entry.setValue("URL-2", "https://two.example.org");
+    entry.setValue("URL-3", "https://three.example.org");
+    entry.setValue("URLs", "not a website field");
+    EntryEditData data = entryEditData(entry);
+    ASSERT_EQ(data.websites.size(), 2u);
+    EXPECT_EQ(data.websites[0], (EntryEditData::Website{"URL-2", "https://two.example.org"}));
+    ASSERT_EQ(data.customFields.size(), 1u);
+    EXPECT_EQ(applyEntryEdit(data, entry), entry);
+
+    // Removing one renumbers nothing; adding one continues the numbering.
+    data.websites.erase(data.websites.begin());
+    data.websites.push_back({{}, "https://four.example.org"});
+    data.websites.push_back({{}, ""});
+    const model::Entry edited = applyEntryEdit(data, entry);
+    EXPECT_EQ(edited.field("URL-2"), nullptr);
+    EXPECT_EQ(edited.value("URL-3"), "https://three.example.org");
+    EXPECT_EQ(edited.value("URL-4"), "https://four.example.org");
+    EXPECT_EQ(edited.field("URL-5"), nullptr);
+    EXPECT_EQ(edited.value("URLs"), "not a website field");
+
+    // An emptied website goes.
+    EntryEditData again = entryEditData(edited);
+    again.websites[0].value.clear();
+    EXPECT_EQ(applyEntryEdit(again, edited).field("URL-3"), nullptr);
+}
+
+TEST(EntryEditData, TagsAsOtherProgramsSplitThem)
+{
+    model::Entry entry = makeEntry(9, "Tagged");
+    entry.tags = {"a:b", std::string(kFavouriteTag), "c"};
+    EntryEditData data = entryEditData(entry);
+    EXPECT_EQ(data.tags, (std::vector<std::string>{"a", "b", "c"}));
+    // Left alone, the tags stay as they were written.
+    EXPECT_EQ(applyEntryEdit(data, entry).tags, entry.tags);
+
+    data.tags = {"x"};
+    EXPECT_EQ(applyEntryEdit(data, entry).tags, (std::vector<std::string>{"x", std::string(kFavouriteTag)}));
+
+    data.tags = {"ok", "no:colon"};
+    const std::vector<EditProblem> problems = editProblems(data);
+    ASSERT_EQ(problems.size(), 1u);
+    EXPECT_EQ(problems[0], (EditProblem{EditProblem::Kind::TagInvalid, 1}));
+}
+
+TEST(EntryEditData, PasskeyFieldsSurviveAnEditUntouched)
+{
+    model::Entry entry = makeEntry(10, "Passkey");
+    for (const std::string_view key : {browser::passkey_fields::UserName, browser::passkey_fields::CredentialId,
+                                       browser::passkey_fields::PrivateKeyPem, browser::passkey_fields::RelyingParty,
+                                       browser::passkey_fields::UserHandle})
+        entry.setValue(std::string(key), "value of " + std::string(key), key != browser::passkey_fields::UserName);
+    entry.setValue(std::string(browser::passkey_fields::AlternativeUserName), "sam");
+    EntryEditData data = entryEditData(entry);
+    EXPECT_TRUE(data.customFields.empty());
+    data.title = "Renamed";
+    data.password = "new";
+    data.customFields.push_back({"Note", "1", false});
+    const model::Entry edited = applyEntryEdit(data, entry);
+    for (const model::StringField& field : entry.strings) {
+        if (!browser::isPasskeyField(field.key))
+            continue;
+        const model::StringField* kept = edited.field(field.key);
+        ASSERT_NE(kept, nullptr) << field.key;
+        EXPECT_EQ(*kept, field);
+    }
+    for (const std::string_view key : {browser::passkey_fields::PrivateKeyPem, browser::passkey_fields::UserHandle})
+        EXPECT_TRUE(isReservedFieldName(key));
 }
 
 TEST(EntryEditData, NewEntry)

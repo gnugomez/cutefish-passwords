@@ -7,6 +7,9 @@
 #include "app/session.h"
 #include "app/system_events.h"
 #include "app/toolkit_clipboard.h"
+#include "browser/manifest.h"
+#include "browser/public_suffix.h"
+#include "browser/socket_location.h"
 #include "shell/desktopservices.h"
 #include "shell/services.h"
 #include "shell/shell.h"
@@ -79,9 +82,16 @@ int main(int argc, char** argv)
 
     app::Preferences preferences(configPath.empty() ? base::paths::cutefishConfig("passwords") : configPath);
     app::BusSystemEvents systemEvents(bus, base::dbus::Connection::system(&application.loop()));
+    // Another settings file is another instance, with its own backups and
+    // its own socket, so that it never answers the user's browsers.
+    const std::string instance = shell::instanceSuffix(configPath);
+    const std::string backups = configPath.empty()
+                                    ? base::paths::stateHome() + "/cutefish-passwords/backups"
+                                    : std::filesystem::path(configPath).parent_path().string() + "/backups";
     app::SessionEnvironment environment;
     environment.pool = &base::ThreadPool::global();
     environment.systemEvents = &systemEvents;
+    environment.backupDirectory = backups;
     app::Session session(std::move(environment));
     app::ToolkitClipboard clipboard;
     app::ClipboardGuard guard(clipboard, app::loopTimers());
@@ -94,6 +104,15 @@ int main(int argc, char** argv)
     options.restoresSize = true;
     options.iconSource = kIcon;
     options.exit = [&application] { application.quit(); };
+    options.backupDirectory = backups;
+    const std::string runtime = base::paths::runtimeDirectory();
+    options.browser.available = !runtime.empty();
+    options.browser.socketPath = instance.empty()
+                                     ? browser::socketPath(runtime)
+                                     : browser::socketDirectory(runtime) + "/browser-" + instance + ".socket";
+    options.browser.publicSuffixListPath = std::string(browser::kSystemPublicSuffixList);
+    options.browser.home = base::paths::home();
+    options.browser.hostPath = browser::installedHostPath();
     shell::Shell shell(services, std::move(options));
 
     auto activate = service.activateRequested.connect([&shell](const std::string& token) { shell.activate(token); });

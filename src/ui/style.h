@@ -129,6 +129,7 @@ enum class PasswordsColor : uint16_t {
     // which also fills its tile while it is selected.
     CategoryTile,
     CategoryAll,
+    CategoryFavourites,
     CategoryPasskeys,
     CategoryCodes,
     CategorySecurity,

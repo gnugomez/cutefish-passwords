@@ -3,9 +3,11 @@
 
 #include "ui/sidebaritems.h"
 
+#include "ui/entrydetaildata.h"
+#include "vault/totp.h"
+
 #include <algorithm>
 #include <map>
-#include <set>
 
 namespace passwords::ui {
 
@@ -94,6 +96,7 @@ bool isCategory(SidebarItem::Kind kind)
 {
     switch (kind) {
     case SidebarItem::Kind::AllItems:
+    case SidebarItem::Kind::Favourites:
     case SidebarItem::Kind::Passkeys:
     case SidebarItem::Kind::OneTimeCodes:
     case SidebarItem::Kind::Security:
@@ -114,7 +117,7 @@ static bool isRecycleBin(const model::Database& database, const model::Group& gr
 
 static bool hasCode(const model::Entry& entry)
 {
-    return !entry.value(model::fields::Otp).empty() || !entry.value("TOTP Seed").empty();
+    return vault::totpConfig(entry).has_value();
 }
 
 static size_t countEntries(const model::Group& group)
@@ -147,6 +150,7 @@ struct Census
 {
     size_t entries = 0;
     size_t codes = 0;
+    size_t favourites = 0;
     std::map<std::string, size_t> tags;
 };
 
@@ -158,12 +162,10 @@ static void takeCensus(const model::Database& database, const model::Group& grou
         ++census.entries;
         if (hasCode(entry))
             ++census.codes;
-        // A tag an entry carries twice counts the entry once.
-        std::set<std::string> seen;
-        for (const std::string& tag : entry.tags) {
-            if (!tag.empty() && seen.insert(tag).second)
-                ++census.tags[tag];
-        }
+        if (isFavourite(entry))
+            ++census.favourites;
+        for (const std::string& tag : displayTags(entry.tags))
+            ++census.tags[tag];
     }
     for (const model::Group& child : group.groups)
         takeCensus(database, child, census);
@@ -188,6 +190,9 @@ std::vector<SidebarItem> buildSidebarItems(const model::Database& database, cons
 
     std::vector<SidebarItem> items;
     items.push_back({std::string(sidebar_ids::AllItems), Kind::AllItems, "All", "all-items", 0, census.entries});
+    if (census.favourites > 0)
+        items.push_back({std::string(sidebar_ids::Favourites), Kind::Favourites, "Favourites", "favourite", 0,
+                         census.favourites});
     if (counts.passkeys)
         items.push_back({std::string(sidebar_ids::Passkeys), Kind::Passkeys, "Passkeys", "passkey", 0, counts.passkeys});
     items.push_back({std::string(sidebar_ids::OneTimeCodes), Kind::OneTimeCodes, "Codes", "one-time-codes", 0, census.codes});

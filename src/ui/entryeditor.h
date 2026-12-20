@@ -26,6 +26,7 @@ class TextField;
 
 namespace passwords::ui {
 
+class ActionRow;
 class CustomFieldRow;
 class FormCard;
 class Footnote;
@@ -45,7 +46,9 @@ class TextFormRow;
 // for their rows, "editor:reveal", "editor:generate", "editor:group",
 // "editor:input:tags", "editor:notes", "editor:custom:<n>" with ":key",
 // ":value", ":protect" and ":remove", "editor:addField", "editor:otpProblem",
-// "editor:fieldProblem", and for an entry that is not new "editor:delete".
+// "editor:fieldProblem", "editor:input:website:<n>" with
+// "editor:website:<n>:remove" for the further websites, "editor:addWebsite",
+// "editor:tagProblem", and for an entry that is not new "editor:delete".
 class EntryEditor : public cutefish::ui::View
 {
 public:
@@ -111,6 +114,9 @@ private:
 
     void rebuild();
     void rebuildCustomFields();
+    // Without updating the state while the editor is still being built.
+    void rebuildWebsites(bool update = true);
+    void readWebsites();
     void addCustomField();
     void removeCustomField(size_t index);
     void readCustomFields();
@@ -124,6 +130,7 @@ private:
     bool m_revealed = false;
     bool m_otpValid = true;
     std::vector<CustomState> m_custom;
+    std::vector<EntryEditData::Website> m_websites;
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_confirm;
 
     cutefish::ui::ScrollView* m_scroll;
@@ -134,9 +141,15 @@ private:
     FormCard* m_organizeCard = nullptr;
     TextFormRow* m_title = nullptr;
     TextFormRow* m_userName = nullptr;
+    TextFormRow* m_email = nullptr;
     TextFormRow* m_password = nullptr;
     TextFormRow* m_url = nullptr;
     TextFormRow* m_otp = nullptr;
+    // Where the further websites' rows start in the fields card.
+    size_t m_websitesStart = 0;
+    std::vector<TextFormRow*> m_websiteRows;
+    ActionRow* m_addWebsite = nullptr;
+    Footnote* m_tagProblem = nullptr;
     GlyphButton* m_reveal = nullptr;
     GlyphButton* m_generate = nullptr;
     Footnote* m_otpProblem = nullptr;

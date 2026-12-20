@@ -352,3 +352,70 @@ TEST(EditingLogic, NewEntriesHaveTheStandardFields)
     EXPECT_TRUE(entry.field(model::fields::Password)->isProtected);
     EXPECT_FALSE(entry.field(model::fields::Title)->isProtected);
 }
+
+TEST_F(EditTest, EmailAndFurtherWebsitesAreEdited)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:edit");
+    ASSERT_TRUE(editing());
+    ASSERT_TRUE(driver().shows("editor:input:Email"));
+    EXPECT_LT(driver().frame("editor:input:UserName").y, driver().frame("editor:input:Email").y);
+    retype("editor:input:Email", "sam@example.org");
+
+    // Two websites added, the first removed again: the second keeps its field.
+    EXPECT_TRUE(driver().click("editor:addWebsite"));
+    driver().layout();
+    ASSERT_TRUE(driver().shows("editor:input:website:0"));
+    EXPECT_TRUE(driver().hasFocus("editor:input:website:0"));
+    driver().typeText("one.example.org");
+    EXPECT_TRUE(driver().click("editor:addWebsite"));
+    driver().layout();
+    driver().typeText("two.example.org");
+    driver().click("editor:save");
+    EXPECT_FALSE(editing());
+    const model::Entry* chat = session->findEntry(uuidOf("Chat"));
+    ASSERT_TRUE(chat);
+    EXPECT_EQ(chat->value("Email"), "sam@example.org");
+    EXPECT_EQ(chat->value("URL-2"), "one.example.org");
+    EXPECT_EQ(chat->value("URL-3"), "two.example.org");
+
+    driver().click("detail:edit");
+    driver().layout();
+    ASSERT_TRUE(driver().shows("editor:website:0:remove"));
+    EXPECT_TRUE(driver().click("editor:website:0:remove"));
+    driver().layout();
+    EXPECT_EQ(driver().text("editor:input:website:0"), "two.example.org");
+    driver().click("editor:save");
+    chat = session->findEntry(uuidOf("Chat"));
+    EXPECT_EQ(chat->field("URL-2"), nullptr);
+    EXPECT_EQ(chat->value("URL-3"), "two.example.org");
+    driver().layout();
+    EXPECT_TRUE(driver().shows("detail:field:URL-3"));
+}
+
+TEST_F(EditTest, ATagWithAColonIsRefused)
+{
+    startUnlocked();
+    selectTitle("Chat");
+    driver().click("detail:edit");
+    cutefish::ui::ScrollEvent toTheEnd;
+    toTheEnd.deltaY = 2000;
+    driver().scroll("editor:scroll", toTheEnd);
+    retype("editor:input:tags", "home, a:b");
+    driver().layout();
+    EXPECT_TRUE(driver().shows("editor:tagProblem"));
+    cutefish::ui::ScrollEvent toTheTop;
+    toTheTop.deltaY = -2000;
+    driver().scroll("editor:scroll", toTheTop);
+    driver().click("editor:save");
+    EXPECT_TRUE(editing());
+    driver().scroll("editor:scroll", toTheEnd);
+    retype("editor:input:tags", "home");
+    driver().layout();
+    EXPECT_FALSE(driver().shows("editor:tagProblem"));
+    driver().scroll("editor:scroll", toTheTop);
+    driver().click("editor:save");
+    EXPECT_FALSE(editing());
+    EXPECT_EQ(session->findEntry(uuidOf("Chat"))->tags, std::vector<std::string>{"home"});
+}

@@ -31,6 +31,11 @@ struct EntryRow
     // What the quick access popup offers to copy besides the password.
     bool hasUserName = false;
     bool hasVerificationCode = false;
+    // Shown with a small star.
+    bool favourite = false;
+    bool hasPasskey = false;
+    // A passkey and no password: what the list says it is.
+    bool onlyPasskey = false;
 };
 
 EntryRow entryRowFor(const model::Entry& entry);
@@ -50,6 +55,11 @@ struct SortOrder
     Key key = Key::Title;
     bool ascending = true;
 };
+
+// The order as kept in the preferences ("website-descending" and so on),
+// and back; text that names no order gives the default.
+std::string sortOrderPreference(SortOrder order);
+SortOrder sortOrderFromPreference(std::string_view text);
 
 // Orders rows that come in title order, as an empty search lists them: ties
 // keep that order, rows without a website go last whatever the direction,

@@ -10,10 +10,14 @@
 #include "support.h"
 
 #include "app/clipboard_guard.h"
+#include "app/copies.h"
 #include "app/preferences.h"
+#include "browser/entry_fields.h"
+#include "browser/manifest.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
 #include "shell/shell.h"
+#include "ui/browserprompt.h"
 #include "ui/entrylist.h"
 #include "ui/passwordswindow.h"
 #include "ui/preferencesdialog.h"
@@ -111,8 +115,38 @@ int main(int argc, char** argv)
     const std::string password = "correct horse";
     model::Time now = 1'800'000'000;
     const std::string path = scratch.file("Household.kdbx");
-    if (!shell::test::writeSampleDatabase(path, password, now))
+    namespace passkey = browser::passkey_fields;
+    shell::test::EntryExtras mailExtras;
+    mailExtras.fields = {{"Email", "sam@example.org"},
+                         {"URL-2", "https://webmail.example.net"},
+                         {"URL-3", "https://mail.example.com/app"}};
+    shell::test::EntryExtras passkeyExtras;
+    passkeyExtras.fields = {{std::string(passkey::UserName), "sam"},
+                            {std::string(passkey::CredentialId), "Y3JlZGVudGlhbA"},
+                            {std::string(passkey::PrivateKeyPem), "not a key"},
+                            {std::string(passkey::RelyingParty), "forum.example.org"},
+                            {std::string(passkey::UserHandle), "dXNlcg"}};
+    if (!shell::test::writeDatabase(path, password, now,
+                                    {
+                                        {"", {{"Chat", "sam", "chat secret", "chat.example.org", {}, {}},
+                                              {"Forum", "", "", "https://forum.example.org", {}, {"Passkey"}}}},
+                                        {"Work", {{"Mail", "sam", "mail secret", "https://mail.example.org/login", {},
+                                                   {"work", "Favorite"}}}},
+                                        {"Home",
+                                         {{"Bank", "", "bank secret", "",
+                                           "otpauth://totp/Bank:sam?secret=JBSWY3DPEHPK3PXP&issuer=Bank", {"money"}}}},
+                                    },
+                                    {{"Mail", mailExtras}, {"Forum", passkeyExtras}}))
         return 1;
+    // A home with two browsers, one of them answered by another program.
+    const std::string config = scratch.file("home/.config");
+    std::filesystem::create_directories(config + "/vivaldi");
+    std::filesystem::create_directories(config + "/chromium/NativeMessagingHosts");
+    std::ofstream(config + "/chromium/NativeMessagingHosts/" + browser::manifestFileName())
+        << R"({"name":"x","path":"/usr/bin/another-program","type":"stdio"})";
+    std::filesystem::create_directories(scratch.file("run"));
+    std::filesystem::permissions(scratch.file("run"), std::filesystem::perms::owner_all);
+
 
     cutefish::base::ThreadPool pool(1);
     FakeTimers sessionTimers;
@@ -122,12 +156,14 @@ int main(int argc, char** argv)
     FakeClipboard clipboard;
     app::ClipboardGuard guard(clipboard, clipboardTimers.factory());
     app::Preferences preferences(scratch.file("passwords.conf"));
+    preferences.setBrowserIntegration(true);
     app::SessionEnvironment environment;
     environment.pool = &pool;
     environment.clock = [&now] { return now; };
     environment.timers = sessionTimers.factory();
     environment.watches = watches.factory();
     environment.newKdfParameters = &fastKdf;
+    environment.backupDirectory = scratch.file("backups");
     int result = 0;
     {
         app::Session session(std::move(environment));
@@ -137,6 +173,11 @@ int main(int argc, char** argv)
         shell::ShellOptions options;
         options.statusItems = true;
         options.iconSource = "system-lock-screen";
+        options.backupDirectory = scratch.file("backups");
+        options.browser.available = true;
+        options.browser.socketPath = scratch.file("run/browser.socket");
+        options.browser.home = scratch.file("home");
+        options.browser.hostPath = "/usr/lib/cutefish-passwords-browser-host";
         shell::Shell shell(services, options);
         shell.activate();
         ui::PasswordsWindow& window = *shell.window();
@@ -180,6 +221,18 @@ int main(int argc, char** argv)
         }
         driver->layout();
         saver.save(window.window(), "browser");
+        const auto select = [&window, &driver](const std::string& title) {
+            for (const ui::EntryRow& row : window.entryList().rows()) {
+                if (row.title == title)
+                    window.entryList().selectByUser(row.uuid);
+            }
+            driver->layout();
+        };
+        select("Mail");
+        saver.save(window.window(), "favourite-email-websites");
+        select("Forum");
+        saver.save(window.window(), "passkey");
+        select("Bank");
         hover(*driver, "detail:field:Password");
         saver.save(window.window(), "browser-hover");
         driver->click("detail:field:Password");
@@ -203,6 +256,82 @@ int main(int argc, char** argv)
         shell.settings()->dialog().close();
         TestDriver::waitFor([&driver] { return driver->dialog() == nullptr; });
 
+        // Each question a browser asks, as its window shows it.
+        std::vector<std::pair<std::string, ui::PromptContent>> prompts;
+        {
+            ui::PromptContent content;
+            content.title = "Connect Browser";
+            content.site = "Household";
+            content.message = "A browser extension asks to connect to this database. Once connected, it can ask for "
+                              "the logins and passkeys of the sites you visit, and each site still asks you first. "
+                              "Name the browser to recognise it later.";
+            content.hasName = true;
+            content.name = "Browser";
+            content.confirmText = "Connect";
+            prompts.emplace_back("prompt-associate", content);
+        }
+        {
+            ui::PromptContent content;
+            content.title = "Allow Access";
+            content.site = "example.org";
+            content.host = "accounts.mail.example.org";
+            content.message = "This site asks for your logins. Choose the ones it may fill in.";
+            content.choices = {{"Mail", "sam@example.org", true}, {"Mail (work)", "sam.w@example.org", false}};
+            content.rememberText = "Remember for this site";
+            content.confirmText = "Allow";
+            content.cancelText = "Deny";
+            prompts.emplace_back("prompt-access", content);
+        }
+        {
+            ui::PromptContent content;
+            content.title = "Save Password";
+            content.site = "example.net";
+            content.host = "shop.example.net";
+            content.message = "Save the password for bob in “Browser Logins”?";
+            content.confirmText = "Save";
+            content.cancelText = "Not Now";
+            prompts.emplace_back("prompt-save", content);
+        }
+        {
+            ui::PromptContent content;
+            content.title = "Create Group";
+            content.message = "The browser extension asks to create the group “Shopping/Clothes” for the logins it "
+                              "saves.";
+            content.confirmText = "Create";
+            prompts.emplace_back("prompt-group", content);
+        }
+        {
+            ui::PromptContent content;
+            content.title = "Save Passkey";
+            content.site = "example.com";
+            content.host = "www.example.com";
+            content.message = "Save a passkey for alice? You can then sign in to this site with it, without a "
+                              "password.";
+            content.multipleChoice = false;
+            content.choices = {{"New Entry", {}, true}, {"Example", "Replaces the passkey for alice", false}};
+            content.confirmText = "Save";
+            prompts.emplace_back("prompt-passkey-register", content);
+        }
+        {
+            ui::PromptContent content;
+            content.title = "Sign In with Passkey";
+            content.site = "forum.example.org";
+            content.host = "forum.example.org";
+            content.message = "Choose the passkey to sign in to this site with.";
+            content.multipleChoice = false;
+            content.choices = {{"Forum (Passkey)", "sam", true}, {"Forum", "sam.alt", false}};
+            content.confirmText = "Sign In";
+            prompts.emplace_back("prompt-passkey-use", content);
+        }
+        for (auto& [state, content] : prompts) {
+            ui::PromptDialog prompt(content);
+            prompt.show();
+            if (cutefish::ui::Window* promptWindow = prompt.window()) {
+                promptWindow->setScale(scale);
+                saver.save(*promptWindow, state);
+            }
+        }
+
         shell.showQuickAccess();
         if (cutefish::ui::Window* popup = shell.quickAccess().window()) {
             std::unique_ptr<TestDriver> quick = driverFor(*popup);
@@ -210,6 +339,17 @@ int main(int argc, char** argv)
             saver.save(*popup, "quick");
         }
         shell.quickAccess().close();
+
+        // Another device's copy beside the database: the window offers it.
+        std::filesystem::copy_file(path, scratch.file("Household (conflicted copy 2026-12-01).kdbx"));
+        shell.copies().rescan();
+        // Once the toast has come in.
+        for (int frame = 0; frame < 40; ++frame) {
+            TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(16));
+            cutefish::ui::TestInput::presentFrame(window.window());
+        }
+        driver->layout();
+        saver.save(window.window(), "merge-offer");
 
         session.lock();
         driver->layout();

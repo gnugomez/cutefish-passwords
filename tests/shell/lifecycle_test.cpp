@@ -305,3 +305,18 @@ TEST_F(ShellTest, AKeyChangedElsewhereAsksForTheNewOne)
     unlockWith("a new password");
     EXPECT_EQ(session->state(), app::State::Unlocked);
 }
+
+TEST_F(ShellTest, SettingsShowsWhereBackupsGo)
+{
+    urls.canReveal = true;
+    startUnlocked();
+    shell->settings()->open();
+    std::unique_ptr<cutefish::ui::TestDriver> dialog = dialogDriver();
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_EQ(dialog->text("preferences:backups"), scratch.file("backups"));
+    // Without the browser integration there is no Browsers section.
+    EXPECT_FALSE(dialog->shows("preferences:browserIntegration"));
+    ASSERT_TRUE(dialog->shows("preferences:revealBackups"));
+    EXPECT_TRUE(dialog->click("preferences:revealBackups"));
+    EXPECT_EQ(urls.revealed, std::vector<std::string>{scratch.file("backups")});
+}

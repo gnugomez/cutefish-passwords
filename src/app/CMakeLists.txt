@@ -8,6 +8,7 @@ pkg_check_modules(BOTAN REQUIRED IMPORTED_TARGET botan-3)
 # The running session over the toolkit's base library only.
 add_library(passwords-app STATIC
     clipboard_guard.cpp
+    copies.cpp
     environment.cpp
     preferences.cpp
     service.cpp

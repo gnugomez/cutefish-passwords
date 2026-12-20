@@ -88,6 +88,7 @@ std::unique_ptr<Session> SessionTest::makeSession()
     environment.watches = watches.factory();
     environment.systemEvents = &systemEvents;
     environment.newKdfParameters = &fastKdf;
+    environment.backupDirectory = backupDirectory;
     auto created = std::make_unique<Session>(std::move(environment));
     m_subscriptions.clear();
     m_subscriptions.push_back(created->stateChanged.connect([this](State state) { states.push_back(state); }));

@@ -22,8 +22,10 @@ enum class ErrorCode {
     None,
     // Not a KDBX file at all.
     NotKdbx,
-    // KDBX, but older than 4.0 or newer than this code knows.
+    // KDBX older than 4.0, or the format before KDBX.
     UnsupportedVersion,
+    // KDBX newer than this code knows.
+    NewerVersion,
     UnsupportedCipher,
     UnsupportedKdf,
     // The header's authentication failed: the password or key file is wrong.

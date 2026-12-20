@@ -19,6 +19,7 @@ struct SidebarItem
 {
     enum class Kind {
         AllItems,
+        Favourites,
         Passkeys,
         OneTimeCodes,
         Security,
@@ -48,6 +49,7 @@ bool isCategory(SidebarItem::Kind kind);
 
 namespace sidebar_ids {
 inline constexpr std::string_view AllItems = "all";
+inline constexpr std::string_view Favourites = "favourites";
 inline constexpr std::string_view Passkeys = "passkeys";
 inline constexpr std::string_view OneTimeCodes = "otp";
 inline constexpr std::string_view Security = "security";
@@ -79,14 +81,16 @@ struct SidebarCounts
     std::optional<size_t> passkeys;
 };
 
-// The categories: All, Passkeys while counted, Codes, Security and Deleted,
+// The categories: All, Favourites while an entry is one, Passkeys while
+// counted, Codes, Security and Deleted,
 // Deleted only while the database keeps deleted entries or still has a
 // recycle bin. Then the groups below the root as a tree, depth first in file
 // order, without the recycle bin and what it holds, then the entries' tags
-// outside the recycle bin, sorted without regard to ASCII case. A section
+// outside the recycle bin as displayTags() gives them, sorted without regard
+// to ASCII case. A section
 // shows only when it has something under it.
 //
-// Counts: All and Codes count the entries outside the recycle bin, Deleted
+// Counts: All, Favourites and Codes count the entries outside the recycle bin, Deleted
 // those inside it, a group its entries and those of the groups within it,
 // a tag the entries outside the recycle bin that carry it.
 std::vector<SidebarItem> buildSidebarItems(const model::Database& database, const SidebarCounts& counts = {});

@@ -54,8 +54,12 @@ class FakeUrlOpener final : public UrlOpener
 {
 public:
     void open(const std::string& url) override { opened.push_back(url); }
+    bool canRevealFolders() override { return canReveal; }
+    void revealFolder(const std::string& path) override { revealed.push_back(path); }
 
     std::vector<std::string> opened;
+    bool canReveal = false;
+    std::vector<std::string> revealed;
 };
 
 // The whole application around a real session on files in a scratch
@@ -73,7 +77,8 @@ protected:
     // holding "Bank" (with a one-time password and the tag "money") and
     // "Chat" at the root.
     void writeSampleDatabase(const std::string& path);
-    void writeDatabase(const std::string& path, const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups);
+    void writeDatabase(const std::string& path, const std::vector<std::pair<std::string, std::vector<EntrySpec>>>& groups,
+                       const std::map<std::string, EntryExtras>& extras = {});
     // Makes the shell (and its window, shown) over the preferences as they are.
     void start();
     // The sample database chosen, unlocked through the window.
@@ -123,6 +128,8 @@ protected:
     FakeUrlOpener urls;
     std::string databasePath;
     std::string preferencesPath;
+    // What start() gives the shell for the browser integration: none.
+    BrowserOptions browserOptions;
     std::unique_ptr<app::ClipboardGuard> guard;
     std::unique_ptr<app::Preferences> preferences;
     std::unique_ptr<app::Session> session;

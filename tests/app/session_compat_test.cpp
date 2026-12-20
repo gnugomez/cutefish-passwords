@@ -68,8 +68,8 @@ TEST_F(SessionTest, CustomDataIsAnEditWithoutHistory)
     createUnlocked();
     const model::Uuid uuid = onlyEntry(session->database()).uuid;
     changes.clear();
-    EXPECT_TRUE(session->setCustomData("KPXC_BROWSER_Laptop", std::string("key")));
-    EXPECT_FALSE(session->setCustomData("KPXC_BROWSER_Laptop", std::string("key")));
+    EXPECT_TRUE(session->setCustomData("Association_Laptop", std::string("key")));
+    EXPECT_FALSE(session->setCustomData("Association_Laptop", std::string("key")));
     EXPECT_TRUE(session->setEntryCustomData(uuid, "remembered", std::string("example.com")));
     EXPECT_EQ(changes.size(), 2u);
     EXPECT_TRUE(saveTimer().isActive());
@@ -78,13 +78,13 @@ TEST_F(SessionTest, CustomDataIsAnEditWithoutHistory)
     const std::optional<model::Database> disk = OtherProgram(path, "password").open();
     ASSERT_TRUE(disk);
     ASSERT_EQ(disk->meta.customData.size(), 1u);
-    EXPECT_EQ(disk->meta.customData[0], (model::CustomDataItem{"KPXC_BROWSER_Laptop", "key", now}));
+    EXPECT_EQ(disk->meta.customData[0], (model::CustomDataItem{"Association_Laptop", "key", now}));
     const model::Entry& entry = onlyEntry(*disk);
     ASSERT_EQ(entry.customData.size(), 1u);
     EXPECT_EQ(entry.customData[0].value, "example.com");
     EXPECT_TRUE(entry.history.empty());
 
-    EXPECT_TRUE(session->setCustomData("KPXC_BROWSER_Laptop", std::nullopt));
+    EXPECT_TRUE(session->setCustomData("Association_Laptop", std::nullopt));
     EXPECT_TRUE(session->database().meta.customData.empty());
 }
 

@@ -14,6 +14,8 @@
 namespace passwords::shell {
 
 std::string unlockErrorText(app::UnlockError error);
+// A quieter second line under the message; empty when there is none.
+std::string unlockErrorHint(app::UnlockError error);
 std::string createFailureText(const app::CreateFailure& failure);
 // Why a save failed, for the toast that offers to retry.
 std::string saveFailureText(vault::StorageError error);

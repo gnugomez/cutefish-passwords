@@ -3,22 +3,72 @@
 
 #include "ui/entrydetaildata.h"
 
+#include "browser/entry_fields.h"
+#include "vault/totp.h"
+
 #include <algorithm>
 #include <array>
 
 namespace passwords::ui {
 
-// The older form of a one-time password, a seed and its settings.
-static constexpr std::string_view kLegacySeed = "TOTP Seed";
-static constexpr std::string_view kLegacySettings = "TOTP Settings";
-
 bool isStandardField(std::string_view key)
 {
-    static constexpr std::array<std::string_view, 8> standard = {
-        model::fields::Title, model::fields::UserName, model::fields::Password, model::fields::Url,
-        model::fields::Notes, model::fields::Otp,      kLegacySeed,             kLegacySettings,
+    static constexpr std::array<std::string_view, 6> standard = {
+        model::fields::Title, model::fields::UserName, model::fields::Password,
+        model::fields::Url,   model::fields::Notes,    kEmailField,
     };
-    return std::find(standard.begin(), standard.end(), key) != standard.end();
+    return std::find(standard.begin(), standard.end(), key) != standard.end() || vault::isTotpField(key)
+           || browser::isAdditionalUrlField(key) || browser::isPasskeyField(key);
+}
+
+bool isFavourite(const model::Entry& entry)
+{
+    return std::find(entry.tags.begin(), entry.tags.end(), kFavouriteTag) != entry.tags.end();
+}
+
+static std::string_view trimmed(std::string_view text)
+{
+    const size_t start = text.find_first_not_of(" \t\r\n");
+    if (start == std::string_view::npos)
+        return {};
+    const size_t end = text.find_last_not_of(" \t\r\n");
+    return text.substr(start, end - start + 1);
+}
+
+std::vector<std::string> displayTags(const std::vector<std::string>& tags)
+{
+    std::vector<std::string> shown;
+    for (const std::string& tag : tags) {
+        std::string_view rest = tag;
+        while (true) {
+            const size_t separator = rest.find_first_of(":;,");
+            const std::string_view piece = trimmed(rest.substr(0, separator));
+            if (!piece.empty() && piece != kFavouriteTag
+                && std::find(shown.begin(), shown.end(), piece) == shown.end())
+                shown.emplace_back(piece);
+            if (separator == std::string_view::npos)
+                break;
+            rest.remove_prefix(separator + 1);
+        }
+    }
+    return shown;
+}
+
+bool isValidTag(std::string_view tag)
+{
+    return tag.find_first_of(":;,") == std::string_view::npos;
+}
+
+// The first version holding the passkey since the last one without it.
+static model::Time passkeyCreated(const model::Entry& entry)
+{
+    model::Time created = entry.times.creation;
+    for (size_t i = 0; i < entry.history.size(); ++i) {
+        if (!browser::hasPasskey(entry.history[i]))
+            created = i + 1 < entry.history.size() ? entry.history[i + 1].times.lastModification
+                                                   : entry.times.lastModification;
+    }
+    return created;
 }
 
 EntryDetailData entryDetailData(const model::Entry& entry)
@@ -28,25 +78,32 @@ EntryDetailData entryDetailData(const model::Entry& entry)
     data.uuid = entry.uuid;
     data.title = std::string(entry.value(model::fields::Title));
     data.iconId = entry.iconId;
-
     const auto addStandard = [&](Kind kind, std::string_view key) {
         const model::StringField* field = entry.field(key);
         if (field && !field->value.empty())
             data.fields.push_back({kind, field->key, field->value, field->isProtected || kind == Kind::Password});
     };
     addStandard(Kind::UserName, model::fields::UserName);
+    addStandard(Kind::Email, kEmailField);
     addStandard(Kind::Password, model::fields::Password);
     addStandard(Kind::Url, model::fields::Url);
+    for (const model::StringField& field : entry.strings) {
+        if (browser::isAdditionalUrlField(field.key) && !field.value.empty())
+            data.fields.push_back({Kind::ExtraUrl, field.key, field.value, field.isProtected});
+    }
     for (const model::StringField& field : entry.strings) {
         if (!isStandardField(field.key) && !field.value.empty())
             data.fields.push_back({Kind::Custom, field.key, field.value, field.isProtected});
     }
-
-    data.hasVerificationCode = !entry.value(model::fields::Otp).empty() || !entry.value(kLegacySeed).empty();
+    data.hasVerificationCode = vault::totpConfig(entry).has_value();
+    if (const std::optional<browser::PasskeySummary> passkey = browser::passkeySummary(entry))
+        data.passkey = EntryDetailData::Passkey{passkey->relyingParty, passkey->userName, passkeyCreated(entry)};
+    data.favourite = isFavourite(entry);
+    data.qualityCheck = entry.qualityCheck;
     data.notes = std::string(entry.value(model::fields::Notes));
     for (const model::Attachment& attachment : entry.attachments)
         data.attachments.push_back({attachment.name, attachment.data ? uint64_t(attachment.data->size()) : 0});
-    data.tags = entry.tags;
+    data.tags = displayTags(entry.tags);
     data.created = entry.times.creation;
     data.modified = entry.times.lastModification;
     return data;

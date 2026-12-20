@@ -132,6 +132,19 @@ TEST_F(SessionTest, AnotherFormatIsUnsupported)
     EXPECT_EQ(unlockErrors, std::vector<UnlockError>{UnlockError::UnsupportedFormat});
 }
 
+TEST_F(SessionTest, AnOlderFormatVersionIsToldApart)
+{
+    // The signatures of the format, then version 3.1.
+    std::string bytes = {char(0x03), char(0xD9), char(0xA2), char(0x9A), char(0x67), char(0xFB), char(0x4B), char(0xB5),
+                         char(0x01), char(0x00), char(0x03), char(0x00)};
+    bytes += std::string(200, '\0');
+    writeRaw(path, bytes);
+    session->setDatabasePath(path);
+    ASSERT_TRUE(session->unlock(password("password")));
+    drainPool();
+    EXPECT_EQ(unlockErrors, std::vector<UnlockError>{UnlockError::OlderVersion});
+}
+
 TEST_F(SessionTest, ADamagedPayloadIsCorrupted)
 {
     createUnlocked();

@@ -15,6 +15,9 @@ static constexpr const char* kClipboardClearSeconds = "Security/clipboardClearSe
 static constexpr const char* kShowInMenuBar = "Interface/showInMenuBar";
 static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
+static constexpr const char* kSortOrder = "Interface/sortOrder";
+static constexpr const char* kBrowserIntegration = "Browser/enabled";
+static constexpr const char* kBrowserManifests = "Browser/manifests";
 static constexpr const char* kKeyFilesGroup = "KeyFiles/";
 
 // Database paths hold slashes, which the settings file reads as groups:
@@ -145,6 +148,42 @@ void Preferences::setColumnWidths(const std::vector<int>& widths)
     for (const int width : widths)
         texts.push_back(std::to_string(width));
     m_settings.setValue(kColumnWidths, texts);
+    m_settings.sync();
+    changed.emit();
+}
+
+std::string Preferences::sortOrder() const
+{
+    return m_settings.stringValue(kSortOrder);
+}
+
+void Preferences::setSortOrder(const std::string& order)
+{
+    store(kSortOrder, order);
+}
+
+bool Preferences::browserIntegration() const
+{
+    return m_settings.boolValue(kBrowserIntegration, false);
+}
+
+void Preferences::setBrowserIntegration(bool enabled)
+{
+    storeBool(kBrowserIntegration, enabled);
+}
+
+std::vector<std::string> Preferences::browserManifests() const
+{
+    return m_settings.stringListValue(kBrowserManifests);
+}
+
+void Preferences::setBrowserManifests(std::vector<std::string> browsers)
+{
+    std::sort(browsers.begin(), browsers.end());
+    browsers.erase(std::unique(browsers.begin(), browsers.end()), browsers.end());
+    if (m_settings.contains(kBrowserManifests) && browserManifests() == browsers)
+        return;
+    m_settings.setValue(kBrowserManifests, browsers);
     m_settings.sync();
     changed.emit();
 }

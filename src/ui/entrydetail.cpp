@@ -38,9 +38,12 @@ static std::string fieldLabel(const EntryDetailData::Field& field)
     switch (field.kind) {
     case EntryDetailData::Field::Kind::UserName:
         return tr("User Name");
+    case EntryDetailData::Field::Kind::Email:
+        return tr("Email");
     case EntryDetailData::Field::Kind::Password:
         return tr("Password");
     case EntryDetailData::Field::Kind::Url:
+    case EntryDetailData::Field::Kind::ExtraUrl:
         return tr("Website");
     case EntryDetailData::Field::Kind::Custom:
         return field.key;
@@ -60,14 +63,22 @@ static std::string copyText(const EntryDetailData::Field& field)
     switch (field.kind) {
     case EntryDetailData::Field::Kind::UserName:
         return tr("Copy User Name");
+    case EntryDetailData::Field::Kind::Email:
+        return tr("Copy Email Address");
     case EntryDetailData::Field::Kind::Password:
         return tr("Copy Password");
     case EntryDetailData::Field::Kind::Url:
+    case EntryDetailData::Field::Kind::ExtraUrl:
         return tr("Copy Website");
     case EntryDetailData::Field::Kind::Custom:
         return format(tr("Copy “{field}”"), {{"field", field.key}});
     }
     return tr("Copy");
+}
+
+static bool isWebsite(const EntryDetailData::Field& field)
+{
+    return field.kind == EntryDetailData::Field::Kind::Url || field.kind == EntryDetailData::Field::Kind::ExtraUrl;
 }
 
 // Why the password should be changed, after the heading.
@@ -91,7 +102,7 @@ static std::string recommendationText(const EntryDetailData& entry)
 class TitleBlock : public View
 {
 public:
-    explicit TitleBlock(const EntryDetailData& entry, std::function<void()> edit)
+    TitleBlock(const EntryDetailData& entry, std::function<void()> edit, std::function<void()> favourite)
     {
         setName("detail:titleBlock");
         setLayoutHints(fillingWidth());
@@ -109,6 +120,16 @@ public:
         m_longestWord->setFontSize(metrics::titleSize);
         m_longestWord->setWeight(600);
         m_longestWord->setVisible(false);
+        // The title as two lines take it, measured without touching the
+        // title itself, whose line count only layout() sets.
+        m_twoLines = addChild<Label>(m_title->text());
+        m_twoLines->setFontSize(metrics::titleSize);
+        m_twoLines->setWeight(600);
+        m_twoLines->setWrap(true);
+        m_twoLines->setElide(Label::Elide::Right);
+        m_twoLines->setMaximumLineCount(2);
+        m_twoLines->setVisible(false);
+        m_title->setMaximumLineCount(1);
         m_subtitle = addChild<Label>(subtitleOf(entry));
         m_subtitle->setName("detail:subtitle");
         m_subtitle->setFontSize(metrics::subtitleSize);
@@ -118,6 +139,13 @@ public:
         m_edit = addChild<Button>(entry.inRecentlyDeleted ? tr("Recover") : tr("Edit"));
         m_edit->setName(entry.inRecentlyDeleted ? "detail:recover" : "detail:edit");
         m_edit->onClicked = std::move(edit);
+        m_favourite = addChild<GlyphButton>(entry.favourite ? "favourite-filled" : "favourite");
+        m_favourite->setName("detail:favourite");
+        m_favourite->setToolTip(entry.favourite ? tr("Remove from Favourites") : tr("Add to Favourites"));
+        m_favourite->setColor(entry.favourite ? std::optional<ColorRecipe>(PasswordsColor::CategoryFavourites)
+                                              : std::optional<ColorRecipe>(ColorId::DisabledText));
+        m_favourite->setVisible(!entry.inRecentlyDeleted);
+        m_favourite->onClicked = std::move(favourite);
     }
 
     SizeF sizeHint() const override { return {0, metrics::detailTile}; }
@@ -142,10 +170,15 @@ protected:
         const double editWidth = std::ceil(edit.width);
         const double editX = snap(width - metrics::cardHorizontalPadding - editWidth, scale);
         m_edit->setGeometry({editX, snap((height - edit.height) / 2, scale), editWidth, edit.height});
+        if (m_favourite->isVisible()) {
+            const SizeF star = m_favourite->sizeHint();
+            m_favourite->setGeometry({snap(editX - metrics::rowSpacing - star.width, scale),
+                                      snap((height - star.height) / 2, scale), star.width, star.height});
+        }
         const double x = left + tile + metrics::rowSpacing;
         const double inner = textWidth(width);
-        textHeight(inner);
-        const double titleHeight = std::ceil(m_title->heightForWidth(inner));
+        m_title->setMaximumLineCount(wrapsAt(inner) ? 2 : 1);
+        const double titleHeight = titleHeightAt(inner);
         const double subtitleHeight = m_subtitle->isVisible() ? std::ceil(m_subtitle->sizeHint().height) : 0;
         const double top = snap((height - titleHeight - subtitleHeight) / 2, scale);
         m_title->setColor(ColorId::Text);
@@ -157,15 +190,24 @@ private:
     double textWidth(double width) const
     {
         const double x = metrics::cardHorizontalPadding + metrics::detailTile + metrics::rowSpacing;
-        const double editX = width - metrics::cardHorizontalPadding - std::ceil(m_edit->sizeHint().width);
-        return std::max(1.0, editX - metrics::rowSpacing - x);
+        double end = width - metrics::cardHorizontalPadding - std::ceil(m_edit->sizeHint().width);
+        if (m_favourite->isVisible())
+            end -= metrics::rowSpacing + m_favourite->sizeHint().width;
+        return std::max(1.0, end - metrics::rowSpacing - x);
+    }
+
+    // A second line only when it holds the longest word whole.
+    bool wrapsAt(double width) const { return std::ceil(m_longestWord->sizeHint().width) <= width; }
+
+    double titleHeightAt(double width) const
+    {
+        return std::ceil(wrapsAt(width) ? m_twoLines->heightForWidth(width) : m_longestWord->sizeHint().height);
     }
 
     double textHeight(double width) const
     {
-        m_title->setMaximumLineCount(std::ceil(m_longestWord->sizeHint().width) <= width ? 2 : 1);
         const double subtitle = m_subtitle->isVisible() ? std::ceil(m_subtitle->sizeHint().height) : 0;
-        return std::ceil(m_title->heightForWidth(width)) + subtitle;
+        return titleHeightAt(width) + subtitle;
     }
 
     static std::string longestWord(const std::string& text)
@@ -191,8 +233,10 @@ private:
     LetterTile* m_tile;
     Label* m_title;
     Label* m_longestWord;
+    Label* m_twoLines;
     Label* m_subtitle;
     Button* m_edit;
+    GlyphButton* m_favourite;
 };
 
 // An entry in Deleted: deleting it for good, quietly under the cards.
@@ -325,17 +369,24 @@ void EntryDetail::rebuild()
         return;
     }
     const EntryDetailData& entry = *m_entry;
-    m_column->addChild<TitleBlock>(entry, [this] {
-        if (m_entry && m_entry->inRecentlyDeleted)
-            recoverRequested.emit();
-        else
-            editRequested.emit();
-    });
+    m_column->addChild<TitleBlock>(
+        entry,
+        [this] {
+            if (m_entry && m_entry->inRecentlyDeleted)
+                recoverRequested.emit();
+            else
+                editRequested.emit();
+        },
+        [this] {
+            if (m_entry)
+                favouriteRequested.emit(!m_entry->favourite);
+        });
 
     if ((entry.weakPassword || entry.reusedBy > 0) && !entry.inRecentlyDeleted) {
         auto* card = m_column->addChild<RecommendationCard>(tr("This password should be changed."),
                                                             recommendationText(entry), tr("Change Password…"));
         card->onAction = [this] { editRequested.emit(); };
+        card->setSecondaryAction(tr("Hide Recommendation"), [this] { hideRecommendationRequested.emit(); });
     }
 
     std::vector<CardRow*> rows;
@@ -353,17 +404,47 @@ void EntryDetail::rebuild()
         m_codeRow->onCopy = [this] { copyVerificationCodeRequested.emit(); };
         rows.push_back(m_codeRow);
     };
+    const auto addPasskey = [&] {
+        const EntryDetailData::Passkey& passkey = *entry.passkey;
+        const std::string created = passkey.created > 0
+                                        ? format(tr("Created {date}"), {{"date", formattedDate(passkey.created)}})
+                                        : std::string(tr("Saved"));
+        FieldRow* row = card()->addChild<FieldRow>(std::string(kPasskeyRowKey), tr("Passkey"), created, false);
+        row->setToolTip(format(tr("{user} on {site}"), {{"user", passkey.userName}, {"site", passkey.site}}));
+        row->onClicked = [this](PointF position) { openPasskeyMenu(position); };
+        rows.push_back(row);
+        // The passkey's account and site, when the rows above do not say them.
+        const auto shows = [&entry](EntryDetailData::Field::Kind kind, const std::string& value) {
+            return std::any_of(entry.fields.begin(), entry.fields.end(), [&](const EntryDetailData::Field& field) {
+                return field.kind == kind
+                       && (field.value == value || (isWebsite(field) && urlHost(field.value) == urlHost(value)));
+            });
+        };
+        if (!passkey.userName.empty() && !shows(EntryDetailData::Field::Kind::UserName, passkey.userName))
+            rows.push_back(card()->addChild<InfoRow>("passkeyUser", tr("Passkey User Name"), passkey.userName));
+        if (!shows(EntryDetailData::Field::Kind::Url, passkey.site)
+            && !shows(EntryDetailData::Field::Kind::ExtraUrl, passkey.site))
+            rows.push_back(card()->addChild<InfoRow>("passkeySite", tr("Passkey Website"), passkey.site));
+    };
     bool codeAdded = false;
+    bool passkeyAdded = false;
     for (const EntryDetailData::Field& field : entry.fields) {
+        using Kind = EntryDetailData::Field::Kind;
+        // The passkey follows the password, or takes its place.
+        if (entry.passkey && !passkeyAdded && field.kind != Kind::UserName && field.kind != Kind::Email
+            && field.kind != Kind::Password) {
+            addPasskey();
+            passkeyAdded = true;
+        }
         // The code follows the password, or comes first among the others.
-        if (entry.hasVerificationCode && !codeAdded && field.kind != EntryDetailData::Field::Kind::UserName
-            && field.kind != EntryDetailData::Field::Kind::Password) {
+        if (entry.hasVerificationCode && !codeAdded && field.kind != Kind::UserName && field.kind != Kind::Email
+            && field.kind != Kind::Password) {
             addCode();
             codeAdded = true;
         }
         // A website shows its host; the whole address is in the tooltip, and
         // the menu copies and opens it.
-        const bool url = field.kind == EntryDetailData::Field::Kind::Url;
+        const bool url = isWebsite(field);
         FieldRow* row = card()->addChild<FieldRow>(field.key, fieldLabel(field), url ? urlHost(field.value) : field.value,
                                                    field.isProtected);
         if (url)
@@ -374,6 +455,8 @@ void EntryDetail::rebuild()
         m_fieldRows.push_back(row);
         rows.push_back(row);
     }
+    if (entry.passkey && !passkeyAdded)
+        addPasskey();
     if (entry.hasVerificationCode && !codeAdded)
         addCode();
     if (!entry.group.empty())
@@ -423,10 +506,20 @@ void EntryDetail::openFieldMenu(const std::string& key, PointF position)
                                           : (password ? tr("Show Password") : tr("Show"));
         m_menu->addItem(text, [this, key, revealed] { setRevealed(key, !revealed); });
     }
-    if (field->kind == EntryDetailData::Field::Kind::Url) {
+    if (isWebsite(*field)) {
         const std::string url = field->value;
         m_menu->addItem(tr("Open Website"), [this, url] { openUrlRequested.emit(url); });
     }
+    m_menu->popupAt(window(), position);
+}
+
+void EntryDetail::openPasskeyMenu(PointF position)
+{
+    if (!m_entry || !window())
+        return;
+    m_menu = std::make_unique<Menu>();
+    const size_t remove = m_menu->addItem(tr("Delete Passkey…"), [this] { deletePasskeyRequested.emit(); });
+    m_menu->setItemEnabled(remove, !m_entry->inRecentlyDeleted);
     m_menu->popupAt(window(), position);
 }
 

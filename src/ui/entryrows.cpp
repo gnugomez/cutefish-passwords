@@ -3,6 +3,10 @@
 
 #include "ui/entryrows.h"
 
+#include "browser/entry_fields.h"
+#include "ui/entrydetaildata.h"
+#include "vault/totp.h"
+
 #include <algorithm>
 
 namespace passwords::ui {
@@ -51,8 +55,16 @@ EntryRow entryRowFor(const model::Entry& entry)
     if (const std::string_view url = trimmed(entry.value(model::fields::Url)); !url.empty())
         row.website = urlHost(url);
     row.hasUserName = !entry.value(model::fields::UserName).empty();
-    row.hasVerificationCode = !entry.value(model::fields::Otp).empty() || !entry.value("TOTP Seed").empty();
-    const std::string_view userName = trimmed(entry.value(model::fields::UserName));
+    row.hasVerificationCode = vault::totpConfig(entry).has_value();
+    row.favourite = isFavourite(entry);
+    const std::optional<browser::PasskeySummary> passkey = browser::passkeySummary(entry);
+    row.hasPasskey = browser::hasPasskey(entry);
+    row.onlyPasskey = row.hasPasskey && entry.value(model::fields::Password).empty();
+    if (row.website.empty() && passkey)
+        row.website = urlHost(passkey->relyingParty);
+    std::string_view userName = trimmed(entry.value(model::fields::UserName));
+    if (userName.empty() && passkey)
+        userName = trimmed(passkey->userName);
     if (!userName.empty())
         row.subtitle = std::string(userName);
     else
@@ -69,6 +81,38 @@ static bool lessIgnoringCase(const std::string& a, const std::string& b)
 {
     return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
                                         [](char x, char y) { return asciiLower(x) < asciiLower(y); });
+}
+
+static constexpr std::pair<SortOrder::Key, std::string_view> kSortKeys[] = {
+    {SortOrder::Key::Title, "title"},
+    {SortOrder::Key::Website, "website"},
+    {SortOrder::Key::DateCreated, "created"},
+    {SortOrder::Key::DateEdited, "edited"},
+};
+
+std::string sortOrderPreference(SortOrder order)
+{
+    std::string text;
+    for (const auto& [key, name] : kSortKeys) {
+        if (key == order.key)
+            text = std::string(name);
+    }
+    return text + (order.ascending ? "-ascending" : "-descending");
+}
+
+SortOrder sortOrderFromPreference(std::string_view text)
+{
+    const size_t dash = text.rfind('-');
+    if (dash == std::string_view::npos)
+        return {};
+    const std::string_view direction = text.substr(dash + 1);
+    if (direction != "ascending" && direction != "descending")
+        return {};
+    for (const auto& [key, name] : kSortKeys) {
+        if (text.substr(0, dash) == name)
+            return {key, direction == "ascending"};
+    }
+    return {};
 }
 
 void sortRows(std::vector<EntryRow>& rows, SortOrder order)

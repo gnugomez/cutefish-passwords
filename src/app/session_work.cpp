@@ -83,9 +83,11 @@ static UnlockError unlockErrorFor(kdbx::ErrorCode code)
         return UnlockError::WrongKey;
     case kdbx::ErrorCode::Corrupted:
         return UnlockError::Corrupted;
+    case kdbx::ErrorCode::UnsupportedVersion:
+        return UnlockError::OlderVersion;
     case kdbx::ErrorCode::None:
     case kdbx::ErrorCode::NotKdbx:
-    case kdbx::ErrorCode::UnsupportedVersion:
+    case kdbx::ErrorCode::NewerVersion:
     case kdbx::ErrorCode::UnsupportedCipher:
     case kdbx::ErrorCode::UnsupportedKdf:
         break;

@@ -7,6 +7,8 @@ find_package(CutefishToolkit REQUIRED)
 add_library(passwords-shell STATIC
     activity.cpp
     browsercontroller.cpp
+    browserintegration.cpp
+    browserprompter.cpp
     copying.cpp
     desktopservices.cpp
     editingcontroller.cpp
@@ -18,5 +20,5 @@ add_library(passwords-shell STATIC
     texts.cpp
     windowcontroller.cpp
 )
-target_link_libraries(passwords-shell PUBLIC passwords-ui passwords-app Cutefish::Toolkit)
+target_link_libraries(passwords-shell PUBLIC passwords-ui passwords-app passwords-browser Cutefish::Toolkit)
 target_compile_options(passwords-shell PRIVATE -Wall -Wextra)

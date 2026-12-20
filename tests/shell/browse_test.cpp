@@ -3,6 +3,9 @@
 
 #include "fixture.h"
 
+#include <algorithm>
+
+#include "browser/entry_fields.h"
 #include "shell/browsercontroller.h"
 #include "ui/browserview.h"
 #include "ui/entrydetail.h"
@@ -343,15 +346,130 @@ TEST_F(ShellTest, TheSortMenuOrdersTheList)
     EXPECT_EQ(found.size(), 3u);
 }
 
-TEST_F(ShellTest, PasskeysShowOnceCounted)
+TEST_F(ShellTest, PasskeysTileCountsAndListsPasskeyEntries)
+{
+    EntrySpec passkey{"Forum (Passkey)", "sam", "", "https://forum.example.org", {}, {"Passkey"}};
+    namespace fields = browser::passkey_fields;
+    EntryExtras extras;
+    extras.fields = {{std::string(fields::UserName), "sam"},
+                     {std::string(fields::CredentialId), "Y3JlZA"},
+                     {std::string(fields::PrivateKeyPem), "pem"},
+                     {std::string(fields::RelyingParty), "forum.example.org"},
+                     {std::string(fields::UserHandle), "dXNlcg"}};
+    writeDatabase(databasePath, {{"", {{"Chat", "sam", "chat secret", "chat.example.org", {}, {}}, passkey}}},
+                  {{passkey.title, extras}});
+    preferences->setDatabasePath(databasePath);
+    start();
+    unlockWith(kPassword);
+    ASSERT_TRUE(driver().shows("sidebar:passkeys"));
+    EXPECT_EQ(driver().text("sidebar:count:passkeys"), "1");
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::Passkeys));
+    driver().layout();
+    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Forum (Passkey)"});
+    EXPECT_EQ(window().entryList().rows()[0].subtitle, "sam");
+    EXPECT_TRUE(window().entryList().rows()[0].onlyPasskey);
+}
+
+TEST_F(ShellTest, FavouritesFromTheStarAndTheMenu)
 {
     startUnlocked();
-    EXPECT_FALSE(driver().shows("sidebar:passkeys"));
-    shell->browser()->setPasskeyCount(2);
+    EXPECT_FALSE(driver().shows("sidebar:favourites"));
+    selectTitle("Mail");
+    ASSERT_TRUE(driver().shows("detail:favourite"));
+    EXPECT_TRUE(driver().click("detail:favourite"));
+    const model::Entry* mail = session->findEntry(uuidOf("Mail"));
+    ASSERT_TRUE(mail);
+    EXPECT_NE(std::ranges::find(mail->tags, "Favorite"), mail->tags.end());
+    EXPECT_EQ(mail->tags.front(), "work");
     driver().layout();
-    ASSERT_TRUE(driver().shows("sidebar:passkeys"));
-    EXPECT_EQ(driver().text("sidebar:count:passkeys"), "2");
-    shell->browser()->setPasskeyCount(std::nullopt);
+    ASSERT_TRUE(driver().shows("sidebar:favourites"));
+    EXPECT_EQ(driver().text("sidebar:count:favourites"), "1");
+    // Not a tag of its own in the sidebar.
+    EXPECT_FALSE(driver().shows("sidebar:tag:Favorite"));
+    EXPECT_TRUE(driver().shows("sidebar:tag:work"));
+
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::Favourites));
     driver().layout();
-    EXPECT_FALSE(driver().shows("sidebar:passkeys"));
+    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Mail"});
+    EXPECT_EQ(driver().text("header:listTitle"), "Favourites");
+    EXPECT_TRUE(window().entryList().rows()[0].favourite);
+    EXPECT_TRUE(driver().shows("entries:favourite:0"));
+
+    // The context menu takes it back off; the place goes with the last one.
+    window().entryList().contextMenuRequested.emit(uuidOf("Mail"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Remove from Favourites"));
+    mail = session->findEntry(uuidOf("Mail"));
+    EXPECT_EQ(std::ranges::find(mail->tags, "Favorite"), mail->tags.end());
+    driver().layout();
+    EXPECT_FALSE(driver().shows("sidebar:favourites"));
+
+    window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));
+    window().entryList().contextMenuRequested.emit(uuidOf("Chat"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Add to Favourites"));
+    driver().layout();
+    EXPECT_EQ(driver().text("sidebar:count:favourites"), "1");
+}
+
+TEST_F(ShellTest, EmailAndFurtherWebsitesAreRowsOfTheirOwn)
+{
+    EntryExtras extras;
+    extras.fields = {{"Email", "sam@example.org"}, {"URL-2", "https://mail.example.net"}, {"KP2A_URL_1", "other.example.com"}};
+    writeDatabase(databasePath, {{"", {{"Mail", "sam", "mail secret", "https://mail.example.org", {}, {}}}}},
+                  {{"Mail", extras}});
+    preferences->setDatabasePath(databasePath);
+    start();
+    unlockWith(kPassword);
+    selectTitle("Mail");
+    ASSERT_TRUE(driver().shows("detail:field:Email"));
+    EXPECT_EQ(driver().text("detail:value:Email"), "sam@example.org");
+    // Right under the user name.
+    EXPECT_LT(driver().frame("detail:field:UserName").y, driver().frame("detail:field:Email").y);
+    EXPECT_LT(driver().frame("detail:field:Email").y, driver().frame("detail:field:Password").y);
+    ASSERT_TRUE(driver().shows("detail:field:URL-2"));
+    ASSERT_TRUE(driver().shows("detail:field:KP2A_URL_1"));
+    EXPECT_LT(driver().frame("detail:field:URL").y, driver().frame("detail:field:URL-2").y);
+    EXPECT_TRUE(chooseForField("URL-2", "Open Website"));
+    EXPECT_EQ(urls.opened, std::vector<std::string>{"https://mail.example.net"});
+    EXPECT_TRUE(chooseForField("KP2A_URL_1", "Open Website"));
+    EXPECT_EQ(urls.opened.back(), "https://other.example.com");
+}
+
+TEST_F(ShellTest, ARecommendationCanBeHiddenAndShownAgain)
+{
+    writeDatabase(databasePath, {{"", {{"Forum", "sam", "1234", "forum.example.org", {}, {}},
+                                       {"Mail", "sam", "Vq7#mZ2!pL9@xR4$tW", "mail.example.org", {}, {}}}}});
+    preferences->setDatabasePath(databasePath);
+    start();
+    unlockWith(kPassword);
+    EXPECT_EQ(driver().text("sidebar:count:security"), "1");
+    selectTitle("Forum");
+    ASSERT_TRUE(driver().shows("detail:hideRecommendation"));
+    EXPECT_TRUE(driver().click("detail:hideRecommendation"));
+    EXPECT_FALSE(session->findEntry(uuidOf("Forum"))->qualityCheck);
+    driver().layout();
+    EXPECT_FALSE(driver().shows("detail:recommendation"));
+    EXPECT_TRUE(shell->browser()->securityReport().issues.empty());
+
+    window().entryList().contextMenuRequested.emit(uuidOf("Forum"), {200, 200});
+    ASSERT_TRUE(driver().choosePopupItem("Show Security Recommendations"));
+    EXPECT_TRUE(session->findEntry(uuidOf("Forum"))->qualityCheck);
+    driver().layout();
+    EXPECT_EQ(driver().text("sidebar:count:security"), "1");
+}
+
+TEST_F(ShellTest, TheSortOrderIsRemembered)
+{
+    startUnlocked();
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Bank", "Chat", "Mail"}));
+    window().sortOrderChanged.emit(ui::SortOrder{ui::SortOrder::Key::Title, false});
+    EXPECT_EQ(preferences->sortOrder(), "title-descending");
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Mail", "Chat", "Bank"}));
+
+    // A window made again takes it from the preferences.
+    shell->closeWindow();
+    cutefish::ui::TestDriver::waitFor([this] { return shell->window() == nullptr; });
+    shell->activate();
+    driver().layout();
+    EXPECT_EQ(window().sortOrder(), (ui::SortOrder{ui::SortOrder::Key::Title, false}));
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Mail", "Chat", "Bank"}));
 }

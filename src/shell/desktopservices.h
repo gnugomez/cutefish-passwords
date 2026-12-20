@@ -6,6 +6,7 @@
 #include "shell/services.h"
 
 #include <memory>
+#include <optional>
 
 namespace cutefish::ui {
 class FileChooser;
@@ -33,6 +34,12 @@ class DesktopUrlOpener final : public UrlOpener
 {
 public:
     void open(const std::string& url) override;
+    // Through the file manager's bus service, when one runs or can start.
+    bool canRevealFolders() override;
+    void revealFolder(const std::string& path) override;
+
+private:
+    std::optional<bool> m_canReveal;
 };
 
 } // namespace passwords::shell

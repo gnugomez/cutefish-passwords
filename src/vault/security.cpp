@@ -31,7 +31,7 @@ SecurityReport analyzeSecurity(const model::Database& database)
             && std::any_of(path.begin(), path.end(), [&bin](const model::Group* group) { return group->uuid == bin; }))
             return;
         const std::string_view password = entry.value(model::fields::Password);
-        if (password.empty())
+        if (password.empty() || !entry.qualityCheck)
             return;
         holders[password].push_back(entry.uuid);
         if (estimateStrength(password) == Strength::Weak)

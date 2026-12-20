@@ -11,6 +11,7 @@ target_link_libraries(passwords-shell-support PUBLIC passwords-app GTest::gtest)
 add_executable(passwords-shell-scenario-tests
     main.cpp
     browse_test.cpp
+    browser_bridge_test.cpp
     edit_test.cpp
     fixture.cpp
     flows_test.cpp
@@ -43,5 +44,8 @@ set(PASSWORDS_CAPTURE_DIRECTORY "" CACHE PATH "Where the shell-capture test writ
 if(PASSWORDS_CAPTURE_DIRECTORY)
     add_test(NAME shell-capture COMMAND passwords-shell-capture ${PASSWORDS_CAPTURE_DIRECTORY} 1)
     add_test(NAME shell-capture-dark COMMAND passwords-shell-capture ${PASSWORDS_CAPTURE_DIRECTORY} 2 dark)
-    set_tests_properties(shell-capture shell-capture-dark PROPERTIES LABELS capture RESOURCE_LOCK passwords-ui)
+    add_test(NAME shell-capture-2x COMMAND passwords-shell-capture ${PASSWORDS_CAPTURE_DIRECTORY} 2)
+    add_test(NAME shell-capture-dark-1x COMMAND passwords-shell-capture ${PASSWORDS_CAPTURE_DIRECTORY} 1 dark)
+    set_tests_properties(shell-capture shell-capture-dark shell-capture-2x shell-capture-dark-1x
+                         PROPERTIES LABELS capture RESOURCE_LOCK passwords-ui)
 endif()

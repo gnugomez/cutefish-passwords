@@ -6,6 +6,7 @@
 #include "model/model.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,8 +20,11 @@ struct EntryDetailData
     {
         enum class Kind {
             UserName,
+            Email,
             Password,
             Url,
+            // A further website, under the first.
+            ExtraUrl,
             Custom,
         };
 
@@ -32,6 +36,18 @@ struct EntryDetailData
         std::string value;
         // Shown masked until revealed.
         bool isProtected = false;
+    };
+
+    // What may be shown of a passkey the entry holds: never its keys.
+    struct Passkey
+    {
+        bool operator==(const Passkey&) const = default;
+
+        // The site's domain, as the passkey was made for.
+        std::string site;
+        std::string userName;
+        // When the entry first held it, as far as its history tells.
+        model::Time created = 0;
     };
 
     struct Attachment
@@ -47,13 +63,20 @@ struct EntryDetailData
     model::Uuid uuid;
     std::string title;
     int iconId = 0;
-    // The user name, the password and the website, those of them the entry
-    // has a value for, then the other fields in the entry's order.
+    // The user name, the email address, the password, the website and the
+    // further websites, those of them the entry has a value for, then the
+    // other fields in the entry's order. Passkey fields are left out.
     std::vector<Field> fields;
     // The entry has a one-time password; the code itself comes separately.
     bool hasVerificationCode = false;
+    std::optional<Passkey> passkey;
+    // Tagged as a favourite (kFavouriteTag).
+    bool favourite = false;
+    // Weak and reused passwords are pointed out for it.
+    bool qualityCheck = true;
     std::string notes;
     std::vector<Attachment> attachments;
+    // As displayTags() gives them.
     std::vector<std::string> tags;
     model::Time created = 0;
     model::Time modified = 0;
@@ -70,9 +93,24 @@ struct EntryDetailData
 
 EntryDetailData entryDetailData(const model::Entry& entry);
 
-// Whether the field is one of those every entry has, or holds the one-time
-// password's settings, which the pane shows in rows of their own.
+// Whether the field is one the pane shows in a row of its own or not at
+// all: those every entry has, the email address, the further websites, the
+// one-time password's settings and the fields of a passkey.
 bool isStandardField(std::string_view key);
+
+// The custom field shown as the email address.
+inline constexpr std::string_view kEmailField = "Email";
+// The tag that makes an entry a favourite, as another program spells it.
+inline constexpr std::string_view kFavouriteTag = "Favorite";
+
+bool isFavourite(const model::Entry& entry);
+// The tags as another program reading the file shows them: each split at
+// ':', ';' and ',', trimmed, blank and repeated ones left out, and without
+// the favourite tag.
+std::vector<std::string> displayTags(const std::vector<std::string>& tags);
+// What a tag typed in the editor must not hold, as those programs split
+// tags there.
+bool isValidTag(std::string_view tag);
 
 // The code in groups of three digits ("123 456"), else of four ("1234 5678"),
 // else in two halves, the first the longer; shorter than four digits, or not

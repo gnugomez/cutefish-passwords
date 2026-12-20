@@ -103,6 +103,8 @@ public:
 
     FakeTimer& at(size_t index) { return *m_timers.at(index); }
     size_t size() const { return m_timers.size(); }
+    // Forgets them, once what made them is gone.
+    void clear() { m_timers.clear(); }
 
 private:
     std::vector<FakeTimer*> m_timers;
@@ -294,6 +296,8 @@ protected:
     SystemEvents systemEvents;
     model::Time now = 1'800'000'000;
     std::string path;
+    // What makeSession() gives the session; empty: none.
+    std::string backupDirectory;
     std::unique_ptr<Session> session;
     std::vector<State> states;
     std::vector<UnlockError> unlockErrors;

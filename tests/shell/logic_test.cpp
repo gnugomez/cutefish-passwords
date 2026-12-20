@@ -88,6 +88,7 @@ TEST(ShellLogic, Sentences)
     EXPECT_EQ(copiedText("UserName", false, 30), "User name copied.");
     for (app::UnlockError error : {app::UnlockError::WrongKey, app::UnlockError::UnreadableFile,
                                    app::UnlockError::UnreadableKeyFile, app::UnlockError::UnsupportedFormat,
-                                   app::UnlockError::Corrupted})
+                                   app::UnlockError::Corrupted, app::UnlockError::OlderVersion})
         EXPECT_FALSE(unlockErrorText(error).empty());
+    EXPECT_NE(unlockErrorText(app::UnlockError::OlderVersion).find("version 4"), std::string::npos);
 }

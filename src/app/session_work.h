@@ -45,6 +45,9 @@ enum class UnlockError {
     UnreadableKeyFile,
     // Not a KDBX 4 file, or one using a cipher or KDF this does not know.
     UnsupportedFormat,
+    // A database in an older version of the format, which its program
+    // converts to version 4.
+    OlderVersion,
     // KDBX 4 whose content fails its checks.
     Corrupted,
 };

@@ -19,10 +19,10 @@ static std::string lowered(std::string_view text)
     return result;
 }
 
-std::string instanceServiceName(const std::string& configPath)
+std::string instanceSuffix(const std::string& configPath)
 {
     if (configPath.empty())
-        return app::Service::kName;
+        return {};
     // FNV-1a: the same name for the same file on every run.
     uint64_t hash = 0xcbf29ce484222325ull;
     for (unsigned char c : configPath) {
@@ -33,7 +33,14 @@ std::string instanceServiceName(const std::string& configPath)
     std::string suffix;
     for (int shift = 60; shift >= 0; shift -= 4)
         suffix.push_back(kDigits[(hash >> shift) & 0xf]);
-    return std::string(app::Service::kName) + ".Config_" + suffix;
+    return suffix;
+}
+
+std::string instanceServiceName(const std::string& configPath)
+{
+    if (configPath.empty())
+        return app::Service::kName;
+    return std::string(app::Service::kName) + ".Config_" + instanceSuffix(configPath);
 }
 
 std::optional<std::string> websiteAddress(const std::string& url)

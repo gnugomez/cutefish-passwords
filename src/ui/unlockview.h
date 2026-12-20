@@ -28,8 +28,8 @@ class UnlockForm;
 // password, an optional key file, and Unlock. Return in the field unlocks.
 // Names: "unlock:name" (the heading), "unlock:path" (the sentence),
 // "unlock:password", "unlock:keyFile" (choose), "unlock:keyFileName",
-// "unlock:clearKeyFile", "unlock:error", "unlock:busy", "unlock:submit",
-// "unlock:other".
+// "unlock:clearKeyFile", "unlock:error", "unlock:hint", "unlock:busy",
+// "unlock:submit", "unlock:other".
 class UnlockView : public cutefish::ui::View
 {
 public:
@@ -45,8 +45,9 @@ public:
     // turning; the indicator stops when it ends.
     void setBusy(bool busy);
     bool isBusy() const;
-    // A failed attempt: the password cleared and focused, and the message.
-    void showError(std::string message);
+    // A failed attempt: the password cleared and focused, and the message,
+    // with a quieter line under it when there is more to say.
+    void showError(std::string message, std::string hint = {});
     // Back to a fresh form: no password, no message, not busy.
     void reset();
     void focusPassword();
@@ -74,6 +75,7 @@ private:
     cutefish::ui::Icon* m_glyph;
     cutefish::ui::Label* m_name;
     cutefish::ui::Label* m_path;
+    cutefish::ui::Label* m_hint;
     std::unique_ptr<UnlockForm> m_form;
     LinkLabel* m_chooseKeyFile;
     cutefish::ui::Label* m_keyFileName;

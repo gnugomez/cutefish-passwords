@@ -218,6 +218,19 @@ public:
     // credentialsChanged tells the outcome. False when not unlocked.
     bool changeCredentials(Credentials credentials);
 
+    // Reads the files with the keys in use (or those of the file before new
+    // credentials were saved) off the loop, and merges each that opens into
+    // the database, which a save follows when that changed it. `done` gets
+    // the paths merged and those that would not open, and is not called
+    // when the session locks first. False when not unlocked or already
+    // reading copies.
+    bool mergeCopies(std::vector<std::string> paths,
+                     std::function<void(std::vector<std::string> merged, std::vector<std::string> unreadable)> done);
+    // Edits, or merged content, not written to the file yet.
+    bool hasUnsavedEdits() const { return m_editGeneration > m_savedGeneration; }
+    // Where saves keep the file's previous versions; empty: beside it.
+    const std::string& backupDirectory() const { return m_environment.backupDirectory; }
+
     SaveState saveState() const { return m_saveState; }
     const SaveFailure& saveFailure() const { return m_saveFailure; }
     // After a failure: tries the save again now. When a last save at lock
@@ -307,6 +320,9 @@ private:
 
     cutefish::base::Job m_job;
     Job m_jobKind = Job::None;
+    // Reading unmerged copies, beside the other jobs: it changes nothing
+    // until it is back on the loop.
+    cutefish::base::Job m_copiesJob;
     // Of the save running.
     uint64_t m_runningGeneration = 0;
     uint64_t m_runningKeyGeneration = 0;
