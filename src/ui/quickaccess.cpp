@@ -189,6 +189,7 @@ void QuickAccess::updateSize()
 
 void QuickAccess::open()
 {
+    aboutToOpen.emit();
     if (m_window) {
         m_view->prepare();
         if (!m_fromItem)
@@ -228,6 +229,7 @@ void QuickAccess::open()
     m_window->setBackgroundBlur({0, 0, size.width, size.height}, Theme::current().windowRadius);
     m_window->show();
     m_view->focus();
+    opened.emit();
 }
 
 void QuickAccess::close()

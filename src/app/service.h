@@ -23,7 +23,9 @@ public:
     static constexpr const char* kPath = "/org/cutefish/Passwords";
     static constexpr const char* kInterface = "org.cutefish.Passwords";
 
-    Service();
+    // Under another bus name than kName, for a second, separate instance
+    // such as a test run's; the path and interface stay.
+    explicit Service(std::string name = kName);
     ~Service();
 
     Service(const Service&) = delete;
@@ -35,6 +37,7 @@ public:
     bool publish(cutefish::base::dbus::Connection* bus);
     // Owns the name; false when another instance does.
     bool claim();
+    const std::string& name() const { return m_name; }
 
     // open(as arguments, s activation_token): the arguments are another
     // launch's command line, kept for later use and ignored now.
@@ -43,8 +46,11 @@ public:
     cutefish::base::Signal<const std::string&> quickAccessRequested;
     // lock().
     cutefish::base::Signal<> lockRequested;
+    // quit(): ends the instance as its own Quit does, saving first.
+    cutefish::base::Signal<> quitRequested;
 
 private:
+    std::string m_name;
     cutefish::base::dbus::Connection* m_bus = nullptr;
     std::unique_ptr<cutefish::base::dbus::Object> m_object;
     bool m_claimed = false;
@@ -60,6 +66,7 @@ enum class Request {
 // answered and took over, so this launch can exit.
 bool handOffToRunningInstance(cutefish::base::dbus::Connection* bus, Request request,
                               const std::vector<std::string>& arguments, const std::string& activationToken,
-                              std::chrono::milliseconds timeout = std::chrono::seconds(3));
+                              std::chrono::milliseconds timeout = std::chrono::seconds(3),
+                              const std::string& name = Service::kName);
 
 } // namespace passwords::app

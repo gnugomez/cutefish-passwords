@@ -81,6 +81,12 @@ public:
     cutefish::base::Signal<> newEntryRequested;
     cutefish::base::Signal<> lockRequested;
     cutefish::base::Signal<> preferencesRequested;
+    // Quit from the menu or Control+Q; without a connection the application
+    // quits at once.
+    cutefish::base::Signal<> quitRequested;
+
+    // The application's icon in the About dialog, a themed icon's name.
+    void setIconSource(std::string source);
 
 private:
     class HeaderBar;
@@ -95,6 +101,7 @@ private:
     // The shown entry's field, through the detail's signal, when it has one.
     void copyField(const std::string& key);
     void copyVerificationCode();
+    void quit();
 
     cutefish::ui::Window m_window;
     Root* m_root;
@@ -107,6 +114,7 @@ private:
     std::unique_ptr<cutefish::ui::Menu> m_headerMenu;
     std::unique_ptr<cutefish::ui::AboutDialog> m_about;
     bool m_settingSearch = false;
+    std::string m_iconSource = "cutefish-passwords";
     cutefish::base::Subscription m_languageChanged;
     cutefish::base::Subscription m_themeChanged;
 };

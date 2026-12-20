@@ -248,7 +248,10 @@ static model::Entry mergedEntry(const Object& object, const model::Meta& meta)
     } else {
         const Digest digestA = detail::entryStateDigest(*a);
         const Digest digestB = detail::entryStateDigest(*b);
-        const bool aWins = std::tie(a->times.lastModification, digestA) >= std::tie(b->times.lastModification, digestB);
+        const Digest exactA = detail::entryExactDigest(*a);
+        const Digest exactB = detail::entryExactDigest(*b);
+        const bool aWins = std::tie(a->times.lastModification, digestA, exactA)
+            >= std::tie(b->times.lastModification, digestB, exactB);
         const model::Entry& winner = aWins ? *a : *b;
         const model::Entry& loser = aWins ? *b : *a;
         const Digest& winnerDigest = aWins ? digestA : digestB;

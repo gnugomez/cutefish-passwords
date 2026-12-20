@@ -172,4 +172,28 @@ private:
     cutefish::ui::Label* m_letter;
 };
 
+// How strong a password is: a track filled a quarter per level, in the
+// level's colour.
+class StrengthBar : public cutefish::ui::View
+{
+public:
+    static constexpr int kLevels = 4;
+    static constexpr double kHeight = 4;
+
+    // level: 0 weak, 1 fair, 2 good, 3 strong; empty shows the track alone.
+    void setLevel(int level, bool empty);
+
+    cutefish::ui::SizeF sizeHint() const override { return {0, kHeight}; }
+
+protected:
+    void paint(cutefish::ui::Painter& painter) override;
+
+private:
+    int m_level = 0;
+    bool m_empty = true;
+};
+
+// "Weak", "Fair", "Good" or "Strong" for a StrengthBar's level.
+std::string strengthLevelText(int level);
+
 } // namespace passwords::ui

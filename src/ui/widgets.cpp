@@ -6,6 +6,7 @@
 #include "ui/entryrows.h"
 #include "ui/style.h"
 
+#include "base/i18n.h"
 #include "ui/color_provider.h"
 #include "ui/icon.h"
 #include "ui/label.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 
 using namespace cutefish::ui;
+using cutefish::i18n::tr;
 
 namespace passwords::ui {
 
@@ -295,6 +297,42 @@ void LetterTile::paint(Painter& painter)
     const double radius = m_size >= metrics::detailTile ? theme.bigRadius : theme.smallRadius;
     painter.drawRoundedRect(localRect(), {radius, 0, themeCorners()},
                             color(m_selected ? PasswordsColor::SelectedTile : PasswordsColor::Tile));
+}
+
+void StrengthBar::setLevel(int level, bool empty)
+{
+    m_level = std::clamp(level, 0, kLevels - 1);
+    m_empty = empty;
+    requestPaint();
+}
+
+void StrengthBar::paint(Painter& painter)
+{
+    const RectF rect = localRect();
+    const RoundedShape shape{rect.height / 2, 0, Corners::Circular};
+    painter.drawRoundedRect(rect, shape, color(PasswordsColor::CountdownTrack));
+    if (m_empty)
+        return;
+    static constexpr PasswordsColor colors[kLevels] = {
+        PasswordsColor::StrengthWeak, PasswordsColor::StrengthFair, PasswordsColor::StrengthGood,
+        PasswordsColor::StrengthStrong,
+    };
+    const double fill = snap(rect.width * (m_level + 1) / kLevels, painter.scale());
+    painter.drawRoundedRect({0, 0, fill, rect.height}, shape, color(colors[m_level]));
+}
+
+std::string strengthLevelText(int level)
+{
+    switch (level) {
+    case 0:
+        return tr("Weak");
+    case 1:
+        return tr("Fair");
+    case 2:
+        return tr("Good");
+    default:
+        return tr("Strong");
+    }
 }
 
 } // namespace passwords::ui

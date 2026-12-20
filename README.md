@@ -21,6 +21,20 @@ cmake --build build
 sudo cmake --install build
 ```
 
+## Use
+
+Start Passwords from the launcher, or run `cutefish-passwords`. On first run
+it offers to open an existing database or create one. Only one instance runs:
+
+- `cutefish-passwords --quick` opens the quick access popup (search, copy,
+  unlock) in the running instance; bind it to a shortcut.
+- `cutefish-passwords --config FILE` keeps its settings in FILE instead of
+  `~/.config/cutefish/passwords.conf`, as a separate instance.
+
+While the menu bar item is shown, closing the window keeps Passwords running
+there; otherwise closing the window quits it. The database locks itself
+after the time chosen in Settings and when the screen locks.
+
 ## Tests
 
 ```sh

@@ -10,6 +10,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <functional>
+#include <string>
+
 using namespace passwords;
 using namespace passwords::vault;
 using test::canonical;
@@ -142,6 +146,77 @@ TEST_F(MergeTest, EqualTimesKeepBothStates)
     ASSERT_EQ(entry.history.size(), 2u);
     const std::string other(entry.history[1].value(model::fields::Password));
     EXPECT_TRUE((current == "local" && other == "remote") || (current == "remote" && other == "local"));
+}
+
+// What another program does when it rewrites an entry without changing it:
+// its fields in another order, and the empty standard fields written out.
+static void rewriteFields(model::Entry& entry)
+{
+    std::reverse(entry.strings.begin(), entry.strings.end());
+    for (std::string_view key : {model::fields::Notes, model::fields::Url, model::fields::UserName}) {
+        if (!entry.field(key))
+            entry.strings.push_back({std::string(key), {}, false});
+    }
+}
+
+TEST_F(MergeTest, RewrittenFieldsAreTheSameState)
+{
+    model::Database local = m_base;
+    setPassword(local, m_site, "changed", 2000);
+    model::Database remote = local;
+    model::Entry& rewritten = *findEntry(remote, m_site).item;
+    rewriteFields(rewritten);
+    for (model::Entry& item : rewritten.history)
+        rewriteFields(item);
+    ASSERT_NE(remote, local);
+
+    const model::Database merged = mergeBothWays(local, remote);
+    const model::Entry& entry = *findEntry(merged, m_site).item;
+    EXPECT_EQ(entry.value(model::fields::Password), "changed");
+    ASSERT_EQ(entry.history.size(), 1u);
+    EXPECT_EQ(entry.history[0].value(model::fields::Password), "secret");
+}
+
+TEST_F(MergeTest, RewrittenFieldsAddNoHistoryToAnyEntry)
+{
+    model::Database local = m_base;
+    for (int i = 0; i < 5; ++i)
+        addEntry(local, m_home, makeEntry("Entry " + std::to_string(i)), 1500).value();
+    model::Database remote = local;
+    std::function<void(model::Group&)> rewriteAll = [&](model::Group& group) {
+        for (model::Entry& entry : group.entries)
+            rewriteFields(entry);
+        for (model::Group& child : group.groups)
+            rewriteAll(child);
+    };
+    rewriteAll(remote.root);
+
+    model::Database merged = local;
+    merge(merged, remote);
+    vault::forEachEntry(merged, [](const model::Entry& entry, auto) { EXPECT_TRUE(entry.history.empty()); });
+
+    // A real change after the rewrite still makes history.
+    setPassword(remote, m_site, "later", 3000);
+    merge(merged, remote);
+    const model::Entry& site = *findEntry(merged, m_site).item;
+    EXPECT_EQ(site.value(model::fields::Password), "later");
+    EXPECT_EQ(site.history.size(), 1u);
+}
+
+TEST_F(MergeTest, EmptyAndMissingFieldsStillDifferFromAValue)
+{
+    model::Database local = m_base;
+    model::Database remote = m_base;
+    model::Entry edited = *findEntry(remote, m_site).item;
+    edited.setValue(model::fields::Notes, "a note");
+    model::Entry& entry = *findEntry(remote, m_site).item;
+    entry.strings = edited.strings;
+    model::Entry& mine = *findEntry(local, m_site).item;
+    mine.setValue(model::fields::Notes, "");
+
+    const model::Database merged = mergeBothWays(local, remote);
+    const model::Entry& result = *findEntry(merged, m_site).item;
+    ASSERT_EQ(result.history.size(), 1u);
 }
 
 TEST_F(MergeTest, UsageTakesTheLargerValue)

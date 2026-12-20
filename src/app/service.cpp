@@ -7,12 +7,15 @@ namespace dbus = cutefish::base::dbus;
 
 namespace passwords::app {
 
-Service::Service() = default;
+Service::Service(std::string name)
+    : m_name(std::move(name))
+{
+}
 
 Service::~Service()
 {
     if (m_claimed)
-        m_bus->releaseName(kName);
+        m_bus->releaseName(m_name);
 }
 
 bool Service::publish(dbus::Connection* bus)
@@ -31,6 +34,7 @@ bool Service::publish(dbus::Connection* bus)
         "showQuickAccess", [this](const std::string& activationToken) { quickAccessRequested.emit(activationToken); },
         dbus::ArgumentNames{{"activation_token"}, {}});
     m_object->addMethod("lock", [this] { lockRequested.emit(); });
+    m_object->addMethod("quit", [this] { quitRequested.emit(); });
     if (!m_object->publish()) {
         m_object.reset();
         return false;
@@ -40,16 +44,17 @@ bool Service::publish(dbus::Connection* bus)
 
 bool Service::claim()
 {
-    m_claimed = m_bus && m_object && m_bus->requestName(kName);
+    m_claimed = m_bus && m_object && m_bus->requestName(m_name);
     return m_claimed;
 }
 
 bool handOffToRunningInstance(dbus::Connection* bus, Request request, const std::vector<std::string>& arguments,
-                              const std::string& activationToken, std::chrono::milliseconds timeout)
+                              const std::string& activationToken, std::chrono::milliseconds timeout,
+                              const std::string& name)
 {
     if (!bus)
         return false;
-    dbus::Proxy running(bus, Service::kName, Service::kPath, Service::kInterface);
+    dbus::Proxy running(bus, name, Service::kPath, Service::kInterface);
     running.setTimeout(timeout);
     const dbus::Reply reply = request == Request::QuickAccess ? running.call("showQuickAccess", activationToken)
                                                               : running.call("open", arguments, activationToken);
