@@ -24,6 +24,7 @@
 namespace passwords::shell::test {
 
 using app::test::FakeClipboard;
+using app::test::FakeDirectoryWatches;
 using app::test::FakeTimer;
 using app::test::FakeTimers;
 using app::test::FakeWatches;
@@ -117,6 +118,7 @@ protected:
     FakeTimer& reloadTimer() { return sessionTimers.at(1); }
     FakeTimer& idleTimer() { return sessionTimers.at(2); }
     FakeTimer& clipboardTimer() { return clipboardTimers.at(0); }
+    FakeTimer& deviceTimer() { return sessionTimers.at(3); }
 
     cutefish::base::ThreadPool pool{1};
     ScratchDir scratch;
@@ -124,6 +126,9 @@ protected:
     FakeTimers clipboardTimers;
     FakeTimers uiTimers;
     FakeWatches watches;
+    // Nothing plugged in until a test plugs a key.
+    std::shared_ptr<hardware::SoftwareKeys> hardwareKeys = std::make_shared<hardware::SoftwareKeys>();
+    FakeDirectoryWatches deviceWatches;
     app::SystemEvents systemEvents;
     model::Time now = 1'800'000'000;
     FakeClipboard clipboard;

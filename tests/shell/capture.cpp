@@ -19,13 +19,19 @@
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
 #include "shell/shell.h"
+#include "shell/texts.h"
+#include "shell/windowcontroller.h"
 #include "ui/browserprompt.h"
+#include "ui/hardwarekeydialog.h"
+#include "ui/newdatabasedialog.h"
+#include "ui/unlockview.h"
 #include "ui/entrylist.h"
 #include "ui/passwordswindow.h"
 #include "ui/preferencesdialog.h"
 #include "ui/quickaccess.h"
 
 #include "ui/application.h"
+#include "ui/dialog_window.h"
 #include "ui/keys.h"
 #include "ui/test_driver.h"
 #include "ui/test_input.h"
@@ -166,6 +172,11 @@ int main(int argc, char** argv)
     environment.watches = watches.factory();
     environment.newKdfParameters = &fastKdf;
     environment.backupDirectory = scratch.file("backups");
+    auto hardwareKeys = std::make_shared<hardware::SoftwareKeys>();
+    hardwareKeys->plug({12345678, 2, "0123456789abcdefghij", true, true});
+    FakeDirectoryWatches deviceWatches;
+    environment.hardwareKeys = hardwareKeys;
+    environment.deviceWatches = deviceWatches.factory();
     int result = 0;
     {
         app::Session session(std::move(environment));
@@ -194,6 +205,17 @@ int main(int argc, char** argv)
             dialog->focus("newDatabase:confirm");
             dialog->typeText("a passphrase");
             saver.save(*sheet, "new-database");
+            dialog->click("newDatabase:useHardwareKey");
+            TestDriver::waitFor([&dialog] {
+                dialog->layout();
+                return dialog->shows("newDatabase:hardwareKey");
+            });
+            // Once the switch has moved over.
+            for (int frame = 0; frame < 20; ++frame) {
+                TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(16));
+                cutefish::ui::TestInput::presentFrame(*sheet);
+            }
+            saver.save(*sheet, "new-database-hardware-key");
             dialog->click("newDatabase:cancel");
             TestDriver::waitFor([&driver] { return driver->dialog() == nullptr; });
         }
@@ -207,6 +229,41 @@ int main(int argc, char** argv)
         TestDriver::waitFor([&session] { return session.state() == app::State::Locked && !session.isBusy(); },
                             std::chrono::seconds(20));
         saver.save(window.window(), "unlock-error");
+
+        // The hardware key's states, as the controller sets them.
+        {
+            ui::UnlockView& unlock = window.unlockView();
+            driver->click("unlock:hardwareKey");
+            if (ui::HardwareKeyDialog* keys = shell.windowController()->hardwareKeyDialog(); keys && keys->window()) {
+                keys->window()->setScale(scale);
+                std::unique_ptr<TestDriver> keyDriver = driverFor(*keys->window());
+                TestDriver::waitFor([&keyDriver] {
+                    keyDriver->layout();
+                    return keyDriver->shows("hardwareKey:choice");
+                });
+                saver.save(*keys->window(), "hardware-key-choose");
+                keys->close();
+            }
+            const hardware::KeySlot key{12345678, 2};
+            unlock.setHardwareKey(key, shell::hardwareKeyName(key));
+            driver->focus("unlock:password");
+            driver->typeText("secret");
+            unlock.showNotice(shell::unlockErrorText(app::UnlockError::HardwareKeyMissing, true),
+                              shell::unlockErrorHint(app::UnlockError::HardwareKeyMissing, true));
+            driver->layout();
+            saver.save(window.window(), "unlock-hardware-missing");
+            unlock.setBusy(true);
+            unlock.setWaitingForTouch(true);
+            driver->layout();
+            saver.save(window.window(), "unlock-hardware-touch");
+            unlock.setBusy(false);
+            unlock.showError(shell::unlockErrorText(app::UnlockError::WrongKey, true),
+                             shell::unlockErrorHint(app::UnlockError::WrongKey, true));
+            driver->layout();
+            saver.save(window.window(), "unlock-hardware-wrong");
+            unlock.reset();
+            unlock.setHardwareKey(std::nullopt);
+        }
         driver->focus("unlock:password");
         driver->typeText(password);
         driver->typeKey(cutefish::ui::key::Return);
@@ -252,8 +309,38 @@ int main(int argc, char** argv)
         }
 
         shell.settings()->open();
-        if (cutefish::ui::Window* dialog = shell.settings()->dialog().window())
+        if (cutefish::ui::Window* dialog = shell.settings()->dialog().window()) {
             saver.save(*dialog, "settings");
+            // The Files section with direct writes and the backups in a
+            // folder beside the database.
+            preferences.setWriteInPlace(true);
+            preferences.setBackupDirectory(scratch.file("Backups"));
+            driverFor(*dialog)->layout();
+            saver.save(*dialog, "settings-files");
+            preferences.setWriteInPlace(false);
+            preferences.setBackupDirectory({});
+            preferences.setBackupsEnabled(false);
+            driverFor(*dialog)->layout();
+            saver.save(*dialog, "settings-files-no-backups");
+            preferences.setBackupsEnabled(true);
+            std::unique_ptr<TestDriver> settings = driverFor(*dialog);
+            settings->click("preferences:changeHardwareKey");
+            if (ui::HardwareKeyDialog* keys = shell.settings()->hardwareKeyDialog(); keys && keys->window()) {
+                keys->window()->setScale(scale);
+                std::unique_ptr<TestDriver> keyDriver = driverFor(*keys->window());
+                TestDriver::waitFor([&keyDriver] {
+                    keyDriver->layout();
+                    return keyDriver->shows("hardwareKey:choice");
+                });
+                saver.save(*keys->window(), "settings-hardware-key");
+                keyDriver->click("hardwareKey:confirm");
+                if (cutefish::ui::ConfirmDialog* confirm = shell.settings()->confirmation(); confirm && confirm->window()) {
+                    confirm->window()->setScale(scale);
+                    saver.save(*confirm->window(), "settings-hardware-key-confirm");
+                    driverFor(*confirm->window())->clickText("Cancel");
+                }
+            }
+        }
         shell.settings()->dialog().close();
         TestDriver::waitFor([&driver] { return driver->dialog() == nullptr; });
 
@@ -342,11 +429,24 @@ int main(int argc, char** argv)
             saver.save(*unlock->window(), "prompt-unlock");
             unlock->showError("The password or key file is not correct.");
             saver.save(*unlock->window(), "prompt-unlock-error");
+            unlock->setBusy(true);
+            unlock->showNotice(shell::touchKeyText());
+            saver.save(*unlock->window(), "prompt-unlock-touch");
+            unlock->setBusy(false);
+            unlock->showNotice(shell::unlockErrorText(app::UnlockError::HardwareKeyMissing, true));
+            saver.save(*unlock->window(), "prompt-unlock-hardware-missing");
             shell.browserUnlock().close();
         }
         shell.showQuickAccess();
-        if (cutefish::ui::Window* popup = shell.quickAccess().window())
+        if (cutefish::ui::Window* popup = shell.quickAccess().window()) {
             saver.save(*popup, "quick-locked");
+            shell.quickAccess().view().setBusy(true);
+            shell.quickAccess().view().showNotice(shell::touchKeyText());
+            saver.save(*popup, "quick-locked-touch");
+            shell.quickAccess().view().setBusy(false);
+            shell.quickAccess().view().showNotice(shell::unlockErrorText(app::UnlockError::HardwareKeyMissing, true));
+            saver.save(*popup, "quick-locked-hardware-missing");
+        }
         shell.quickAccess().close();
         TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(50));
     }

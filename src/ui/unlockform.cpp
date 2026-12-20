@@ -57,6 +57,7 @@ void UnlockForm::setBusy(bool busy)
 
 void UnlockForm::showError(std::string message)
 {
+    m_notice.clear();
     setBusy(false);
     m_password->clear();
     m_error->setText(std::move(message));
@@ -65,8 +66,24 @@ void UnlockForm::showError(std::string message)
     update();
 }
 
+void UnlockForm::showNotice(std::string message)
+{
+    m_notice = std::move(message);
+    update();
+}
+
+void UnlockForm::clearNotice()
+{
+    if (m_notice.empty())
+        return;
+    m_notice.clear();
+    m_error->setVisible(false);
+    update();
+}
+
 void UnlockForm::reset()
 {
+    m_notice.clear();
     setBusy(false);
     m_password->clear();
     m_error->setText({});
@@ -98,8 +115,18 @@ void UnlockForm::update()
     m_password->setEnabled(!m_isBusy);
     m_submit->setText(m_isBusy ? tr("Unlocking…") : tr("Unlock"));
     m_submit->setEnabled(!m_isBusy && (!m_password->text().empty() || m_allowsEmpty));
-    m_busy->setVisible(m_isBusy);
-    m_busy->setRunning(m_isBusy);
+    const bool notice = !m_notice.empty();
+    m_busy->setVisible(m_isBusy && !notice);
+    m_busy->setRunning(m_isBusy && !notice);
+    if (notice) {
+        m_error->setText(m_notice);
+        m_error->setColor(ColorId::Text);
+        m_error->setVisible(true);
+    } else {
+        m_error->setColor(ColorId::DestructiveAction);
+        if (m_isBusy)
+            m_error->setVisible(false);
+    }
     if (onStateChanged)
         onStateChanged();
 }

@@ -5,6 +5,7 @@
 
 #include "app/environment.h"
 #include "app/session_work.h"
+#include "hardware/keys.h"
 #include "kdbx/kdbx.h"
 #include "model/model.h"
 #include "vault/editing.h"
@@ -47,6 +48,17 @@ struct SessionEnvironment
     // vault::SaveOptions::backupDirectory); empty: beside it. Conflict
     // copies always go beside the file, where the user finds them.
     std::string backupDirectory;
+    // The hardware keys a database may need; null: none can be used.
+    std::shared_ptr<hardware::HardwareKeys> hardwareKeys;
+    // Follows the keys' device directories, to try again when a key is
+    // plugged in instead of asking the devices again and again.
+    DirectoryWatchFactory deviceWatches = inotifyDirectoryWatches();
+    // The database's folder while unlocked, for copies that sync clients
+    // leave beside it.
+    DirectoryWatchFactory folderWatches = inotifyDirectoryWatches();
+    // How long after a device appears it is asked: the system gives the
+    // user access to its node a moment after the node is made.
+    std::chrono::milliseconds deviceSettleDelay{1000};
 };
 
 enum class State {
@@ -68,11 +80,37 @@ enum class SaveState {
     Failed,
 };
 
+// How saves treat the file, from the preferences.
+struct FileOptions
+{
+    bool operator==(const FileOptions&) const = default;
+
+    // Write over the file instead of replacing it (vault::SaveOptions).
+    bool writeInPlace = false;
+    // Previous versions kept; 0 for none.
+    int backupsToKeep = 3;
+    // Where they go; empty: SessionEnvironment::backupDirectory.
+    std::string backupDirectory;
+};
+
 struct SaveFailure
 {
     vault::StorageError error = vault::StorageError::None;
     // For a log, in English.
     std::string detail;
+    // Set when the hardware key, not the file, kept the save from being
+    // made: nothing was written, and plugging the key in tries again.
+    std::optional<UnlockError> keyFailure;
+};
+
+// What waits for the hardware key to be plugged in, or to answer.
+enum class KeyWait {
+    None,
+    // Edits: each save takes a new seed, which only the key can answer.
+    Save,
+    // Another program saved the file with a new seed: its changes are
+    // merged once the key answers it.
+    Changes,
 };
 
 struct CreateFailure
@@ -217,6 +255,25 @@ public:
     // New credentials with a new KDF seed, derived on the pool, then saved;
     // credentialsChanged tells the outcome. False when not unlocked.
     bool changeCredentials(Credentials credentials);
+    // The same password and key file with another hardware key, or none:
+    // a key on the database now must answer first, and the new one must be
+    // plugged in. Then as changeCredentials().
+    bool changeHardwareKey(std::optional<hardware::KeySlot> key);
+    // Why the last change of credentials failed; nullopt when it did not.
+    std::optional<UnlockError> credentialFailure() const { return m_credentialFailure; }
+
+    // The hardware key the database is open with; nullopt without one.
+    std::optional<hardware::KeySlot> hardwareKey() const;
+    bool hardwareKeysSupported() const;
+    // The keys plugged in, listed on the pool; `done` is not called when
+    // the session goes first. False when a listing is under way.
+    bool listHardwareKeys(std::function<void(std::vector<hardware::KeyInfo>)> done);
+    // Work waits for a touch of the hardware key.
+    bool isWaitingForTouch() const { return m_waitingForTouch; }
+    // Stops the wait for a touch: the unlock fails as HardwareKeyCancelled,
+    // a save keeps its edits for later.
+    void cancelHardwareKey();
+    KeyWait keyWait() const { return m_keyWait; }
 
     // Reads the files with the keys in use (or those of the file before new
     // credentials were saved) off the loop, and merges each that opens into
@@ -229,7 +286,12 @@ public:
     // Edits, or merged content, not written to the file yet.
     bool hasUnsavedEdits() const { return m_editGeneration > m_savedGeneration; }
     // Where saves keep the file's previous versions; empty: beside it.
-    const std::string& backupDirectory() const { return m_environment.backupDirectory; }
+    const std::string& backupDirectory() const
+    {
+        return m_fileOptions.backupDirectory.empty() ? m_environment.backupDirectory : m_fileOptions.backupDirectory;
+    }
+    void setFileOptions(FileOptions options) { m_fileOptions = std::move(options); }
+    const FileOptions& fileOptions() const { return m_fileOptions; }
 
     SaveState saveState() const { return m_saveState; }
     const SaveFailure& saveFailure() const { return m_saveFailure; }
@@ -253,6 +315,17 @@ public:
     // it (encrypted with the credentials they were made under), for the
     // user to open and merge.
     cutefish::base::Signal<const std::string&> conflictCopySaved;
+    // While unlocked: a file came or went in the database's folder.
+    cutefish::base::Signal<> folderChanged;
+    // A save wrote over the file because its folder refused a new file in
+    // its place; once per database opened.
+    cutefish::base::Signal<> replacementRefused;
+    // True when work starts waiting for a touch of the hardware key, false
+    // when it no longer does.
+    cutefish::base::Signal<bool> touchChanged;
+    cutefish::base::Signal<KeyWait> keyWaitChanged;
+    // A device was plugged in or pulled out, settled.
+    cutefish::base::Signal<> hardwareKeysChanged;
 
 private:
     enum class Job {
@@ -263,6 +336,15 @@ private:
         Reload,
         Credentials,
         Unwritten,
+        // A new seed and the hardware key's answer, before a save.
+        Prepare,
+    };
+
+    // A change of credentials asked for while work runs.
+    struct CredentialChange
+    {
+        std::optional<Credentials> credentials;
+        std::optional<hardware::KeySlot> hardwareKey;
     };
 
     void setState(State state);
@@ -270,7 +352,6 @@ private:
     void becomeUnlocked(work::Opened& opened);
     void dropDatabase();
     void lockForKeyChange();
-    void finishJob();
     void runPending();
     bool isUnlocked() const { return m_state == State::Unlocked && m_database; }
 
@@ -283,7 +364,7 @@ private:
     bool edit(std::vector<model::Uuid> affected, Edit edit);
     void edited(std::vector<model::Uuid> affected);
     void scheduleSave();
-    work::SaveRequest saveRequest(bool final) const;
+    work::SaveRequest saveRequest(bool final);
     void startSave();
     void runSave(work::SaveRequest request, bool final);
     void saveDone(work::SaveOutcome outcome);
@@ -292,11 +373,22 @@ private:
 
     void fileChanged();
     void startReload();
+    // Starts the timer for another read of a file still being written;
+    // false once it has been tried often enough.
+    bool retryNotReady(Timer& timer);
     void reloadDone(work::ReloadOutcome outcome);
 
-    void startCredentials(Credentials credentials);
+    void startCredentials(CredentialChange change);
     void credentialsDone(work::KeyResult result);
 
+    // How a job reaches the hardware key; a new cancel flag for each.
+    work::KeyAccess keyAccess(bool mayBlock);
+    bool needsNewSeed() const;
+    void startPrepare();
+    void prepareDone(work::PreparedKeys prepared);
+    void setWaitingForTouch(bool waiting);
+    void setKeyWait(KeyWait wait);
+    void devicesChanged();
     void restartIdleTimer();
     void watchFile();
 
@@ -308,6 +400,11 @@ private:
     std::optional<work::Keys> m_key;
     // The keys of the file on disk while new credentials are not saved yet.
     std::optional<work::Keys> m_previousKey;
+    // With a hardware key: the same credentials with a seed never written,
+    // for the next save.
+    std::optional<work::Keys> m_prepared;
+    // m_key's seed has not been written yet (new credentials).
+    bool m_keyFresh = false;
     // The file as last read or written, merged into m_database; nullopt
     // when it is missing and the next save creates it.
     std::optional<vault::FileIdentity> m_identity;
@@ -331,8 +428,12 @@ private:
 
     bool m_saveWanted = false;
     bool m_reloadWanted = false;
+    // Reads in a row that met a file still being written; each waits twice
+    // as long as the one before.
+    int m_notReadyAttempts = 0;
     std::optional<Credentials> m_deferredUnlock;
-    std::optional<Credentials> m_deferredCredentials;
+    std::optional<CredentialChange> m_deferredCredentials;
+    std::optional<UnlockError> m_credentialFailure;
     // Locked while a save ran: the edits that save did not hold, written
     // when it is done.
     std::unique_ptr<work::SaveRequest> m_finalSave;
@@ -352,7 +453,19 @@ private:
     std::unique_ptr<Timer> m_saveTimer;
     std::unique_ptr<Timer> m_reloadTimer;
     std::unique_ptr<Timer> m_idleTimer;
+    std::unique_ptr<Timer> m_deviceTimer;
     std::unique_ptr<Watch> m_watch;
+    std::unique_ptr<Watch> m_folderWatch;
+    FileOptions m_fileOptions;
+    bool m_toldReplacementRefused = false;
+    std::unique_ptr<Watch> m_deviceWatch;
+    cutefish::base::Job m_listJob;
+    // Of the job that may talk to the hardware key.
+    hardware::CancelFlag m_cancel;
+    uint64_t m_accessGeneration = 0;
+    bool m_waitingForTouch = false;
+    KeyWait m_keyWait = KeyWait::None;
+    std::shared_ptr<char> m_alive = std::make_shared<char>();
     cutefish::base::Subscription m_screenLocked;
     cutefish::base::Subscription m_aboutToSleep;
 };

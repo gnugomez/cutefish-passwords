@@ -39,6 +39,8 @@ ShellTest::ShellTest()
     environment.systemEvents = &systemEvents;
     environment.newKdfParameters = &app::test::fastKdf;
     environment.backupDirectory = scratch.file("backups");
+    environment.hardwareKeys = hardwareKeys;
+    environment.deviceWatches = deviceWatches.factory();
     session = std::make_unique<app::Session>(std::move(environment));
     services = std::make_unique<Services>(
         Services{*session, *preferences, *guard, files, urls, [this] { return now; }, uiTimers.factory()});

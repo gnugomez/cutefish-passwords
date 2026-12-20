@@ -7,6 +7,7 @@
 #include "vault/merge.h"
 
 #include <utility>
+#include <vector>
 
 namespace passwords::app {
 
@@ -51,14 +52,21 @@ static bool sameKdf(const kdbx::KdfParameters& a, const kdbx::KdfParameters& b)
         && a.parallelism == b.parallelism && a.argon2Version == b.argon2Version;
 }
 
-kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys)
+kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, const KeyAccess* access,
+                                      KeyFailure* failure)
 {
     const kdbx::Result<kdbx::KdfParameters> parameters = kdbx::readKdfParameters(file);
     if (!parameters)
         return {std::nullopt, parameters.error};
     if (sameKdf(*parameters.value, keys.transformed.kdf) || !keys.composite)
         return kdbx::read(file, keys.transformed);
-    kdbx::Result<kdbx::TransformedKey> derived = kdbx::deriveKey(*keys.composite, *parameters.value);
+    KeyFailure keyFailure;
+    kdbx::Result<kdbx::TransformedKey> derived = deriveFor(keys, *parameters.value, access, keyFailure);
+    if (keyFailure) {
+        if (failure)
+            *failure = keyFailure;
+        return {std::nullopt, {kdbx::ErrorCode::None, "The hardware key did not answer"}};
+    }
     if (!derived)
         return {std::nullopt, derived.error};
     kdbx::Result<model::Database> database = kdbx::read(file, *derived.value);
@@ -76,7 +84,7 @@ ReloadOutcome::~ReloadOutcome()
     wipe(database);
 }
 
-static UnlockError unlockErrorFor(kdbx::ErrorCode code)
+static UnlockError unlockErrorForCode(kdbx::ErrorCode code)
 {
     switch (code) {
     case kdbx::ErrorCode::WrongKey:
@@ -116,7 +124,19 @@ static std::optional<UnlockError> compose(const Credentials& credentials, kdbx::
     return std::nullopt;
 }
 
-UnlockResult unlock(const std::string& path, const Credentials& credentials)
+// Other keys plugged in with the slot set up, as a backup key carries
+// another serial number than the one remembered.
+static void addOtherKeys(std::vector<std::optional<hardware::KeySlot>>& attempts, const hardware::KeySlot& remembered,
+                         const KeyAccess& access)
+{
+    for (const hardware::KeyInfo& info : access.keys->list()) {
+        if (info.slots[size_t(remembered.slot - 1)].challengeResponse
+            && (remembered.serial == 0 || info.serial != remembered.serial))
+            attempts.push_back(hardware::KeySlot{info.serial, remembered.slot});
+    }
+}
+
+UnlockResult unlock(const std::string& path, const Credentials& credentials, const KeyAccess* access)
 {
     UnlockResult result;
     vault::FileRead file = vault::readFile(path);
@@ -132,33 +152,83 @@ UnlockResult unlock(const std::string& path, const Credentials& credentials)
     }
     const kdbx::Result<kdbx::KdfParameters> parameters = kdbx::readKdfParameters(file.bytes);
     if (!parameters) {
-        result.error = unlockErrorFor(parameters.error.code);
+        result.error = unlockErrorForCode(parameters.error.code);
         result.detail = parameters.error.detail;
         return result;
     }
-    kdbx::Result<kdbx::TransformedKey> key = kdbx::deriveKey(*composite, *parameters.value);
-    if (!key) {
-        result.error = unlockErrorFor(key.error.code);
-        result.detail = key.error.detail;
+
+    // Without a hardware key one attempt; with one, an attempt per key that
+    // answers, until one opens the file.
+    std::vector<std::optional<hardware::KeySlot>> attempts;
+    if (!credentials.hardwareKey) {
+        attempts.push_back(std::nullopt);
+    } else if (!access || !access->keys || !access->keys->isSupported()) {
+        result.error = UnlockError::HardwareKeyUnsupported;
+        return result;
+    } else if (credentials.hardwareKey->serial != 0) {
+        attempts.push_back(credentials.hardwareKey);
+    } else {
+        addOtherKeys(attempts, *credentials.hardwareKey, *access);
+        // None listed: asking any key tells why (missing, refused, not set up).
+        if (attempts.empty())
+            attempts.push_back(credentials.hardwareKey);
+    }
+
+    std::optional<UnlockError> keyError;
+    bool answered = false;
+    for (size_t i = 0; i < attempts.size(); ++i) {
+        kdbx::CompositeKey key = *composite;
+        std::optional<hardware::KeySlot> used = attempts[i];
+        if (used) {
+            const hardware::Response response = access->keys->challenge(
+                *used, kdbx::hardwareChallenge(*parameters.value), access->interaction);
+            if (!response) {
+                keyError = unlockErrorFor(response.error);
+                if (response.error == hardware::Error::Cancelled)
+                    break;
+                if (response.error == hardware::Error::NoKey && i == 0 && used->serial != 0)
+                    addOtherKeys(attempts, *used, *access);
+                continue;
+            }
+            answered = true;
+            used->serial = response.serial;
+            key.setChallengeResponse(response.bytes);
+        }
+        kdbx::Result<kdbx::TransformedKey> derived = kdbx::deriveKey(key, *parameters.value);
+        key.clear();
+        if (!derived) {
+            result.error = unlockErrorForCode(derived.error.code);
+            result.detail = derived.error.detail;
+            return result;
+        }
+        auto opened = std::make_unique<Opened>();
+        opened->keys.transformed = *derived.value;
+        opened->keys.composite = composite;
+        opened->keys.hardware = used;
+        wipe(*derived.value);
+        kdbx::Result<model::Database> database = kdbx::read(file.bytes, opened->keys.transformed);
+        if (!database) {
+            result.error = unlockErrorForCode(database.error.code);
+            result.detail = database.error.detail;
+            if (database.error.code == kdbx::ErrorCode::WrongKey)
+                continue;
+            return result;
+        }
+        opened->database = std::move(*database.value);
+        opened->identity = file.identity;
+        result.error.reset();
+        result.opened = std::move(opened);
         return result;
     }
-    auto opened = std::make_unique<Opened>();
-    opened->keys.transformed = *key.value;
-    opened->keys.composite = std::move(composite);
-    wipe(*key.value);
-    kdbx::Result<model::Database> database = kdbx::read(file.bytes, opened->keys.transformed);
-    if (!database) {
-        result.error = unlockErrorFor(database.error.code);
-        result.detail = database.error.detail;
-        return result;
-    }
-    opened->database = std::move(*database.value);
-    opened->identity = file.identity;
-    result.opened = std::move(opened);
+    // A key that answered and did not open the file says nothing of which
+    // part was wrong: that is WrongKey, set above.
+    if (credentials.hardwareKey && !answered)
+        result.error = keyError.value_or(UnlockError::HardwareKeyMissing);
     return result;
 }
 
-KeyResult deriveKey(const Credentials& credentials, const kdbx::KdfParameters& parameters)
+KeyResult deriveKey(const Credentials& credentials, const kdbx::KdfParameters& parameters,
+                    const KeyAccess* access)
 {
     KeyResult result;
     auto composite = std::make_shared<kdbx::CompositeKey>();
@@ -166,24 +236,22 @@ KeyResult deriveKey(const Credentials& credentials, const kdbx::KdfParameters& p
         result.error = error;
         return result;
     }
-    kdbx::Result<kdbx::TransformedKey> key = kdbx::deriveKey(*composite, parameters);
-    if (!key) {
-        result.error = unlockErrorFor(key.error.code);
-        result.detail = key.error.detail;
+    Keys base;
+    base.composite = composite;
+    KeyResult derived = rekey(base, credentials.hardwareKey, parameters, access);
+    if (!derived.keys) {
+        result.error = derived.error;
+        result.detail = derived.detail;
         return result;
     }
-    result.keys = Keys();
-    result.keys->transformed = *key.value;
-    result.keys->composite = std::move(composite);
-    wipe(*key.value);
-    return result;
+    return derived;
 }
 
 CreateResult create(const std::string& path, model::Database database, const Credentials& credentials,
-                    const kdbx::KdfParameters& parameters)
+                    const kdbx::KdfParameters& parameters, const KeyAccess* access)
 {
     CreateResult result;
-    KeyResult key = deriveKey(credentials, parameters);
+    KeyResult key = deriveKey(credentials, parameters, access);
     if (!key.keys) {
         result.keyError = key.error;
         result.detail = key.detail;
@@ -241,15 +309,40 @@ static SaveOutcome keyChanged(SaveRequest& request)
     return outcome;
 }
 
+bool looksUnfinished(const kdbx::Error& error)
+{
+    return error.code == kdbx::ErrorCode::Corrupted || error.code == kdbx::ErrorCode::NotKdbx;
+}
+
 SaveOutcome save(SaveRequest& request)
 {
     if (request.copyOnly)
         return keyChanged(request);
 
+    if (request.rotate) {
+        // Before anything is written: a new seed, and the key's answer to it.
+        PreparedKeys prepared = request.access ? prepareKeys(request.keys, *request.access)
+                                               : PreparedKeys{std::nullopt, UnlockError::HardwareKeyUnsupported, {}};
+        if (!prepared.keys) {
+            SaveOutcome outcome = failed(request, vault::StorageError::None,
+                                         "The hardware key did not answer: " + prepared.detail);
+            outcome.keyFailure = prepared.failure;
+            return outcome;
+        }
+        request.currentKeys = std::move(request.keys);
+        request.keys = std::move(*prepared.keys);
+        request.rotate = false;
+    }
+
     vault::SaveCondition condition = request.base ? vault::SaveCondition::matching(*request.base)
                                                   : vault::SaveCondition::absent();
     vault::SaveOptions options;
     options.backupDirectory = request.backupDirectory;
+    options.backupsToKeep = request.backupsToKeep;
+    options.writeInPlace = request.writeInPlace;
+    const KeyAccess* access = request.access ? &*request.access : nullptr;
+    const Keys& onDisk = request.previousKeys ? *request.previousKeys
+                                              : request.currentKeys ? *request.currentKeys : request.keys;
     bool merged = false;
     for (int attempt = 0; attempt < kMaxSaveAttempts; ++attempt) {
         const vault::SaveResult saved = vault::saveDatabase(request.path, request.snapshot, request.keys.transformed,
@@ -259,8 +352,11 @@ SaveOutcome save(SaveRequest& request)
             outcome.kind = SaveOutcome::Kind::Saved;
             outcome.identity = saved.identity;
             outcome.merged = merged;
+            outcome.fellBackToInPlace = saved.wroteInPlace && !request.writeInPlace;
             if (merged)
                 outcome.database = std::move(request.snapshot);
+            if (request.currentKeys)
+                outcome.written = request.keys;
             return outcome;
         }
         if (saved.error != vault::StorageError::Changed)
@@ -273,13 +369,25 @@ SaveOutcome save(SaveRequest& request)
         }
         if (!file)
             return failed(request, file.error, file.detail);
-        kdbx::Result<model::Database> disk = decrypt(file.bytes, request.previousKeys ? *request.previousKeys
-                                                                                      : request.keys);
-        if (!disk && disk.error.code == kdbx::ErrorCode::WrongKey && request.previousKeys)
-            disk = decrypt(file.bytes, request.keys);
+        KeyFailure keyFailure;
+        kdbx::Result<model::Database> disk = decrypt(file.bytes, onDisk, access, &keyFailure);
+        if (!disk && !keyFailure && disk.error.code == kdbx::ErrorCode::WrongKey && request.previousKeys)
+            disk = decrypt(file.bytes, request.currentKeys ? *request.currentKeys : request.keys, access, &keyFailure);
+        if (keyFailure) {
+            SaveOutcome outcome = failed(request, vault::StorageError::None,
+                                         "Another program's version needs the hardware key");
+            outcome.keyFailure = keyFailure;
+            return outcome;
+        }
         if (!disk) {
             if (disk.error.code == kdbx::ErrorCode::WrongKey)
                 return keyChanged(request);
+            if (looksUnfinished(disk.error)) {
+                SaveOutcome outcome = failed(request, vault::StorageError::Changed,
+                                             "The file on disk is still being written: " + disk.error.detail);
+                outcome.notReady = true;
+                return outcome;
+            }
             return failed(request, vault::StorageError::Io, "The file on disk cannot be read: " + disk.error.detail);
         }
         vault::merge(request.snapshot, *disk.value);
@@ -307,7 +415,7 @@ SaveOutcome saveUnwritten(const std::string& path, const std::string& bytes, mod
 }
 
 ReloadOutcome reload(const std::string& path, const std::optional<vault::FileIdentity>& known,
-                     const Keys& keys)
+                     const Keys& keys, const KeyAccess* access)
 {
     ReloadOutcome outcome;
     if (known && vault::statMatches(path, *known)) {
@@ -329,10 +437,17 @@ ReloadOutcome reload(const std::string& path, const std::optional<vault::FileIde
         outcome.kind = ReloadOutcome::Kind::SameContent;
         return outcome;
     }
-    kdbx::Result<model::Database> database = decrypt(file.bytes, keys);
+    KeyFailure keyFailure;
+    kdbx::Result<model::Database> database = decrypt(file.bytes, keys, access, &keyFailure);
+    if (keyFailure) {
+        outcome.kind = ReloadOutcome::Kind::KeyNeeded;
+        outcome.keyFailure = keyFailure;
+        return outcome;
+    }
     if (!database) {
         outcome.kind = database.error.code == kdbx::ErrorCode::WrongKey ? ReloadOutcome::Kind::KeyChanged
-                                                                         : ReloadOutcome::Kind::Unreadable;
+                       : looksUnfinished(database.error)                ? ReloadOutcome::Kind::NotReady
+                                                                        : ReloadOutcome::Kind::Unreadable;
         outcome.detail = database.error.detail;
         return outcome;
     }

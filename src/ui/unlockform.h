@@ -39,6 +39,11 @@ public:
     bool isBusy() const { return m_isBusy; }
     // A failed attempt: the password cleared and focused, and the message.
     void showError(std::string message);
+    // A message that is not an error, such as what the hardware key needs:
+    // the password stays. While busy it takes the indicator's place.
+    void showNotice(std::string message);
+    void clearNotice();
+    bool hasNotice() const { return !m_notice.empty(); }
     // Back to a fresh form: no password, no message, not busy.
     void reset();
     void focus();
@@ -59,6 +64,7 @@ private:
     cutefish::ui::DialogButton* m_submit;
     bool m_isBusy = false;
     bool m_allowsEmpty = false;
+    std::string m_notice;
 };
 
 } // namespace passwords::ui

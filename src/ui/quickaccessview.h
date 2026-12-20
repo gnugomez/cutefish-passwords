@@ -82,6 +82,8 @@ public:
     void setBusy(bool busy);
     bool isBusy() const;
     void showError(std::string message);
+    // What the hardware key needs: the password stays. Empty clears it.
+    void showNotice(std::string message);
 
     void retranslate();
 

@@ -13,10 +13,12 @@ using cutefish::i18n::trn;
 
 namespace passwords::shell {
 
-std::string unlockErrorText(app::UnlockError error)
+std::string unlockErrorText(app::UnlockError error, bool hardwareKey)
 {
     switch (error) {
     case app::UnlockError::WrongKey:
+        if (hardwareKey)
+            return tr("The password, key file or hardware key is not correct.");
         return tr("The password or key file is not correct.");
     case app::UnlockError::UnreadableFile:
         return tr("The database file can’t be read.");
@@ -29,16 +31,48 @@ std::string unlockErrorText(app::UnlockError error)
     case app::UnlockError::OlderVersion:
         return tr("This database was saved in an older format version. Convert it to version 4 in the app that "
                   "wrote it, then open it here.");
+    case app::UnlockError::HardwareKeyMissing:
+        return tr("Insert your hardware key.");
+    case app::UnlockError::HardwareKeyNotSetUp:
+        return tr("Your hardware key has no challenge-response set up in that slot.");
+    case app::UnlockError::HardwareKeyNotTouched:
+        return tr("The hardware key wasn’t touched in time.");
+    case app::UnlockError::HardwareKeyCancelled:
+        return tr("Unlocking was cancelled.");
+    case app::UnlockError::HardwareKeyDenied:
+        return tr("Passwords isn’t allowed to use the hardware key.");
+    case app::UnlockError::HardwareKeyFailed:
+        return tr("The hardware key didn’t answer. Plug it in again and try once more.");
+    case app::UnlockError::HardwareKeyUnsupported:
+        return tr("This copy of Passwords can’t use hardware keys.");
+    case app::UnlockError::HardwareKeyOther:
+        return tr("This hardware key doesn’t belong to the database.");
     }
     return tr("The database can’t be opened.");
 }
 
-std::string unlockErrorHint(app::UnlockError error)
+std::string unlockErrorHint(app::UnlockError error, bool hardwareKey, bool hardwareKeysSupported)
 {
-    if (error != app::UnlockError::WrongKey)
+    switch (error) {
+    case app::UnlockError::WrongKey:
+        if (hardwareKey)
+            return {};
+        // Nothing in the file tells a wrong password from a missing hardware key.
+        if (!hardwareKeysSupported)
+            return tr("A database that other devices also open with a hardware key can’t be opened by this copy "
+                      "of Passwords.");
+        return tr("If other devices also open it with a hardware key, choose Use a Hardware Key.");
+    case app::UnlockError::HardwareKeyMissing:
+        return tr("Unlocking goes on as soon as the key is plugged in.");
+    case app::UnlockError::HardwareKeyNotSetUp:
+        return tr("Set up HMAC-SHA1 challenge-response in the slot with your key’s management tool, or choose the "
+                  "other slot.");
+    case app::UnlockError::HardwareKeyDenied:
+        return tr("The system lets you use a key that shows its smart card interface. Turn that interface on with "
+                  "your key’s management tool, or add a device rule for the key.");
+    default:
         return {};
-    // Nothing in the file tells a wrong password from a missing hardware key.
-    return tr("A database that other devices also open with a hardware key can’t be opened here yet.");
+    }
 }
 
 std::string saveFailureText(vault::StorageError error)
@@ -51,6 +85,66 @@ std::string saveFailureText(vault::StorageError error)
     default:
         return tr("Changes can’t be saved to the database file.");
     }
+}
+
+std::string saveFailureText(const app::SaveFailure& failure)
+{
+    if (!failure.keyFailure)
+        return saveFailureText(failure.error);
+    switch (*failure.keyFailure) {
+    case app::UnlockError::HardwareKeyMissing:
+        return tr("Insert your hardware key to save your changes. They are kept until then.");
+    case app::UnlockError::HardwareKeyNotTouched:
+    case app::UnlockError::HardwareKeyCancelled:
+        return tr("Your changes aren’t saved yet: touch your hardware key when asked.");
+    case app::UnlockError::HardwareKeyOther:
+        return tr("The hardware key plugged in isn’t this database’s. Insert its key to save your changes.");
+    default:
+        return tr("Changes can’t be saved: the hardware key didn’t answer. They are kept until it does.");
+    }
+}
+
+std::string touchKeyText()
+{
+    return tr("Touch your hardware key.");
+}
+
+std::string keyWaitText(app::KeyWait wait)
+{
+    switch (wait) {
+    case app::KeyWait::Save:
+        return tr("Insert your hardware key to save your changes. They are kept until then.");
+    case app::KeyWait::Changes:
+        return tr("Changes made on another device are waiting for your hardware key.");
+    case app::KeyWait::None:
+        break;
+    }
+    return {};
+}
+
+std::string hardwareKeyName(const hardware::KeySlot& key)
+{
+    if (key.serial == 0)
+        return format(tr("Any key, slot {slot}"), {{"slot", std::to_string(key.slot)}});
+    return format(tr("Key {serial}, slot {slot}"),
+                  {{"serial", std::to_string(key.serial)}, {"slot", std::to_string(key.slot)}});
+}
+
+std::vector<ui::KeyChoice> hardwareKeyChoices(const std::vector<hardware::KeyInfo>& keys)
+{
+    std::vector<ui::KeyChoice> choices;
+    for (const hardware::KeyInfo& key : keys) {
+        for (const hardware::SlotInfo& slot : key.slots) {
+            if (!slot.challengeResponse)
+                continue;
+            const hardware::KeySlot chosen{key.serial, slot.number};
+            std::string label = hardwareKeyName(chosen);
+            if (slot.needsTouch)
+                label = format(tr("{key} (touch)"), {{"key", label}});
+            choices.push_back({chosen, std::move(label)});
+        }
+    }
+    return choices;
 }
 
 std::string createFailureText(const app::CreateFailure& failure)

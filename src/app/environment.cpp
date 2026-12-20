@@ -7,6 +7,8 @@
 #include "base/timer.h"
 
 #include <ctime>
+#include <filesystem>
+#include <set>
 
 namespace passwords::app {
 
@@ -41,6 +43,15 @@ private:
     cutefish::base::FileWatch m_watch;
 };
 
+class InotifyDirectoryWatch final : public Watch
+{
+public:
+    explicit InotifyDirectoryWatch(std::vector<cutefish::base::FileWatch> watches) : m_watches(std::move(watches)) {}
+
+private:
+    std::vector<cutefish::base::FileWatch> m_watches;
+};
+
 } // namespace
 
 Clock systemClock()
@@ -60,6 +71,45 @@ WatchFactory inotifyWatches()
         if (!watch.isActive())
             return nullptr;
         return std::make_unique<InotifyWatch>(std::move(watch));
+    };
+}
+
+} // namespace passwords::app
+
+namespace passwords::app {
+
+DirectoryWatchFactory inotifyDirectoryWatches()
+{
+    return [](const std::vector<std::string>& directories, std::function<void()> changed) -> std::unique_ptr<Watch> {
+        auto shared = std::make_shared<std::function<void()>>(std::move(changed));
+        std::vector<cutefish::base::FileWatch> watches;
+        for (const std::string& directory : directories) {
+            // Only entries coming and going count: a device node is also
+            // "written" each time a program that opened it closes it.
+            auto entries = std::make_shared<std::set<std::string>>();
+            std::error_code error;
+            for (const auto& entry : std::filesystem::directory_iterator(directory, error))
+                entries->insert(entry.path().filename().string());
+            const auto onChange = [shared, entries, directory](const std::string& name) {
+                std::error_code error;
+                const bool exists = !name.empty() && std::filesystem::exists(directory + "/" + name, error);
+                const bool known = entries->contains(name);
+                if (exists == known && !name.empty())
+                    return;
+                if (exists)
+                    entries->insert(name);
+                else
+                    entries->erase(name);
+                (*shared)();
+            };
+            cutefish::base::FileWatch watch =
+                cutefish::base::FileWatch::directory(directory, onChange, [shared] { (*shared)(); });
+            if (watch.isActive())
+                watches.push_back(std::move(watch));
+        }
+        if (watches.empty())
+            return nullptr;
+        return std::make_unique<InotifyDirectoryWatch>(std::move(watches));
     };
 }
 

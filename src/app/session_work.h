@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "hardware/keys.h"
 #include "kdbx/kdbx.h"
 #include "model/model.h"
 #include "vault/storage.h"
@@ -32,12 +33,16 @@ struct Credentials
     std::optional<std::string> password;
     // Empty for none.
     std::string keyFilePath;
+    // The hardware key whose answer joins the password and key file;
+    // nullopt for none. A serial number of 0, or of a key not plugged in,
+    // lets any plugged-in key with that slot set up try.
+    std::optional<hardware::KeySlot> hardwareKey;
 };
 
 enum class UnlockError {
-    // The password or key file does not open the database. Also what a
-    // database looks like that other devices protect with a hardware key's
-    // challenge-response besides: nothing in the file tells the two apart.
+    // The password, key file or hardware key does not open the database.
+    // Also what a database looks like that other devices protect with a
+    // hardware key when none was given: nothing in the file tells.
     WrongKey,
     // The database file cannot be read: missing, refused or failing.
     UnreadableFile,
@@ -50,16 +55,47 @@ enum class UnlockError {
     OlderVersion,
     // KDBX 4 whose content fails its checks.
     Corrupted,
+    // A hardware key is needed and none that answers is plugged in.
+    HardwareKeyMissing,
+    // The key has no challenge-response configuration in that slot.
+    HardwareKeyNotSetUp,
+    // The key waited for a touch that did not come.
+    HardwareKeyNotTouched,
+    // The wait for a touch was cancelled.
+    HardwareKeyCancelled,
+    // A key is plugged in but this user may not use it.
+    HardwareKeyDenied,
+    // Unplugged during the exchange, or the exchange went wrong.
+    HardwareKeyFailed,
+    // This build cannot use hardware keys.
+    HardwareKeyUnsupported,
+    // While unlocked: the key plugged in is not the database's.
+    HardwareKeyOther,
 };
 
+// True for the errors that say the hardware key, not the file or the
+// password, kept the work from being done.
+bool isHardwareKeyError(UnlockError error);
+UnlockError unlockErrorFor(hardware::Error error);
+
 namespace work {
+
+// How work on the pool reaches the hardware key a database needs: the
+// keys, and how a wait for a touch is told of and cancelled.
+struct KeyAccess
+{
+    std::shared_ptr<hardware::HardwareKeys> keys;
+    hardware::Interaction interaction;
+};
 
 // What a database is open with: the transformed key that encrypts and
 // decrypts the file, and the composite key it was derived from. Another
 // program saving the file may give it a new KDF seed (some do on every
 // save), and the transformed key then no longer opens it: the composite
 // key derives the new one. The composite key holds hashes of the password
-// and key file, not the password. Wiped when the last copy goes.
+// and key file, not the password, and never a hardware key's answer: that
+// is only good for one seed, so it is asked for again for each new seed
+// and is not kept. Wiped when the last copy goes.
 struct Keys
 {
     Keys() = default;
@@ -71,12 +107,52 @@ struct Keys
 
     kdbx::TransformedKey transformed;
     std::shared_ptr<const kdbx::CompositeKey> composite;
+    // The slot whose answer joins the composite key, and the serial number
+    // of the key that last gave one; nullopt without a hardware key.
+    std::optional<hardware::KeySlot> hardware;
 };
+
+// What stopped work that needed the hardware key; nullopt when nothing did.
+using KeyFailure = std::optional<UnlockError>;
+
+// Derives `keys`' composite key, with the hardware key's answer to this
+// seed when the keys have one, for `parameters`. Slow; may wait for a
+// touch.
+kdbx::Result<kdbx::TransformedKey> deriveFor(const Keys& keys, const kdbx::KdfParameters& parameters,
+                                             const KeyAccess* access, KeyFailure& failure,
+                                             uint32_t* serial = nullptr);
 
 // Decrypts with the transformed key while the file's KDF parameters are
 // those it was derived with; otherwise derives again from the composite
-// key first, which is slow.
-kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys);
+// key first, which is slow and, with a hardware key, asks it for the new
+// seed's answer through `access`. When the key does not answer, the result
+// has no value and `failure` says why.
+kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, const KeyAccess* access = nullptr,
+                                      KeyFailure* failure = nullptr);
+
+// New keys for a save with a seed never written before: the same
+// credentials, the hardware key's answer to the new seed. The key asked is
+// the one that answered last; when that one is not plugged in, a key that
+// answers the current seed as it did is taken instead (a backup key with
+// the same secret), and any other is refused as HardwareKeyOther, so that
+// a file is never written that the database's key cannot open. A key that
+// answered without a touch is asked twice and must answer the same.
+struct PreparedKeys
+{
+    std::optional<Keys> keys;
+    KeyFailure failure;
+    std::string detail;
+};
+PreparedKeys prepareKeys(const Keys& current, const KeyAccess& access);
+
+// Checks that a plugged-in key answers for `current` (as prepareKeys()
+// finds one): its slot, with the serial number of the key that did.
+struct Identified
+{
+    std::optional<hardware::KeySlot> key;
+    KeyFailure failure;
+};
+Identified identifyKey(const Keys& current, const KeyAccess& access);
 
 // A decrypted database with its key and the identity of the file it came
 // from; wiped when it goes.
@@ -99,8 +175,9 @@ struct UnlockResult
     std::unique_ptr<Opened> opened;
 };
 
-// Reads the file and the key file, derives the key and decrypts.
-UnlockResult unlock(const std::string& path, const Credentials& credentials);
+// Reads the file and the key file, asks the hardware key, derives the key
+// and decrypts.
+UnlockResult unlock(const std::string& path, const Credentials& credentials, const KeyAccess* access = nullptr);
 
 struct KeyResult
 {
@@ -114,8 +191,15 @@ struct KeyResult
     std::optional<Keys> keys;
 };
 
-// Reads the key file and derives with `parameters`.
-KeyResult deriveKey(const Credentials& credentials, const kdbx::KdfParameters& parameters);
+// Reads the key file, asks the hardware key for the seed's answer, and
+// derives with `parameters`.
+KeyResult deriveKey(const Credentials& credentials, const kdbx::KdfParameters& parameters,
+                    const KeyAccess* access = nullptr);
+
+// The same credentials as `current` (password and key file) with another
+// hardware key, or none, derived with `parameters`.
+KeyResult rekey(const Keys& current, std::optional<hardware::KeySlot> hardwareKey,
+                const kdbx::KdfParameters& parameters, const KeyAccess* access);
 
 struct CreateResult
 {
@@ -128,7 +212,7 @@ struct CreateResult
 
 // Derives, then writes the database as a new file; never over one.
 CreateResult create(const std::string& path, model::Database database, const Credentials& credentials,
-                    const kdbx::KdfParameters& parameters);
+                    const kdbx::KdfParameters& parameters, const KeyAccess* access = nullptr);
 
 struct SaveRequest
 {
@@ -139,16 +223,27 @@ struct SaveRequest
 
     std::string path;
     model::Database snapshot;
+    // What the file is written with.
     Keys keys;
     // What the file on disk is encrypted with when it is not `keys`: while
     // new credentials have not been saved yet.
     std::optional<Keys> previousKeys;
+    // What the file on disk is encrypted with when `keys` are the same
+    // credentials with a new seed, as each save with a hardware key takes.
+    std::optional<Keys> currentKeys;
+    // With a hardware key, for another program's version met on the way.
+    std::optional<KeyAccess> access;
+    // With a hardware key and no new seed prepared: the save takes one
+    // first (prepareKeys()); a final save does not wait for a touch.
+    bool rotate = false;
     // The file as last read or written; nullopt when it should not exist.
     std::optional<vault::FileIdentity> base;
     // For a conflict copy's name.
     model::Time now = 0;
     // Where the previous version goes; empty: beside the file.
     std::string backupDirectory;
+    int backupsToKeep = 1;
+    bool writeInPlace = false;
     // Nobody is left to merge or retry: if the file cannot take the
     // snapshot, it goes to a conflict copy, or failing that comes back
     // encrypted in `unwritten`.
@@ -185,7 +280,20 @@ struct SaveOutcome
     // A final save that could write neither: the snapshot, encrypted and
     // verified, for a later attempt. Holds no plain text.
     std::string unwritten;
+    // Why a save that needed the hardware key did not get its answer.
+    KeyFailure keyFailure;
+    // What the file was written with, when the save took a new seed.
+    std::optional<Keys> written;
+    // Written over the file, though replacing it was asked for.
+    bool fellBackToInPlace = false;
+    // The file changed on disk and reads as cut short: another program is
+    // still writing it. Nothing was written; try again a little later.
+    bool notReady = false;
 };
+
+// Bytes that fail to open for a reason a file still being written gives:
+// cut short, or not a database yet.
+bool looksUnfinished(const kdbx::Error& error);
 
 // Saves the snapshot with a conditional save; when the file changed, reads
 // it with the key, merges it into the snapshot and tries again.
@@ -206,6 +314,12 @@ struct ReloadOutcome
         KeyChanged,
         // Unreadable for now: being written, refused, damaged.
         Unreadable,
+        // Written with a new seed, and the hardware key did not answer it;
+        // `keyFailure` says why.
+        KeyNeeded,
+        // Cut short or not a database yet: another program is still
+        // writing it. Worth reading again a little later.
+        NotReady,
     };
 
     ReloadOutcome() = default;
@@ -217,10 +331,11 @@ struct ReloadOutcome
     vault::FileIdentity identity;
     model::Database database;
     std::string detail;
+    KeyFailure keyFailure;
 };
 
 ReloadOutcome reload(const std::string& path, const std::optional<vault::FileIdentity>& known,
-                     const Keys& keys);
+                     const Keys& keys, const KeyAccess* access = nullptr);
 
 } // namespace work
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "app/environment.h"
+#include "app/session_work.h"
 
 #include <functional>
 #include <optional>
@@ -36,6 +37,8 @@ public:
         KeyFile,
         // Where an attachment is written; `suggestedName` is its name.
         SaveAttachment,
+        // A folder for the backups.
+        BackupFolder,
     };
 
     struct Request
@@ -90,5 +93,10 @@ std::string instanceSuffix(const std::string& configPath);
 // are, a bare host given https, anything else (another scheme, a blank
 // field) nullopt.
 std::optional<std::string> websiteAddress(const std::string& url);
+
+// The password typed, with the key file and hardware key last used with
+// the session's database. An empty password is none when a key file is
+// there.
+app::Credentials rememberedCredentials(const Services& services, std::string password);
 
 } // namespace passwords::shell

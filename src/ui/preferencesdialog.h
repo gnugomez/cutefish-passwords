@@ -25,13 +25,20 @@ namespace passwords::ui {
 
 class Card;
 class Footnote;
+class LinkLabel;
 
-// The preferences' content: the database file with Change…, when to lock,
-// and when to clear the clipboard, in Settings' cards;
-// where backups go; and the browsers, when the integration is available.
+// The preferences' content in Settings' cards: the database file with
+// Change…, when to lock, when to clear the clipboard, the open database's
+// hardware key, how the file is saved and its backups kept, and the
+// browsers, when the integration is available.
 // Names: "preferences:path", "preferences:change", "preferences:lockAfter",
 // "preferences:lockWithScreen", "preferences:clearClipboard",
-// "preferences:backups", "preferences:revealBackups",
+// "preferences:hardwareKey", "preferences:changeHardwareKey",
+// "preferences:hardwareKeyNote", "preferences:saveMethod",
+// "preferences:keepBackups", "preferences:backupCount",
+// "preferences:backups" (the folder), "preferences:changeBackupFolder",
+// "preferences:filesNote", "preferences:backupWarning",
+// "preferences:revealBackups",
 // "preferences:browserIntegration", "preferences:browser:<id>",
 // "preferences:browserNote", "preferences:browserStatus".
 class PreferencesView : public cutefish::ui::View
@@ -52,8 +59,12 @@ public:
     cutefish::base::Signal<PreferencesData> changed;
     cutefish::base::Signal<> changeDatabaseRequested;
     cutefish::base::Signal<> revealBackupsRequested;
+    // Change… beside the backup folder.
+    cutefish::base::Signal<> changeBackupFolderRequested;
     // A browser's switch: whether it may start the application's host.
     cutefish::base::Signal<std::string, bool> browserToggled;
+    // Add… or Change… beside the hardware key.
+    cutefish::base::Signal<> hardwareKeyRequested;
 
 protected:
     void layout() override;
@@ -69,8 +80,17 @@ private:
     PreferencesData m_data;
     Card* m_fileCard;
     Card* m_lockCard;
-    Card* m_backupCard;
+    Card* m_keyCard;
+    DatabaseRow* m_hardwareKey;
+    Footnote* m_keyNote;
+    Card* m_filesCard;
+    cutefish::ui::RowComboBox* m_saveMethod;
+    cutefish::ui::Switch* m_keepBackups;
+    cutefish::ui::RowComboBox* m_backupCount;
     DatabaseRow* m_backups;
+    Footnote* m_filesNote;
+    Footnote* m_backupWarning;
+    LinkLabel* m_revealBackups;
     Card* m_browserCard;
     Footnote* m_browserNote;
     Footnote* m_browserStatus;
@@ -110,7 +130,9 @@ public:
     cutefish::base::Signal<PreferencesData> changed;
     cutefish::base::Signal<> changeDatabaseRequested;
     cutefish::base::Signal<> revealBackupsRequested;
+    cutefish::base::Signal<> changeBackupFolderRequested;
     cutefish::base::Signal<std::string, bool> browserToggled;
+    cutefish::base::Signal<> hardwareKeyRequested;
 
 private:
     cutefish::ui::Window* m_parent;
@@ -121,6 +143,8 @@ private:
     cutefish::base::Subscription m_changeDatabase;
     cutefish::base::Subscription m_revealBackups;
     cutefish::base::Subscription m_browserToggled;
+    cutefish::base::Subscription m_hardwareKeyRequested;
+    cutefish::base::Subscription m_changeBackupFolder;
 };
 
 } // namespace passwords::ui

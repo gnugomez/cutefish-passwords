@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -26,6 +27,8 @@ namespace {
 constexpr int kMaxLinkHops = 40;
 constexpr int kMaxTemporaryNameAttempts = 16;
 constexpr int kMaxConflictCopyAttempts = 100;
+// Hidden, and skipped as temporary by the common file-sync clients.
+constexpr std::string_view kTemporaryPrefix = ".~";
 
 class Descriptor
 {
@@ -223,7 +226,7 @@ public:
     TemporaryFile(const std::string& directory, const std::string& name)
     {
         for (int attempt = 0; attempt < kMaxTemporaryNameAttempts; ++attempt) {
-            std::string path = directory + "/." + name + "." + randomHex(8) + ".tmp";
+            std::string path = directory + "/" + std::string(kTemporaryPrefix) + name + "." + randomHex(8) + ".tmp";
             const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
             if (fd >= 0) {
                 m_fd = std::make_unique<Descriptor>(fd);
@@ -322,10 +325,107 @@ bool writeBackupCopy(const std::string& backup, std::string_view bytes)
     return true;
 }
 
+// Moves the backups down one place to make room at `backup`, dropping the
+// oldest; false with `keep` 0, when there is to be no backup at all.
+bool makeRoomForBackup(const std::string& backup, int keep)
+{
+    if (keep <= 0)
+        return false;
+    const auto numbered = [&backup](int n) { return backup + "." + std::to_string(n); };
+    ::unlink(numbered(keep - 1).c_str());
+    for (int n = keep - 2; n >= 1; --n)
+        ::rename(numbered(n).c_str(), numbered(n + 1).c_str());
+    if (keep > 1)
+        ::rename(backup.c_str(), numbered(1).c_str());
+    return true;
+}
+
+bool keepBackup(const std::string& backup, std::string_view bytes, int keep)
+{
+    if (keep <= 0 || !ensureDirectory(directoryOf(backup)))
+        return false;
+    makeRoomForBackup(backup, keep);
+    return writeBackupCopy(backup, bytes);
+}
+
+bool overwrite(const std::string& target, std::string_view bytes)
+{
+    const Descriptor fd(::open(target.c_str(), O_WRONLY | O_CLOEXEC));
+    if (!fd)
+        return false;
+    size_t done = 0;
+    while (done < bytes.size()) {
+        const ssize_t count = ::pwrite(fd.get(), bytes.data() + done, bytes.size() - done, off_t(done));
+        if (count < 0) {
+            if (errno == EINTR)
+                continue;
+            return false;
+        }
+        done += size_t(count);
+    }
+    return ::ftruncate(fd.get(), off_t(bytes.size())) == 0 && ::fsync(fd.get()) == 0;
+}
+
+// Errors of a folder that will not take a new file or a rename, though the
+// file itself may still be written.
+bool refusesReplacement(int error)
+{
+    return error == EACCES || error == EPERM || error == EXDEV || error == EBUSY || isUnsupported(error);
+}
+
 // The content of the current file as a FileRead, for the checks below.
 FileRead readCurrent(const std::string& target)
 {
     return readFile(target, kMaxDatabaseFileSize);
+}
+
+SaveResult writeInPlace(const std::string& target, std::string_view bytes, const Verify& verify,
+                        const SaveCondition& condition, const SaveOptions& options)
+{
+    const FileRead before = readCurrent(target);
+    if (before.error == StorageError::NotFound)
+        return condition.kind == SaveCondition::Kind::Matching ? failure(StorageError::Changed, target + " is gone")
+                                                               : failure(StorageError::NotFound, target + " is gone");
+    if (!before)
+        return failure(before.error, before.detail, before.systemError);
+    if (::access(target.c_str(), W_OK) != 0)
+        return systemFailure("Cannot write over " + target);
+    if (condition.kind == SaveCondition::Kind::Absent)
+        return failure(StorageError::Changed, target + " exists");
+    if (condition.kind == SaveCondition::Kind::Matching && !before.identity.sameContent(condition.expected))
+        return failure(StorageError::Changed, target + " changed on disk");
+
+    // Nothing is written over the only copy.
+    const std::string backup = backupFor(target, options.backupDirectory);
+    std::optional<TemporaryFile> safety;
+    if (!keepBackup(backup, before.bytes, options.backupsToKeep)) {
+        const std::string directory = options.backupDirectory.empty() ? directoryOf(target) : options.backupDirectory;
+        if (!ensureDirectory(directory))
+            return failure(StorageError::Io, "Cannot keep a copy of " + target + " before writing over it");
+        safety.emplace(directory, nameOf(target));
+        if (!safety->isValid() || !writeAll(safety->fd(), before.bytes) || ::fsync(safety->fd()) != 0)
+            return failure(StorageError::Io, "Cannot keep a copy of " + target + " before writing over it");
+    }
+
+    if (options.beforeReplace)
+        options.beforeReplace();
+    if (!overwrite(target, bytes)) {
+        const int error = errno;
+        overwrite(target, before.bytes);
+        return failure(errorFor(error), "Cannot write over " + target, error);
+    }
+    if (options.afterWriteInPlace)
+        options.afterWriteInPlace(target);
+    const FileRead after = readCurrent(target);
+    if (!after || after.bytes != bytes || (verify && !verify(after.bytes))) {
+        overwrite(target, before.bytes);
+        return failure(StorageError::Unverifiable, "What was written over " + target + " does not read back");
+    }
+    SaveResult result;
+    result.path = target;
+    result.identity = after.identity;
+    result.wroteInPlace = true;
+    return result;
 }
 
 SaveResult replaceFile(const std::string& path, std::string_view bytes, const Verify& verify,
@@ -350,6 +450,12 @@ SaveResult replaceFile(const std::string& path, std::string_view bytes, const Ve
         return failure(StorageError::NotRegularFile, target + " is not a regular file");
     if (condition.kind == SaveCondition::Kind::Absent && exists)
         return failure(StorageError::Changed, target + " exists");
+    const bool mayWriteInPlace = exists && condition.kind != SaveCondition::Kind::Absent;
+    if (options.writeInPlace && mayWriteInPlace)
+        return writeInPlace(target, bytes, verify, condition, options);
+    const auto fallBack = [&](int error) {
+        return options.fallBackToInPlace && mayWriteInPlace && refusesReplacement(error);
+    };
     if (condition.kind == SaveCondition::Kind::Matching) {
         if (!exists)
             return failure(StorageError::Changed, target + " is gone");
@@ -363,8 +469,11 @@ SaveResult replaceFile(const std::string& path, std::string_view bytes, const Ve
     }
 
     TemporaryFile file(directory, name);
-    if (!file.isValid())
+    if (!file.isValid()) {
+        if (fallBack(file.error()))
+            return writeInPlace(target, bytes, verify, condition, options);
         return failure(errorFor(file.error()), "Cannot create a file in " + directory, file.error());
+    }
     if (exists && ::fchmod(file.fd(), original.st_mode & 07777) != 0)
         return systemFailure("Cannot set the permissions of " + file.path());
     if (!writeAll(file.fd(), bytes))
@@ -422,20 +531,28 @@ SaveResult replaceFile(const std::string& path, std::string_view bytes, const Ve
             }
             return failure(StorageError::Changed, target + " changed on disk while saving");
         }
-        if (options.backupDirectory.empty()) {
+        // With no backup kept, the swapped-out file goes with the
+        // temporary name.
+        if (options.backupsToKeep <= 0) {
+        } else if (options.backupDirectory.empty()) {
             ::chmod(file.path().c_str(), 0600);
+            makeRoomForBackup(backup, options.backupsToKeep);
             if (::rename(file.path().c_str(), backup.c_str()) == 0)
                 file.release();
         } else if (displaced) {
             // The backup directory may be on another file system, where a
             // rename cannot reach: a copy goes there, and the swapped-out
             // file under the temporary name is removed with it.
-            writeBackupCopy(backup, displaced.bytes);
-        } else if (ensureDirectory(directoryOf(backup)) && ::rename(file.path().c_str(), backup.c_str()) == 0) {
-            file.release();
+            keepBackup(backup, displaced.bytes, options.backupsToKeep);
+        } else if (ensureDirectory(directoryOf(backup))) {
+            makeRoomForBackup(backup, options.backupsToKeep);
+            if (::rename(file.path().c_str(), backup.c_str()) == 0)
+                file.release();
         }
         replaced = true;
     } else if (options.useAtomicExchange && errno != ENOENT && !isUnsupported(errno)) {
+        if (fallBack(errno))
+            return writeInPlace(target, bytes, verify, condition, options);
         return systemFailure("Cannot replace " + target);
     }
 
@@ -446,12 +563,15 @@ SaveResult replaceFile(const std::string& path, std::string_view bytes, const Ve
                 return failure(StorageError::Changed, target + " changed on disk while saving");
             if (!current)
                 return failure(current.error, current.detail, current.systemError);
-            writeBackupCopy(backup, current.bytes);
+            keepBackup(backup, current.bytes, options.backupsToKeep);
         } else if (const FileRead current = readCurrent(target)) {
-            writeBackupCopy(backup, current.bytes);
+            keepBackup(backup, current.bytes, options.backupsToKeep);
         }
-        if (::rename(file.path().c_str(), target.c_str()) != 0)
+        if (::rename(file.path().c_str(), target.c_str()) != 0) {
+            if (fallBack(errno))
+                return writeInPlace(target, bytes, verify, condition, options);
             return systemFailure("Cannot replace " + target);
+        }
         file.release();
     }
 
@@ -550,6 +670,59 @@ SaveResult saveEncrypted(const std::string& path, std::string_view bytes, const 
                          const SaveOptions& options)
 {
     return replaceFile(path, bytes, {}, condition, options);
+}
+
+int cleanStaleTemporaryFiles(const std::string& path, const std::string& backupDirectory,
+                             std::chrono::seconds minimumAge)
+{
+    int error = 0;
+    const std::string target = resolveLinks(path, error);
+    if (error)
+        return 0;
+    const std::string directory = directoryOf(target);
+    const std::string prefix = std::string(kTemporaryPrefix) + nameOf(target) + ".";
+    const std::string backup = backupFor(target, backupDirectory);
+    const time_t now = std::time(nullptr);
+    std::optional<FileRead> database;
+    std::optional<FileRead> backupRead;
+    int handled = 0;
+    std::error_code iterating;
+    for (const auto& entry : std::filesystem::directory_iterator(directory, iterating)) {
+        const std::string name = entry.path().filename().string();
+        // ".~<name>.<16 hex digits>.tmp", as TemporaryFile names them.
+        if (name.size() != prefix.size() + 16 + 4 || !name.starts_with(prefix) || !name.ends_with(".tmp"))
+            continue;
+        const std::string_view random = std::string_view(name).substr(prefix.size(), 16);
+        if (random.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+            continue;
+        const std::string candidate = directory + "/" + name;
+        struct stat status{};
+        if (::lstat(candidate.c_str(), &status) != 0 || !S_ISREG(status.st_mode) || status.st_uid != ::getuid()
+            || now - status.st_mtim.tv_sec < minimumAge.count())
+            continue;
+        const FileRead stale = readFile(candidate);
+        static constexpr std::string_view kSignature = "\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5";
+        if (!stale || !stale.bytes.starts_with(kSignature))
+            continue;
+        if (!database)
+            database = readFile(target);
+        if (!backupRead)
+            backupRead = readFile(backup);
+        const bool redundant = (*database && database->identity.sameContent(stale.identity))
+            || (*backupRead && backupRead->identity.sameContent(stale.identity));
+        if (redundant) {
+            if (::unlink(candidate.c_str()) == 0)
+                ++handled;
+            continue;
+        }
+        if (backupDirectory.empty())
+            continue;
+        const std::string kept = backup + ".unfinished-" + std::string(random) + ".kdbx";
+        if (::rename(candidate.c_str(), kept.c_str()) == 0
+            || (writeBackupCopy(kept, stale.bytes) && ::unlink(candidate.c_str()) == 0))
+            ++handled;
+    }
+    return handled;
 }
 
 std::string backupPath(const std::string& path, const std::string& backupDirectory)

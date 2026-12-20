@@ -11,6 +11,7 @@
 #include "browser/manifest.h"
 #include "browser/public_suffix.h"
 #include "browser/socket_location.h"
+#include "hardware/keys.h"
 #include "shell/desktopservices.h"
 #include "shell/services.h"
 #include "shell/shell.h"
@@ -102,6 +103,7 @@ int main(int argc, char** argv)
     environment.pool = &base::ThreadPool::global();
     environment.systemEvents = &systemEvents;
     environment.backupDirectory = backups;
+    environment.hardwareKeys = hardware::systemKeys();
     app::Session session(std::move(environment));
     app::ToolkitClipboard clipboard;
     app::ClipboardGuard guard(clipboard, app::loopTimers());

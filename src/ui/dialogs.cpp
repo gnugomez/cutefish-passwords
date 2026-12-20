@@ -206,6 +206,26 @@ std::unique_ptr<ConfirmDialog> deleteGroupConfirmation(Window* parent, const std
     return dialog;
 }
 
+std::unique_ptr<ConfirmDialog> addHardwareKeyConfirmation(Window* parent, const std::string& keyName)
+{
+    auto dialog = std::make_unique<ConfirmDialog>(
+        parent, tr("Protect the Database with This Key?"),
+        format(tr("From now on the database opens only with its password and {key}. If the key is lost or "
+                  "broken, nobody can open the database, you included. Before you go on, set up a second key "
+                  "with the same secret in its management tool and keep it somewhere safe."),
+               {{"key", keyName}}));
+    dialog->setConfirmText(tr("Protect"));
+    return dialog;
+}
+
+std::unique_ptr<ConfirmDialog> removeHardwareKeyConfirmation(Window* parent)
+{
+    return destructive(parent, tr("Remove the Hardware Key?"),
+                       tr("The password alone will open the database. Your key is asked one last time to make the "
+                          "change."),
+                       tr("Remove Key"));
+}
+
 std::unique_ptr<ConfirmDialog> deletePasskeyConfirmation(Window* parent, const std::string& site)
 {
     return destructive(parent, tr("Delete Passkey?"),

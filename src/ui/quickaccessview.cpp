@@ -384,6 +384,14 @@ void QuickAccessView::showError(std::string message)
     m_form->showError(std::move(message));
 }
 
+void QuickAccessView::showNotice(std::string message)
+{
+    if (message.empty())
+        m_form->clearNotice();
+    else
+        m_form->showNotice(std::move(message));
+}
+
 void QuickAccessView::retranslate()
 {
     m_title->setText(tr("Passwords"));

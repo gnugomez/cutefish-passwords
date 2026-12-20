@@ -150,6 +150,19 @@ bool CompositeKey::setKeyFile(std::string_view bytes)
     return true;
 }
 
+void CompositeKey::setChallengeResponse(std::string_view response)
+{
+    clearChallengeResponse();
+    m_response = sha256(response);
+}
+
+void CompositeKey::clearChallengeResponse()
+{
+    if (m_response)
+        Botan::secure_scrub_memory(m_response->data(), m_response->size());
+    m_response.reset();
+}
+
 std::array<uint8_t, 32> CompositeKey::hash() const
 {
     auto hash = Botan::HashFunction::create_or_throw("SHA-256");
@@ -157,6 +170,8 @@ std::array<uint8_t, 32> CompositeKey::hash() const
         hash->update(m_password->data(), m_password->size());
     if (m_keyFile)
         hash->update(m_keyFile->data(), m_keyFile->size());
+    if (m_response)
+        hash->update(m_response->data(), m_response->size());
     std::array<uint8_t, 32> digest{};
     hash->final(digest.data());
     return digest;
@@ -170,6 +185,7 @@ void CompositeKey::clear()
         Botan::secure_scrub_memory(m_keyFile->data(), m_keyFile->size());
     m_password.reset();
     m_keyFile.reset();
+    clearChallengeResponse();
 }
 
 CompositeKey::~CompositeKey()
@@ -181,6 +197,14 @@ KdfParameters KdfParameters::createDefault()
 {
     KdfParameters parameters;
     parameters.seed.resize(SeedLength);
+    Botan::system_rng().randomize(reinterpret_cast<uint8_t*>(parameters.seed.data()), parameters.seed.size());
+    return parameters;
+}
+
+KdfParameters KdfParameters::withNewSeed() const
+{
+    KdfParameters parameters = *this;
+    parameters.seed.assign(seed.size() < SeedLength ? SeedLength : seed.size(), '\0');
     Botan::system_rng().randomize(reinterpret_cast<uint8_t*>(parameters.seed.data()), parameters.seed.size());
     return parameters;
 }

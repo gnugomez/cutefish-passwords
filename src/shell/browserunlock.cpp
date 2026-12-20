@@ -23,8 +23,20 @@ BrowserUnlock::BrowserUnlock(Services& services, std::string iconName)
     app::Session& session = m_services.session;
     m_subscriptions.push_back(session.stateChanged.connect([this](app::State state) { stateChanged(state); }));
     m_subscriptions.push_back(session.unlockFailed.connect([this](app::UnlockError error) {
-        if (m_prompt)
-            m_prompt->showError(unlockErrorText(error));
+        if (!m_prompt)
+            return;
+        const bool hardwareKey = m_services.preferences.hardwareKey(m_services.session.databasePath()).has_value();
+        // Nothing was wrong with the password: it stays for another try.
+        if (app::isHardwareKeyError(error) && error != app::UnlockError::HardwareKeyOther) {
+            m_prompt->setBusy(false);
+            m_prompt->showNotice(unlockErrorText(error, hardwareKey));
+        } else {
+            m_prompt->showError(unlockErrorText(error, hardwareKey));
+        }
+    }));
+    m_subscriptions.push_back(session.touchChanged.connect([this](bool waiting) {
+        if (m_prompt && m_services.session.state() == app::State::Unlocking)
+            m_prompt->showNotice(waiting ? touchKeyText() : std::string());
     }));
 }
 
@@ -50,15 +62,11 @@ bool BrowserUnlock::show()
     content.confirmText = tr("Unlock");
     m_prompt = std::make_unique<ui::PromptDialog>(std::move(content), m_iconName);
     m_promptSubscriptions.push_back(m_prompt->passwordEntered.connect([this](std::string password) {
-        app::Session& session = m_services.session;
-        const std::string keyFile = m_services.preferences.keyFilePath(session.databasePath());
-        std::optional<std::string> given;
-        if (!password.empty() || keyFile.empty())
-            given = std::move(password);
-        if (!session.unlock(app::Credentials(std::move(given), keyFile)) && m_prompt)
+        if (!m_services.session.unlock(rememberedCredentials(m_services, std::move(password))) && m_prompt)
             m_prompt->setBusy(false);
     }));
     m_promptSubscriptions.push_back(m_prompt->answered.connect([this](const ui::PromptAnswer&) {
+        m_services.session.cancelHardwareKey();
         close();
         declined.emit();
     }));

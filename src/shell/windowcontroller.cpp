@@ -7,6 +7,7 @@
 #include "shell/texts.h"
 
 #include "app/preferences.h"
+#include "ui/hardwarekeydialog.h"
 #include "ui/newdatabasedialog.h"
 #include "ui/passwordswindow.h"
 #include "ui/unlockview.h"
@@ -14,6 +15,7 @@
 #include "vault/generator.h"
 
 #include "base/i18n.h"
+#include "ui/text_field.h"
 #include "ui/toast.h"
 
 #include <filesystem>
@@ -35,9 +37,27 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
     m_subscriptions.push_back(session.stateChanged.connect([this](app::State state) { stateChanged(state); }));
     m_subscriptions.push_back(session.unlockFailed.connect([this](app::UnlockError error) {
         m_unlockKeyFile.reset();
-        m_window.unlockView().setBusy(false);
-        m_window.unlockView().showError(unlockErrorText(error), unlockErrorHint(error));
+        ui::UnlockView& view = m_window.unlockView();
+        view.setBusy(false);
+        const bool supported = m_services.session.hardwareKeysSupported();
+        const std::string text = unlockErrorText(error, m_unlockWithHardwareKey);
+        const std::string hint = unlockErrorHint(error, m_unlockWithHardwareKey, supported);
+        // Waiting for the key, or a touch that did not come, keeps the
+        // password: nothing about it was wrong.
+        m_awaitingKey = error == app::UnlockError::HardwareKeyMissing;
+        if (m_awaitingKey || error == app::UnlockError::HardwareKeyNotTouched
+            || error == app::UnlockError::HardwareKeyCancelled)
+            view.showNotice(text, hint);
+        else
+            view.showError(text, hint);
     }));
+    m_subscriptions.push_back(session.touchChanged.connect([this](bool waiting) {
+        if (m_services.session.state() == app::State::Unlocking)
+            m_window.unlockView().setWaitingForTouch(waiting);
+    }));
+    m_subscriptions.push_back(session.hardwareKeysChanged.connect([this] { hardwareKeysChanged(); }));
+    m_subscriptions.push_back(
+        session.keyWaitChanged.connect([this](app::KeyWait wait) { keyWaitChanged(wait); }));
     m_subscriptions.push_back(session.createFailed.connect([this](const app::CreateFailure& failure) {
         m_creating.clear();
         m_window.toast().show(createFailureText(failure), cutefish::ui::Toast::Long);
@@ -47,6 +67,11 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
     m_subscriptions.push_back(session.keyChangedElsewhere.connect([this] {
         m_window.unlockView().showError(
             tr("The database’s password or key file was changed on another device. Unlock it with the new one."));
+    }));
+    m_subscriptions.push_back(session.replacementRefused.connect([this] {
+        m_window.toast().show(tr("This folder doesn’t let a new file replace the database, so changes are written "
+                                 "directly to the file. A copy is taken before each save."),
+                              cutefish::ui::Toast::Long);
     }));
     m_subscriptions.push_back(session.conflictCopySaved.connect([this](const std::string& path) {
         m_window.toast().show(format(tr("Some changes couldn’t be written into the database. They were saved to "
@@ -61,6 +86,9 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
     m_subscriptions.push_back(unlock.unlockRequested.connect(
         [this](std::string password, std::string keyFile) { this->unlock(std::move(password), keyFile); }));
     m_subscriptions.push_back(unlock.chooseKeyFileRequested.connect([this] { chooseKeyFile(); }));
+    m_subscriptions.push_back(unlock.chooseHardwareKeyRequested.connect([this] { chooseHardwareKey(); }));
+    m_subscriptions.push_back(
+        unlock.cancelTouchRequested.connect([this] { m_services.session.cancelHardwareKey(); }));
     m_subscriptions.push_back(unlock.openOtherRequested.connect([this] { openDatabase(); }));
     m_subscriptions.push_back(m_window.lockRequested.connect([this] { m_services.session.lock(); }));
     // Another locked database leaves the state as it was.
@@ -100,7 +128,10 @@ void WindowController::stateChanged(app::State state)
         if (m_unlockKeyFile) {
             m_services.preferences.setKeyFilePath(m_services.session.databasePath(), *m_unlockKeyFile);
             m_unlockKeyFile.reset();
+            m_services.preferences.setHardwareKey(m_services.session.databasePath(),
+                                                  m_services.session.hardwareKey());
         }
+        m_awaitingKey = false;
         m_window.unlockView().reset();
         m_window.showContent(Content::Browser);
         break;
@@ -115,6 +146,10 @@ void WindowController::showUnlock()
     m_shownPath = path;
     view.setDatabase(m_services.session.fileName(), path);
     view.setKeyFile(m_services.preferences.keyFilePath(path));
+    view.setHardwareKeysAvailable(m_services.session.hardwareKeysSupported());
+    const std::optional<hardware::KeySlot> key = m_services.preferences.hardwareKey(path);
+    view.setHardwareKey(key, key ? hardwareKeyName(*key) : std::string());
+    m_awaitingKey = false;
     m_window.showContent(Content::Unlock);
 }
 
@@ -124,8 +159,64 @@ void WindowController::unlock(std::string password, const std::string& keyFile)
     if (!password.empty() || keyFile.empty())
         given = std::move(password);
     m_unlockKeyFile = keyFile;
-    if (!m_services.session.unlock(app::Credentials(std::move(given), keyFile)))
+    m_awaitingKey = false;
+    app::Credentials credentials(std::move(given), keyFile);
+    credentials.hardwareKey = m_window.unlockView().hardwareKey();
+    m_unlockWithHardwareKey = credentials.hardwareKey.has_value();
+    if (!m_services.session.unlock(std::move(credentials)))
         m_unlockKeyFile.reset();
+}
+
+void WindowController::listKeys(std::function<void(std::vector<ui::KeyChoice>)> done)
+{
+    std::weak_ptr<char> alive = m_alive;
+    m_services.session.listHardwareKeys([alive, done = std::move(done)](std::vector<hardware::KeyInfo> keys) {
+        if (alive.lock())
+            done(hardwareKeyChoices(keys));
+    });
+}
+
+void WindowController::chooseHardwareKey()
+{
+    ui::HardwareKeyDialog::Options options;
+    options.title = tr("Use a Hardware Key");
+    options.message = tr("Choose the key and slot that protect this database together with its password.");
+    options.confirmText = tr("Use Key");
+    m_keyDialog = std::make_unique<ui::HardwareKeyDialog>(&m_window.window(), std::move(options));
+    m_keyAccepted = m_keyDialog->accepted.connect([this](hardware::KeySlot key) {
+        m_window.unlockView().setHardwareKey(key, hardwareKeyName(key));
+    });
+    m_keyDialog->setSearching(true);
+    m_keyDialog->show();
+    listKeys([this](std::vector<ui::KeyChoice> choices) {
+        if (m_keyDialog)
+            m_keyDialog->setChoices(std::move(choices));
+    });
+}
+
+void WindowController::hardwareKeysChanged()
+{
+    if (m_keyDialog && m_keyDialog->isOpen())
+        listKeys([this](std::vector<ui::KeyChoice> choices) {
+            if (m_keyDialog)
+                m_keyDialog->setChoices(std::move(choices));
+        });
+    if (m_newDatabase && m_newDatabase->isOpen())
+        listKeys([this](std::vector<ui::KeyChoice> choices) {
+            if (m_newDatabase)
+                m_newDatabase->setHardwareKeyChoices(std::move(choices));
+        });
+    // The password is still in the field: try again with the key.
+    ui::UnlockView& view = m_window.unlockView();
+    if (m_awaitingKey && m_services.session.state() == app::State::Locked && m_window.content() == Content::Unlock
+        && view.hardwareKey())
+        unlock(view.passwordField()->text(), view.keyFile());
+}
+
+void WindowController::keyWaitChanged(app::KeyWait wait)
+{
+    if (wait != app::KeyWait::None)
+        m_window.toast().show(keyWaitText(wait), cutefish::ui::Toast::Long);
 }
 
 void WindowController::chooseKeyFile()
@@ -178,6 +269,13 @@ void WindowController::askForNewDatabase(const std::string& path)
     const std::string name = std::filesystem::path(path).stem().string();
     m_newDatabase = std::make_unique<ui::NewDatabaseDialog>(&m_window.window(), path, name);
     m_newDatabase->strengthOf = [](const std::string& password) { return int(vault::estimateStrength(password)); };
+    m_newDatabase->setHardwareKeysAvailable(m_services.session.hardwareKeysSupported());
+    m_newDatabaseKeys = m_newDatabase->hardwareKeysWanted.connect([this] {
+        listKeys([this](std::vector<ui::KeyChoice> choices) {
+            if (m_newDatabase)
+                m_newDatabase->setHardwareKeyChoices(std::move(choices));
+        });
+    });
     m_newDatabaseAccepted = m_newDatabase->accepted.connect([this, path](std::string name, std::string password) {
         std::error_code error;
         if (std::filesystem::exists(path, error)) {
@@ -187,8 +285,12 @@ void WindowController::askForNewDatabase(const std::string& path)
                 cutefish::ui::Toast::Long);
             return;
         }
-        if (m_services.session.createDatabase(path, std::move(name), app::Credentials(std::move(password), {})))
+        app::Credentials credentials(std::move(password), {});
+        credentials.hardwareKey = m_newDatabase->hardwareKey();
+        if (m_services.session.createDatabase(path, std::move(name), std::move(credentials))) {
             m_creating = path;
+            m_services.preferences.setHardwareKey(path, m_newDatabase->hardwareKey());
+        }
         else
             m_window.toast().show(tr("The database can’t be created now."), cutefish::ui::Toast::Long);
     });
@@ -200,7 +302,10 @@ void WindowController::saveStateChanged(app::SaveState state)
     if (state != app::SaveState::Failed)
         return;
     app::Session& session = m_services.session;
-    m_window.toast().show(saveFailureText(session.saveFailure().error), cutefish::ui::Toast::Long, tr("Retry"),
+    // Waiting for the hardware key retries by itself when it comes.
+    if (session.keyWait() == app::KeyWait::Save)
+        return;
+    m_window.toast().show(saveFailureText(session.saveFailure()), cutefish::ui::Toast::Long, tr("Retry"),
                           [&session] { session.retrySave(); });
 }
 

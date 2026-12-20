@@ -13,12 +13,14 @@ add_library(passwords-app STATIC
     preferences.cpp
     service.cpp
     session.cpp
+    session_hardware.cpp
+    session_keys.cpp
     session_work.cpp
     system_events.cpp
     wipe.cpp
 )
 target_link_libraries(passwords-app
-    PUBLIC passwords-vault Cutefish::ToolkitBase
+    PUBLIC passwords-vault passwords-hardware Cutefish::ToolkitBase
     PRIVATE PkgConfig::BOTAN
 )
 target_compile_options(passwords-app PRIVATE -Wall -Wextra)

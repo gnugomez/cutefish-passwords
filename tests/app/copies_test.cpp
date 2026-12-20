@@ -71,6 +71,10 @@ TEST(UnmergedCopies, FoundByTheNamesSyncServicesAndThisAppGive)
     touch(database);
     const std::vector<std::string> copies = {
         scratch.file("Vault (conflicted copy 2026-12-01).kdbx"),
+        scratch.file("Vault (conflicted copy 2026-12-01 101010).kdbx"),
+        scratch.file("Vault (Sam's conflicted copy 2026-12-01).kdbx"),
+        scratch.file("Vault (Case Conflict).kdbx"),
+        scratch.file("Vault (SFConflict sam@example.org 2026-12-01-10-10-10).kdbx"),
         scratch.file("Vault-safeBackup-0001.kdbx"),
         scratch.file("Vault.sync-conflict-20261201-101010-ABCDEFG.kdbx"),
         scratch.file("Vault.unmerged-2026-12-01T10-10-10Z.kdbx"),
@@ -78,7 +82,7 @@ TEST(UnmergedCopies, FoundByTheNamesSyncServicesAndThisAppGive)
     };
     for (const std::string& copy : copies)
         touch(copy);
-    for (const char* other : {"Vault.kdbx.bak", "Other (conflicted copy 1).kdbx", "Vault (conflicted copy ).kdbx",
+    for (const char* other : {"Vault.kdbx.bak", "Other (conflicted copy 1).kdbx", "Vault (1).kdbx", "Vault (copy).kdbx",
                               "Vault.sync-conflict-1.txt", "Vault.unmerged-.kdbx", "vault.unmerged-1.kdbx"})
         touch(scratch.file(other));
     fs::create_directory(scratch.file("Vault.unmerged-folder.kdbx"));
@@ -215,4 +219,18 @@ TEST_F(CopiesTest, LockingWhileReadingDropsTheMerge)
     EXPECT_TRUE(results.empty());
     EXPECT_FALSE(merger->isMerging());
     EXPECT_TRUE(fs::exists(scratch.file("db.unmerged-2026.kdbx")));
+}
+
+TEST_F(CopiesTest, ACopyArrivingWhileUnlockedIsOffered)
+{
+    EXPECT_TRUE(merger->copies().empty());
+    EXPECT_EQ(folderWatches.watched, std::vector<std::string>{scratch.path()});
+    copyAs("db (Sam's conflicted copy 2026-12-01).kdbx");
+    ASSERT_TRUE(folderWatches.notify());
+    EXPECT_EQ(merger->copies(), std::vector<std::string>{scratch.file("db (Sam's conflicted copy 2026-12-01).kdbx")});
+
+    // Locked, the folder is not watched.
+    session->lock();
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_FALSE(folderWatches.notify());
 }

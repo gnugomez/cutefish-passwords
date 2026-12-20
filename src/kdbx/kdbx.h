@@ -53,18 +53,31 @@ struct Result
     explicit operator bool() const { return value.has_value(); }
 };
 
-// What the user unlocks with: a password, a key file, or both.
+// What the user unlocks with: a password, a key file, a hardware key's
+// response, or any of them together.
 class CompositeKey
 {
 public:
+    CompositeKey() = default;
+    CompositeKey(const CompositeKey&) = default;
+    CompositeKey& operator=(const CompositeKey&) = default;
+
     // A password of any length, the empty one included, counts as given.
     void setPassword(std::string_view password);
     // The key file's bytes, in any of the formats a key file comes in.
     // False when the bytes are a key file of a known format that is damaged.
     bool setKeyFile(std::string_view bytes);
+    // What a hardware key answered to hardwareChallenge() of the KDF
+    // parameters this key is derived with (20 bytes of HMAC-SHA1). It is
+    // only good for that seed: a key derived with another seed needs that
+    // seed's response.
+    void setChallengeResponse(std::string_view response);
+    void clearChallengeResponse();
+    bool hasChallengeResponse() const { return m_response.has_value(); }
 
-    bool isEmpty() const { return !m_password && !m_keyFile; }
-    // SHA-256 over the hashes of the parts given, password first.
+    bool isEmpty() const { return !m_password && !m_keyFile && !m_response; }
+    // SHA-256 over the hashes of the parts given: password, key file, then
+    // the SHA-256 of the response, the order other programs use.
     std::array<uint8_t, 32> hash() const;
     // Overwrites the hashes held.
     void clear();
@@ -73,6 +86,7 @@ public:
 private:
     std::optional<std::array<uint8_t, 32>> m_password;
     std::optional<std::array<uint8_t, 32>> m_keyFile;
+    std::optional<std::array<uint8_t, 32>> m_response;
 };
 
 enum class KdfType { Argon2d, Argon2id, AesKdf };
@@ -98,7 +112,18 @@ struct KdfParameters
 
     // New parameters of the defaults above, with a random seed.
     static KdfParameters createDefault();
+    // The same parameters with a new random seed of the same length.
+    KdfParameters withNewSeed() const;
 };
+
+// What a hardware key is challenged with for a database derived with
+// these parameters: the KDF seed (the Argon2 salt, or the AES-KDF seed),
+// for every KDF of KDBX 4. Its response goes into the composite key
+// before the derivation (CompositeKey::setChallengeResponse()).
+inline const std::string& hardwareChallenge(const KdfParameters& parameters)
+{
+    return parameters.seed;
+}
 
 // The composite key after the key derivation, which is the slow step, and
 // the parameters it was derived with. Kept while a database is unlocked so

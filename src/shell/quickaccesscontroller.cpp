@@ -44,8 +44,18 @@ QuickAccessController::QuickAccessController(ui::QuickAccess& quick, Services& s
     }));
     m_subscriptions.push_back(session.unlockFailed.connect([this](app::UnlockError error) {
         m_quick.view().setBusy(false);
-        if (m_quick.isOpen())
-            m_quick.view().showError(unlockErrorText(error));
+        if (!m_quick.isOpen())
+            return;
+        const bool hardwareKey = m_services.preferences.hardwareKey(m_services.session.databasePath()).has_value();
+        // Nothing was wrong with the password: it stays for another try.
+        if (app::isHardwareKeyError(error) && error != app::UnlockError::HardwareKeyOther)
+            m_quick.view().showNotice(unlockErrorText(error, hardwareKey));
+        else
+            m_quick.view().showError(unlockErrorText(error, hardwareKey));
+    }));
+    m_subscriptions.push_back(session.touchChanged.connect([this](bool waiting) {
+        if (m_services.session.state() == app::State::Unlocking)
+            m_quick.view().showNotice(waiting ? touchKeyText() : std::string());
     }));
     m_subscriptions.push_back(view.searchTextChanged.connect([this](std::string text) { updateRows(text); }));
     m_subscriptions.push_back(view.copyPasswordRequested.connect(
@@ -68,12 +78,7 @@ QuickAccessController::QuickAccessController(ui::QuickAccess& quick, Services& s
     }));
     m_subscriptions.push_back(view.closeRequested.connect([this] { m_quick.close(); }));
     m_subscriptions.push_back(view.unlockRequested.connect([this](std::string password) {
-        app::Session& session = m_services.session;
-        const std::string keyFile = m_services.preferences.keyFilePath(session.databasePath());
-        std::optional<std::string> given;
-        if (!password.empty() || keyFile.empty())
-            given = std::move(password);
-        session.unlock(app::Credentials(std::move(given), keyFile));
+        m_services.session.unlock(rememberedCredentials(m_services, std::move(password)));
     }));
     updateState();
 }

@@ -4,6 +4,7 @@
 #include "app/copies.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <system_error>
 
@@ -30,10 +31,33 @@ static bool matches(std::string_view name, const std::string& stem, std::string_
     return name.size() > head.size() + tail.size() && startsWith(name, head) && endsWith(name, tail);
 }
 
+static bool containsConflict(std::string_view text)
+{
+    std::string lowered(text);
+    std::ranges::transform(lowered, lowered.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return lowered.find("conflict") != std::string::npos;
+}
+
+// The names sync clients give the copy they keep when two devices changed
+// the file, as of 2026:
+// - "<stem> (<anything with "conflict">)<ext>": Dropbox ("Sam's conflicted
+//   copy 2026-12-01", "Case Conflict", "Selective Sync Conflict"),
+//   Nextcloud and current ownCloud ("conflicted copy 2026-12-01 101010"),
+//   Seafile ("SFConflict sam@example.org 2026-12-01-10-10-10").
+// - "<stem>.sync-conflict-<date>-<time>-<device><ext>": Syncthing.
+// - "<stem>_conflict-<date>-<time><ext>": older ownCloud and Nextcloud.
+// - "<stem>-safeBackup-<n><ext>": the copy some phone password apps keep
+//   before they replace a synced file.
+// - "<stem>.unmerged-<time><ext>": this application (see
+//   vault::conflictCopyPath()).
 static bool isUnmergedCopyName(std::string_view name, const std::string& stem, const std::string& extension)
 {
-    return matches(name, stem, " (conflicted copy ", ")", extension)
-           || matches(name, stem, ".sync-conflict-", "", extension) || matches(name, stem, "_conflict-", "", extension)
+    if (matches(name, stem, " (", ")", extension)) {
+        const std::string_view inside = name.substr(stem.size() + 2, name.size() - stem.size() - 3 - extension.size());
+        if (containsConflict(inside))
+            return true;
+    }
+    return matches(name, stem, ".sync-conflict-", "", extension) || matches(name, stem, "_conflict-", "", extension)
            || matches(name, stem, "-safeBackup-", "", extension) || matches(name, stem, ".unmerged-", "", extension);
 }
 
@@ -98,6 +122,8 @@ CopyMerger::CopyMerger(Session& session)
         setCopies({});
     }));
     m_subscriptions.push_back(m_session.conflictCopySaved.connect([this](const std::string&) { rescan(); }));
+    // A sync client's copy can arrive at any time.
+    m_subscriptions.push_back(m_session.folderChanged.connect([this] { rescan(); }));
     m_subscriptions.push_back(m_session.saveStateChanged.connect([this](SaveState state) {
         if (state == SaveState::Idle && m_waiting && !m_session.hasUnsavedEdits())
             moveMerged();

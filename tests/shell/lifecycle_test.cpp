@@ -362,12 +362,15 @@ TEST_F(ShellTest, AFailedSaveOffersToRetry)
     model::Entry edited = *session->findEntry(uuidOf("Chat"));
     edited.setValue(model::fields::Notes, "kept until it can be written");
     ASSERT_TRUE(session->updateEntry(edited.uuid, edited));
+    // Neither a new file nor a write over this one is allowed.
+    std::filesystem::permissions(databasePath, std::filesystem::perms::owner_read);
     std::filesystem::permissions(scratch.path(), std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
     saveNow();
     driver().layout();
     EXPECT_EQ(session->saveState(), app::SaveState::Failed);
     EXPECT_TRUE(driver().showsText("Changes can’t be saved: writing the database file isn’t allowed."));
     std::filesystem::permissions(scratch.path(), std::filesystem::perms::owner_all);
+    std::filesystem::permissions(databasePath, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
     EXPECT_TRUE(driver().clickText("Retry"));
     ASSERT_TRUE(TestDriver::waitFor([this] { return !session->isBusy(); }, std::chrono::seconds(20)));
     EXPECT_EQ(session->saveState(), app::SaveState::Idle);

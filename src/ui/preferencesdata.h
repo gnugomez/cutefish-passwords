@@ -22,8 +22,23 @@ struct PreferencesData
     // After a secret was copied; 0 for never.
     int clearClipboardSeconds = 30;
 
-    // Where copies of the database go before it is replaced; empty: none.
+    // The open database's hardware key: offered only when keys can be used
+    // and the database is unlocked. Its name as shown; empty for none.
+    bool hardwareKeysAvailable = false;
+    bool databaseUnlocked = false;
+    std::string hardwareKey;
+
+    // How saves put the file on disk: a new file replacing the old one,
+    // or writing over it.
+    bool writeInPlace = false;
+    // Keep previous versions, and how many.
+    bool backupsEnabled = true;
+    int backupsToKeep = 3;
+    // Where previous versions go; empty: none can be kept.
     std::string backupDirectory;
+    // The folder lies inside the database's folder, which a sync client
+    // may carry to every device.
+    bool backupsBesideDatabase = false;
     // The desktop can show a folder in its file manager.
     bool canRevealBackups = false;
 
@@ -55,6 +70,8 @@ struct PreferencesData
 // The choices the dialog offers, in seconds, 0 for never.
 const std::vector<int>& lockAfterChoices();
 const std::vector<int>& clearClipboardChoices();
+// How many backups the dialog offers to keep.
+const std::vector<int>& backupCountChoices();
 // The choice nearest the value; never only for 0, or a value below zero.
 size_t choiceIndex(const std::vector<int>& choices, int seconds);
 
