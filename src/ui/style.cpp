@@ -44,12 +44,12 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::CategoryTile] = dark ? withAlpha(ColorId::Text, 0.1) : ColorRecipe(ColorId::SecondBackground);
     mixer[PasswordsColor::CategoryCount] = dark ? withAlpha(ColorId::Text, 0.7) : ColorRecipe(ColorId::DisabledText);
     mixer[PasswordsColor::CategoryAll] = ColorId::Highlight;
-    mixer[PasswordsColor::CategoryFavourites] = Color::rgb(0xFFC400);
-    mixer[PasswordsColor::CategoryPasskeys] = Color::rgb(0x30C352);
-    mixer[PasswordsColor::CategoryCodes] = Color::rgb(0xFF9500);
-    mixer[PasswordsColor::CategorySecurity] = Color::rgb(0xFF3B30);
+    mixer[PasswordsColor::CategoryFavourites] = Color::rgb(0xFFB800);
+    mixer[PasswordsColor::CategoryPasskeys] = Color::rgb(0x30B94D);
+    mixer[PasswordsColor::CategoryCodes] = Color::rgb(0x28A8E0);
+    mixer[PasswordsColor::CategorySecurity] = Color::rgb(0xE5564B);
     mixer[PasswordsColor::CategorySecurityClear] = Color::rgb(0x8E8E93);
-    mixer[PasswordsColor::CategoryDeleted] = Color::rgb(0x8E8E93);
+    mixer[PasswordsColor::CategoryDeleted] = Color::rgb(0xF28C28);
     mixer[PasswordsColor::RecommendationBackground] = ColorId::SecondBackground;
 }
 
