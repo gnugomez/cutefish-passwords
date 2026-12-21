@@ -111,6 +111,10 @@ public:
     std::string sortOrder() const;
     void setSortOrder(const std::string& order);
 
+    // The entry list in single-line rows; off until the user turns it on.
+    bool compactList() const;
+    void setCompactList(bool compact);
+
     // Serve the browser extension; off until the user turns it on.
     bool browserIntegration() const;
     void setBrowserIntegration(bool enabled);

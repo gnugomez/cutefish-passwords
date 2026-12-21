@@ -29,8 +29,14 @@ namespace passwords::ui {
 
 // A favourite's star at the end of the title's line.
 static constexpr double kStar = 12;
+static constexpr double kCompactStar = 10;
+// Between the title and the user name on a compact row's one line.
+static constexpr double kCompactGap = 6;
+// Narrower than this, a compact row's user name is left out.
+static constexpr double kCompactSubtitleMinimum = 24;
 
-// One entry: its letter tile, its title and under it the user name or host.
+// One entry: its letter tile, its title and under it the user name or host,
+// or both on one line in the compact list.
 class EntryListRow : public View
 {
 public:
@@ -49,9 +55,11 @@ public:
         m_star->setVisible(false);
     }
 
-    void bind(size_t index, const EntryRow& row, bool selected)
+    void bind(size_t index, const EntryRow& row, bool selected, bool compact)
     {
         m_index = index;
+        m_compact = compact;
+        m_tile->setSize(compact ? metrics::compactTile : metrics::listTile);
         setName("entries:row:" + std::to_string(index));
         m_tile->setText(row.title);
         m_title->setText(row.title.empty() ? std::string(tr("Untitled")) : row.title);
@@ -59,7 +67,10 @@ public:
         m_subtitle->setVisible(!row.subtitle.empty());
         m_warning = row.subtitleIsWarning;
         m_star->setVisible(row.favourite);
-        m_star->setName("entries:favourite:" + std::to_string(index));
+        const std::string number = std::to_string(index);
+        m_title->setName("entries:title:" + number);
+        m_subtitle->setName("entries:subtitle:" + number);
+        m_star->setName("entries:favourite:" + number);
         if (selected != m_selected) {
             m_selected = selected;
             requestPaint();
@@ -74,6 +85,21 @@ protected:
     void layout() override
     {
         const Theme& theme = Theme::current();
+        m_title->setColor(m_selected ? theme.highlightedText : theme.text);
+        m_star->setColor(m_selected ? ColorRecipe(theme.highlightedText) : ColorRecipe(PasswordsColor::CategoryFavourites));
+        if (m_selected)
+            m_subtitle->setColor(theme.highlightedText.withAlpha(0.8));
+        else
+            m_subtitle->setColor(m_warning ? ColorRecipe(ColorId::DestructiveAction) : ColorRecipe(ColorId::DisabledText));
+        if (m_compact)
+            layoutCompact();
+        else
+            layoutTall();
+    }
+
+    void layoutTall()
+    {
+        const Theme& theme = Theme::current();
         const double scale = scaleOf(this);
         const double height = geometry().height;
         const double tile = metrics::listTile;
@@ -83,12 +109,6 @@ protected:
         const double x = padding + tile + theme.largeSpacing - 2;
         const double width = std::max(0.0, geometry().width - x - padding);
         const double titleWidth = m_star->isVisible() ? std::max(0.0, width - kStar - theme.smallSpacing) : width;
-        m_title->setColor(m_selected ? theme.highlightedText : theme.text);
-        m_star->setColor(m_selected ? ColorRecipe(theme.highlightedText) : ColorRecipe(PasswordsColor::CategoryFavourites));
-        if (m_selected)
-            m_subtitle->setColor(theme.highlightedText.withAlpha(0.8));
-        else
-            m_subtitle->setColor(m_warning ? ColorRecipe(ColorId::DestructiveAction) : ColorRecipe(ColorId::DisabledText));
         const double titleHeight = std::ceil(m_title->sizeHint().height);
         const double subtitleHeight = m_subtitle->isVisible() ? std::ceil(m_subtitle->sizeHint().height) : 0;
         const double top = snap((height - titleHeight - subtitleHeight) / 2, scale);
@@ -98,10 +118,53 @@ protected:
             m_star->setGeometry({snap(x + width - kStar, scale), snap(top + (titleHeight - kStar) / 2, scale), kStar, kStar});
     }
 
+    // The tile, the title, the user name after it on the same baseline, and
+    // the star at the end. The title gives way to the user name only down to
+    // most of the line.
+    void layoutCompact()
+    {
+        const Theme& theme = Theme::current();
+        const double scale = scaleOf(this);
+        const double height = geometry().height;
+        const double tile = metrics::compactTile;
+        const double padding = metrics::listRowPadding;
+        m_tile->setGeometry({padding, snap((height - tile) / 2, scale), tile, tile});
+
+        const double x = padding + tile + theme.smallSpacing + 2;
+        const double end = std::max(x, geometry().width - padding);
+        double width = end - x;
+        if (m_star->isVisible()) {
+            m_star->setGeometry({snap(end - kCompactStar, scale), snap((height - kCompactStar) / 2, scale),
+                                 kCompactStar, kCompactStar});
+            width = std::max(0.0, width - kCompactStar - theme.smallSpacing);
+        }
+        const SizeF title = m_title->sizeHint();
+        double titleWidth = std::min(std::ceil(title.width), width);
+        double subtitleWidth = 0;
+        if (!m_subtitle->text().empty()) {
+            const double subtitle = std::ceil(m_subtitle->sizeHint().width);
+            if (titleWidth + kCompactGap + subtitle > width)
+                titleWidth = std::min(titleWidth, std::max(width * 0.6, width - kCompactGap - subtitle));
+            subtitleWidth = std::min(subtitle, std::max(0.0, width - titleWidth - kCompactGap));
+            if (subtitleWidth < std::min(subtitle, kCompactSubtitleMinimum)) {
+                subtitleWidth = 0;
+                titleWidth = std::min(std::ceil(title.width), width);
+            }
+        }
+        const double titleHeight = std::ceil(title.height);
+        const double baseline = snap((height - titleHeight) / 2, scale) + m_title->baselineOffset();
+        m_title->setGeometry({x, baseline - m_title->baselineOffset(), titleWidth, titleHeight});
+        m_subtitle->setVisible(subtitleWidth > 0);
+        if (subtitleWidth > 0) {
+            m_subtitle->setGeometry({x + titleWidth + kCompactGap, snap(baseline - m_subtitle->baselineOffset(), scale),
+                                     subtitleWidth, std::ceil(m_subtitle->sizeHint().height)});
+        }
+    }
+
     void paint(Painter& painter) override
     {
         const Theme& theme = Theme::current();
-        const RoundedShape shape{theme.mediumRadius, 0, themeCorners()};
+        const RoundedShape shape{m_compact ? theme.smallRadius : theme.mediumRadius, 0, themeCorners()};
         if (m_selected)
             painter.drawRoundedRect(localRect(), shape, theme.highlight);
         else if (m_pressed)
@@ -135,6 +198,7 @@ private:
     bool m_selected = false;
     bool m_pressed = false;
     bool m_warning = false;
+    bool m_compact = false;
     LetterTile* m_tile;
     Label* m_title;
     Label* m_subtitle;
@@ -178,7 +242,7 @@ EntryList::EntryList()
     m_list->createItem = [this] { return std::make_unique<EntryListRow>(*this); };
     m_list->bindItem = [this](View* item, size_t row) {
         if (row < m_rows.size())
-            static_cast<EntryListRow*>(item)->bind(row, m_rows[row], m_selectedIndex == row);
+            static_cast<EntryListRow*>(item)->bind(row, m_rows[row], m_selectedIndex == row, m_compact);
     };
     m_backdrop = addChild<HeaderBackdrop>(m_list);
     m_backdrop->setSeparatorVisible(false);
@@ -208,6 +272,20 @@ void EntryList::setRows(std::vector<EntryRow> rows)
     updateEmpty();
     if (!previous.isNull() && !m_selectedIndex)
         selectionChanged.emit(model::Uuid{});
+}
+
+void EntryList::setCompact(bool compact)
+{
+    if (compact == m_compact)
+        return;
+    m_compact = compact;
+    // Only the rows in sight are bound again; the others take the mode
+    // when they are reused.
+    m_list->setSpacing(compact ? metrics::compactRowGap : metrics::listRowGap);
+    m_list->setRowHeight(compact ? metrics::compactRowHeight : metrics::listRowHeight);
+    m_list->reload();
+    m_scrollPending = m_selectedIndex.has_value();
+    m_list->requestLayout();
 }
 
 void EntryList::setEmpty(Empty empty, std::string query)
@@ -329,7 +407,7 @@ void EntryList::rowPressed(size_t index, const PointerEvent& event, PointF windo
 
 size_t EntryList::pageRows() const
 {
-    const double pitch = metrics::listRowHeight + metrics::listRowGap;
+    const double pitch = m_list->rowHeight() + (m_compact ? metrics::compactRowGap : metrics::listRowGap);
     const double visible = std::max(0.0, m_list->geometry().height - metrics::headerHeight - metrics::listMargin);
     return std::max<size_t>(1, size_t(visible / pitch));
 }

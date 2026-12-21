@@ -29,15 +29,16 @@ class SettingRow;
 class TextFormRow;
 
 // The application's first page: the database it opens, with the way to
-// its own settings; locking and the clipboard; then opening another
-// database or making a new one. Names: "preferences:database" (its card),
+// its own settings; locking, the clipboard and the list's look; then
+// opening another database or making a new one. Names: "preferences:database" (its card),
 // "preferences:databaseName", "preferences:path",
 // "preferences:databaseSummary", "preferences:revealDatabase",
 // "preferences:databaseSettings" (its button), "preferences:change",
 // "preferences:newDatabase", "preferences:syncNote",
 // "preferences:lockAfter", "preferences:lockWithScreen",
 // "preferences:quickUnlock" (its switch), "preferences:quickUnlockRow",
-// "preferences:quickUnlockAfter", "preferences:clearClipboard".
+// "preferences:quickUnlockAfter", "preferences:clearClipboard",
+// "preferences:compactList" (its switch), "preferences:compactListRow".
 class GeneralPage : public SettingsPage
 {
 public:
@@ -66,6 +67,9 @@ private:
     SectionLabel* m_clipboardLabel;
     SettingRow* m_clearClipboardRow;
     cutefish::ui::RowComboBox* m_clearClipboard;
+    SectionLabel* m_appearanceLabel;
+    SettingRow* m_compactListRow;
+    cutefish::ui::Switch* m_compactList;
 };
 
 // The database's first page: its name, saved in the file, and what the

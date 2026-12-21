@@ -28,14 +28,61 @@ using cutefish::i18n::tr;
 
 namespace passwords::ui {
 
-static constexpr double kGlyph = 48;
-static constexpr double kGlyphGap = 16;
-static constexpr double kPathGap = 2;
+static constexpr double kIcon = 96;
+// The lock on the icon's bottom-right corner, its centre this far in from
+// the icon's edges, in a ring of the background that parts it from the icon.
+static constexpr double kBadge = 36;
+static constexpr double kBadgeRing = 2;
+static constexpr double kBadgeInset = 14;
+static constexpr double kBadgeGlyph = 20;
+static constexpr double kIconGap = 20;
+static constexpr double kPathGap = 4;
 static constexpr double kFormGap = 24;
 static constexpr double kLineGap = 8;
+static constexpr double kLinksGap = 12;
+static constexpr double kOptionGap = 4;
 // The line under the field: the message, or the indicator while busy.
 static constexpr double kStatusHeight = 22;
 static constexpr double kBusySize = 16;
+
+// A lock in a light disc, the same in light and dark.
+class LockBadge : public View
+{
+public:
+    LockBadge()
+    {
+        setName("unlock:badge");
+        m_glyph = addChild<Icon>("locked", kBadgeGlyph);
+        m_glyph->setColor(PasswordsColor::LockBadgeGlyph);
+    }
+
+    SizeF sizeHint() const override { return {kBadge + 2 * kBadgeRing, kBadge + 2 * kBadgeRing}; }
+
+protected:
+    void layout() override
+    {
+        const double scale = scaleOf(this);
+        const double offset = snap((geometry().width - kBadgeGlyph) / 2, scale);
+        m_glyph->setGeometry({offset, snap((geometry().height - kBadgeGlyph) / 2, scale), kBadgeGlyph, kBadgeGlyph});
+    }
+
+    void paint(Painter& painter) override
+    {
+        painter.fillEllipse(localRect(), color(ColorId::Background));
+        const RectF disc{kBadgeRing, kBadgeRing, geometry().width - 2 * kBadgeRing,
+                         geometry().height - 2 * kBadgeRing};
+        painter.fillEllipse(disc, color(PasswordsColor::LockBadge));
+        painter.strokeRoundedRect(disc, disc.width / 2, color(PasswordsColor::LockBadgeEdge));
+    }
+
+private:
+    Icon* m_glyph;
+};
+
+static void makeQuiet(LinkLabel* link)
+{
+    link->label()->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
+}
 
 static std::string fileName(const std::string& path)
 {
@@ -46,12 +93,13 @@ static std::string fileName(const std::string& path)
 UnlockView::UnlockView()
 {
     setName("unlock");
-    m_glyph = addChild<Icon>("database", kGlyph);
-    m_glyph->setColor(ColorId::DisabledText);
+    m_icon = addChild<ThemeIcon>("cutefish-passwords", kIcon);
+    m_icon->setName("unlock:icon");
+    m_badge = addChild<LockBadge>();
     m_name = addChild<Label>();
     m_name->setName("unlock:name");
-    m_name->setFontSize(metrics::welcomeTitleSize);
-    m_name->setWeight(500);
+    m_name->setFontSize(metrics::points(17));
+    m_name->setWeight(700);
     m_name->setTextAlignment(Label::TextAlignment::Center);
     m_path = addChild<Label>();
     m_path->setName("unlock:path");
@@ -74,35 +122,52 @@ UnlockView::UnlockView()
     m_hint->setWrap(true);
     m_hint->setVisible(false);
 
+    m_moreOptions = addChild<LinkLabel>();
+    m_moreOptions->setName("unlock:moreOptions");
+    makeQuiet(m_moreOptions);
+    m_moreOptions->onClicked = [this] { showMoreOptions(); };
+
     m_chooseKeyFile = addChild<LinkLabel>();
     m_chooseKeyFile->setName("unlock:keyFile");
+    makeQuiet(m_chooseKeyFile);
     m_chooseKeyFile->onClicked = [this] { chooseKeyFileRequested.emit(); };
     m_keyFileName = addChild<Label>();
     m_keyFileName->setName("unlock:keyFileName");
+    m_keyFileName->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
     m_keyFileName->setElide(Label::Elide::Middle);
     m_keyFileName->setTextAlignment(Label::TextAlignment::Center);
     m_clearKeyFile = addChild<GlyphButton>("clear");
     m_clearKeyFile->setName("unlock:clearKeyFile");
     m_clearKeyFile->setColor(ColorId::DisabledText);
-    m_clearKeyFile->onClicked = [this] { setKeyFile({}); };
+    // The options stay in sight once their last key is taken off.
+    m_clearKeyFile->onClicked = [this] {
+        m_optionsRevealed = true;
+        setKeyFile({});
+    };
 
     m_chooseHardwareKey = addChild<LinkLabel>();
     m_chooseHardwareKey->setName("unlock:hardwareKey");
+    makeQuiet(m_chooseHardwareKey);
     m_chooseHardwareKey->onClicked = [this] { chooseHardwareKeyRequested.emit(); };
     m_hardwareKeyName = addChild<Label>();
     m_hardwareKeyName->setName("unlock:hardwareKeyName");
+    m_hardwareKeyName->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
     m_hardwareKeyName->setElide(Label::Elide::Middle);
     m_hardwareKeyName->setTextAlignment(Label::TextAlignment::Center);
     m_clearHardwareKey = addChild<GlyphButton>("clear");
     m_clearHardwareKey->setName("unlock:clearHardwareKey");
     m_clearHardwareKey->setColor(ColorId::DisabledText);
-    m_clearHardwareKey->onClicked = [this] { setHardwareKey(std::nullopt); };
+    m_clearHardwareKey->onClicked = [this] {
+        m_optionsRevealed = true;
+        setHardwareKey(std::nullopt);
+    };
     m_cancelTouch = addChild<LinkLabel>();
     m_cancelTouch->setName("unlock:cancelTouch");
     m_cancelTouch->onClicked = [this] { cancelTouchRequested.emit(); };
 
     m_other = addChild<LinkLabel>();
     m_other->setName("unlock:other");
+    makeQuiet(m_other);
     m_other->onClicked = [this] { openOtherRequested.emit(); };
 
     m_quickUnlock = addChild<DialogButton>(std::string(), true);
@@ -113,6 +178,7 @@ UnlockView::UnlockView()
     };
     m_usePassword = addChild<LinkLabel>();
     m_usePassword->setName("unlock:usePassword");
+    makeQuiet(m_usePassword);
     m_usePassword->onClicked = [this] {
         showPasswordForm();
         passwordInsteadRequested.emit();
@@ -122,6 +188,22 @@ UnlockView::UnlockView()
 }
 
 UnlockView::~UnlockView() = default;
+
+void UnlockView::setIconSource(std::string source)
+{
+    m_icon->setIconName(std::move(source));
+}
+
+void UnlockView::showMoreOptions()
+{
+    m_optionsRevealed = true;
+    updateState();
+}
+
+bool UnlockView::areOptionsShown() const
+{
+    return !m_quickShown && (m_optionsRevealed || !m_keyFile.empty() || m_hardwareKey || m_waitingForTouch);
+}
 
 void UnlockView::setDatabase(std::string name, std::string path)
 {
@@ -228,6 +310,7 @@ void UnlockView::reset()
 {
     m_waitingForTouch = false;
     m_authorizing = false;
+    m_optionsRevealed = false;
     m_form->reset();
     m_hint->setVisible(false);
     updateState();
@@ -259,10 +342,12 @@ void UnlockView::retranslate()
     if (m_databaseName.empty())
         m_path->setText({});
     else if (m_quickShown)
-        m_path->setText(format(tr("Unlock “{name}” with your system password."), {{"name", m_databaseName}}));
+        m_path->setText(
+            format(tr("Unlock “{name}” with your system password to continue."), {{"name", m_databaseName}}));
     else
-        m_path->setText(format(tr("Enter the password for “{name}” to unlock."), {{"name", m_databaseName}}));
+        m_path->setText(format(tr("Enter the password for “{name}” to continue."), {{"name", m_databaseName}}));
     m_path->setToolTip(m_databasePath);
+    m_moreOptions->setText(tr("More Options"));
     m_chooseKeyFile->setText(tr("Use a Key File…"));
     m_clearKeyFile->setToolTip(tr("Remove Key File"));
     m_chooseHardwareKey->setText(tr("Use a Hardware Key…"));
@@ -275,20 +360,23 @@ void UnlockView::retranslate()
 
 void UnlockView::updateState()
 {
+    const bool options = areOptionsShown();
     const bool hasKeyFile = !m_keyFile.empty();
     m_keyFileName->setText(hasKeyFile ? format(tr("Key file: {name}"), {{"name", fileName(m_keyFile)}})
                                       : std::string());
-    m_keyFileName->setVisible(hasKeyFile);
-    m_clearKeyFile->setVisible(hasKeyFile);
-    m_chooseKeyFile->setVisible(!hasKeyFile);
+    m_keyFileName->setVisible(options && hasKeyFile);
+    m_clearKeyFile->setVisible(options && hasKeyFile);
+    m_chooseKeyFile->setVisible(options && !hasKeyFile);
 
     const bool hasHardwareKey = m_hardwareKey.has_value();
     m_hardwareKeyName->setText(hasHardwareKey
                                    ? format(tr("Hardware key: {name}"), {{"name", m_hardwareKeyLabel}})
                                    : std::string());
-    m_hardwareKeyName->setVisible(hasHardwareKey);
-    m_clearHardwareKey->setVisible(hasHardwareKey);
-    m_chooseHardwareKey->setVisible(!hasHardwareKey && m_hardwareKeysAvailable);
+    m_hardwareKeyName->setVisible(options && hasHardwareKey);
+    m_clearHardwareKey->setVisible(options && hasHardwareKey);
+    m_chooseHardwareKey->setVisible(options && !hasHardwareKey && m_hardwareKeysAvailable);
+    m_other->setVisible(options);
+    m_moreOptions->setVisible(!m_quickShown && !options);
 
     const bool busy = m_form->isBusy();
     m_cancelTouch->setVisible(busy && m_waitingForTouch);
@@ -297,20 +385,17 @@ void UnlockView::updateState()
     m_chooseHardwareKey->setEnabled(!busy);
     m_clearHardwareKey->setEnabled(!busy);
     m_other->setEnabled(!busy);
+    m_moreOptions->setEnabled(!busy);
     m_form->setAllowsEmpty(hasKeyFile);
 
-    m_quickUnlock->setText(busy || m_authorizing ? tr("Unlocking…") : tr("Unlock"));
+    // The system asks in a dialog of its own.
+    m_quickUnlock->setText(busy || m_authorizing ? tr("Unlocking…") : tr("Unlock…"));
     m_quickUnlock->setEnabled(!busy && !m_authorizing);
     m_usePassword->setEnabled(!busy);
     m_quickUnlock->setVisible(m_quickShown);
     m_usePassword->setVisible(m_quickShown);
     m_form->password()->setVisible(!m_quickShown);
     m_form->submit()->setVisible(!m_quickShown);
-    if (m_quickShown) {
-        for (View* view : std::initializer_list<View*>{m_chooseKeyFile, m_keyFileName, m_clearKeyFile,
-                                                       m_chooseHardwareKey, m_hardwareKeyName, m_clearHardwareKey})
-            view->setVisible(false);
-    }
     requestLayout();
 }
 
@@ -327,31 +412,40 @@ void UnlockView::layout()
     const double pathHeight = std::ceil(m_path->sizeHint().height);
     TextField* password = m_form->password();
     DialogButton* submit = m_form->submit();
-    const double fieldHeight = m_quickShown ? 0 : std::ceil(password->sizeHint().height) + kLineGap;
-    const double keyHeight = std::ceil(std::max(m_chooseKeyFile->sizeHint().height, m_keyFileName->sizeHint().height));
-    const bool hardwareLine = m_hardwareKeyName->isVisible() || m_chooseHardwareKey->isVisible();
-    const double hardwareHeight = hardwareLine ? keyHeight + kPathGap : 0;
+    const double fieldHeight = m_quickShown ? 0 : std::ceil(password->sizeHint().height);
     DialogButton* button = m_quickShown ? m_quickUnlock : submit;
     const double buttonHeight = std::ceil(button->sizeHint().height);
-    // Under the button: Use Password Instead, or the key file and hardware key.
-    const double linksHeight = m_quickShown ? std::ceil(m_usePassword->sizeHint().height) : keyHeight + hardwareHeight;
-    const double otherHeight = std::ceil(m_other->sizeHint().height);
+    const double linkHeight =
+        std::ceil(m_quickShown ? m_usePassword->sizeHint().height : m_moreOptions->sizeHint().height);
     const double hintHeight = m_hint->isVisible() ? std::ceil(m_hint->heightForWidth(wide)) : 0;
-    const double total = kGlyph + kGlyphGap + nameHeight + kPathGap + pathHeight + kFormGap + fieldHeight
-                         + kStatusHeight + hintHeight + kLineGap + buttonHeight + kLineGap + linksHeight + kFormGap
-                         + otherHeight;
-    const double room = std::max(0.0, geometry().height - metrics::headerHeight);
-    double y = metrics::headerHeight + snap(std::max(0.0, (room - total) / 2 - metrics::headerHeight / 2), scale);
+    const double optionsHeight = layoutOptions(0, width, inner);
 
-    m_glyph->setGeometry({snap((width - kGlyph) / 2, scale), y, kGlyph, kGlyph});
-    y = snap(y + kGlyph + kGlyphGap, scale);
+    // Centred on what always shows, so that a hint or the options grow
+    // downwards without moving the rest, as far as the window has room.
+    double base = kIcon + kIconGap + nameHeight + kPathGap + pathHeight + kFormGap + buttonHeight + kStatusHeight;
+    if (m_quickShown)
+        base += kLineGap + linkHeight;
+    else
+        base += fieldHeight + kLineGap + kLinksGap + linkHeight;
+    // The options start where More Options was.
+    const double total = base + hintHeight + std::max(0.0, optionsHeight - (m_quickShown ? 0 : linkHeight));
+    const double top = metrics::headerHeight;
+    const double room = std::max(0.0, geometry().height - top);
+    double y = top + std::max(0.0, (room - base) / 2 - top / 2);
+    y = snap(std::max(top, std::min(y, top + room - total - metrics::pagePadding)), scale);
+
+    const double iconX = snap((width - kIcon) / 2, scale);
+    m_icon->setGeometry({iconX, y, kIcon, kIcon});
+    const double badge = kBadge + 2 * kBadgeRing;
+    m_badge->setGeometry({snap(iconX + kIcon - kBadgeInset - badge / 2, scale),
+                          snap(y + kIcon - kBadgeInset - badge / 2, scale), badge, badge});
+    y = snap(y + kIcon + kIconGap, scale);
     m_name->setGeometry({wideLeft, y, wide, nameHeight});
     y = snap(y + nameHeight + kPathGap, scale);
-    // The longer sentence beside Unlock may take more of the window's width
-    // before the name loses its middle.
+    // The sentence may take more of the window's width before the name
+    // loses its middle.
     const double pathWidth =
-        m_quickShown ? std::max(wide, std::min(std::ceil(m_path->sizeHint().width), width - 2 * metrics::pagePadding))
-                     : wide;
+        std::max(wide, std::min(std::ceil(m_path->sizeHint().width), width - 2 * metrics::pagePadding));
     m_path->setGeometry({snap((width - pathWidth) / 2, scale), y, pathWidth, pathHeight});
     y = snap(y + pathHeight + kFormGap, scale);
 
@@ -362,28 +456,24 @@ void UnlockView::layout()
         y = snap(y + buttonHeight + kLineGap, scale);
         const SizeF usePassword = m_usePassword->sizeHint();
         m_usePassword->setGeometry(
-            {snap((width - usePassword.width) / 2, scale), y, std::ceil(usePassword.width), linksHeight});
-        y = snap(y + linksHeight, scale);
+            {snap((width - usePassword.width) / 2, scale), y, std::ceil(usePassword.width), linkHeight});
+        y = snap(y + linkHeight, scale);
         layoutStatus(y, width, wideLeft, wide);
         y = snap(y + kStatusHeight, scale);
         m_hint->setGeometry({wideLeft, y, wide, hintHeight});
-        y = snap(y + hintHeight + kLineGap, scale);
-    } else {
-        password->setGeometry({left, y, inner, fieldHeight - kLineGap});
-        y = snap(y + fieldHeight, scale);
-        layoutStatus(y, width, wideLeft, wide);
-        y = snap(y + kStatusHeight, scale);
-        m_hint->setGeometry({wideLeft, y, wide, hintHeight});
-        y = snap(y + hintHeight + kLineGap, scale);
-        button->setGeometry({left, y, inner, buttonHeight});
-        y = snap(y + buttonHeight + kLineGap, scale);
-        layoutKeys(y, width, inner, keyHeight, hardwareLine);
-        y = snap(y + linksHeight, scale);
+        return;
     }
-    y = snap(y + kFormGap, scale);
-
-    const SizeF other = m_other->sizeHint();
-    m_other->setGeometry({snap((width - other.width) / 2, scale), y, std::ceil(other.width), otherHeight});
+    password->setGeometry({left, y, inner, fieldHeight});
+    y = snap(y + fieldHeight, scale);
+    layoutStatus(y, width, wideLeft, wide);
+    y = snap(y + kStatusHeight, scale);
+    m_hint->setGeometry({wideLeft, y, wide, hintHeight});
+    y = snap(y + hintHeight + kLineGap, scale);
+    button->setGeometry({left, y, inner, buttonHeight});
+    y = snap(y + buttonHeight + kLinksGap, scale);
+    const SizeF more = m_moreOptions->sizeHint();
+    m_moreOptions->setGeometry({snap((width - more.width) / 2, scale), y, std::ceil(more.width), linkHeight});
+    layoutOptions(y, width, inner);
 }
 
 // The line under the field: the message, with Cancel while the hardware key
@@ -410,29 +500,33 @@ void UnlockView::layoutStatus(double y, double width, double wideLeft, double wi
                                   kBusySize, kBusySize});
 }
 
-// The key file: a link to choose one, or its name and a button to remove
-// it; the same for the hardware key on the line under it.
-void UnlockView::layoutKeys(double y, double width, double inner, double keyHeight, bool hardwareLine)
+// Under Unlock while shown: the key file, as a link to choose one or its
+// name and a button to remove it, the same for the hardware key, and
+// opening another database.
+double UnlockView::layoutOptions(double y, double width, double inner)
 {
+    if (!m_other->isVisible())
+        return 0;
     const double scale = scaleOf(this);
-    const SizeF choose = m_chooseKeyFile->sizeHint();
-    m_chooseKeyFile->setGeometry({snap((width - choose.width) / 2, scale), y, std::ceil(choose.width), keyHeight});
+    const double start = y;
     const double clear = metrics::glyphButton;
-    const double nameWidth = std::min(std::ceil(m_keyFileName->sizeHint().width), std::max(0.0, inner - clear));
-    const double nameX = snap((width - nameWidth - clear) / 2, scale);
-    m_keyFileName->setGeometry({nameX, y, nameWidth, keyHeight});
-    m_clearKeyFile->setGeometry({nameX + nameWidth, y + snap((keyHeight - clear) / 2, scale), clear, clear});
-    y = snap(y + keyHeight, scale);
-    if (!hardwareLine)
-        return;
-    y = snap(y + kPathGap, scale);
-    const SizeF chooseKey = m_chooseHardwareKey->sizeHint();
-    m_chooseHardwareKey->setGeometry(
-        {snap((width - chooseKey.width) / 2, scale), y, std::ceil(chooseKey.width), keyHeight});
-    const double keyNameWidth = std::min(std::ceil(m_hardwareKeyName->sizeHint().width), std::max(0.0, inner - clear));
-    const double keyNameX = snap((width - keyNameWidth - clear) / 2, scale);
-    m_hardwareKeyName->setGeometry({keyNameX, y, keyNameWidth, keyHeight});
-    m_clearHardwareKey->setGeometry({keyNameX + keyNameWidth, y + snap((keyHeight - clear) / 2, scale), clear, clear});
+    const auto line = [&](LinkLabel* choose, Label* name, GlyphButton* remove) {
+        const double height = std::ceil(std::max(choose->sizeHint().height, name->sizeHint().height));
+        const SizeF size = choose->sizeHint();
+        choose->setGeometry({snap((width - size.width) / 2, scale), y, std::ceil(size.width), height});
+        const double nameWidth = std::min(std::ceil(name->sizeHint().width), std::max(0.0, inner - clear));
+        const double nameX = snap((width - nameWidth - clear) / 2, scale);
+        name->setGeometry({nameX, y, nameWidth, height});
+        remove->setGeometry({nameX + nameWidth, y + snap((height - clear) / 2, scale), clear, clear});
+        y = snap(y + height + kOptionGap, scale);
+    };
+    line(m_chooseKeyFile, m_keyFileName, m_clearKeyFile);
+    if (m_chooseHardwareKey->isVisible() || m_hardwareKeyName->isVisible())
+        line(m_chooseHardwareKey, m_hardwareKeyName, m_clearHardwareKey);
+    const SizeF other = m_other->sizeHint();
+    m_other->setGeometry({snap((width - other.width) / 2, scale), y, std::ceil(other.width), std::ceil(other.height)});
+    y += std::ceil(other.height);
+    return y - start;
 }
 
 void UnlockView::paint(Painter& painter)

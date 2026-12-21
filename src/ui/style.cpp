@@ -62,6 +62,9 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::StatusOn] = accent::green;
     mixer[PasswordsColor::StatusWaiting] = accent::orange;
     mixer[PasswordsColor::StatusOff] = withAlpha(ColorId::Text, dark ? 0.35 : 0.3);
+    mixer[PasswordsColor::LockBadge] = dark ? Color::rgb(0xE8E8ED) : Color::rgb(0xFFFFFF);
+    mixer[PasswordsColor::LockBadgeGlyph] = Color::rgb(0x1D1D1F);
+    mixer[PasswordsColor::LockBadgeEdge] = dark ? Color::rgb(0xE8E8ED) : withAlpha(ColorId::Text, 0.14);
 }
 
 static double luminance(const Color& color)

@@ -353,6 +353,24 @@ void EmptyState::setTexts(std::string title, std::string note)
     requestLayout();
 }
 
+void EmptyState::setGlyph(const std::string& name, double size)
+{
+    if (!m_glyph) {
+        m_glyph = addChild<Icon>();
+        m_glyph->setColor(ColorId::DisabledText);
+    }
+    m_glyph->setIconName(name);
+    m_glyph->setSize(size);
+    m_glyph->setVisible(!name.empty());
+    requestLayout();
+}
+
+void EmptyState::setTextWidth(double width)
+{
+    m_textWidth = width;
+    requestLayout();
+}
+
 void EmptyState::setTopInset(double inset)
 {
     m_topInset = inset;
@@ -363,26 +381,47 @@ void EmptyState::layout()
 {
     const double scale = scaleOf(this);
     const double width = geometry().width;
-    const double inner = std::max(0.0, std::min(width - 2 * metrics::pagePadding, 280.0));
+    const double inner = std::max(0.0, std::min(width - 2 * metrics::pagePadding, m_textWidth));
     const double titleHeight = m_title->heightForWidth(inner);
     const double gap = m_note->isVisible() ? 4 : 0;
     const double noteHeight = m_note->isVisible() ? m_note->heightForWidth(inner) : 0;
+    const bool glyph = m_glyph && m_glyph->isVisible();
+    const double glyphSize = glyph ? m_glyph->sizeHint().height : 0;
+    const double glyphHeight = glyph ? glyphSize + metrics::rowSpacing : 0;
     const double room = std::max(0.0, geometry().height - m_topInset);
-    double y = m_topInset + snap((room - titleHeight - gap - noteHeight) / 2, scale);
+    double y = snap(m_topInset + (room - glyphHeight - titleHeight - gap - noteHeight) / 2, scale);
     const double left = snap((width - inner) / 2, scale);
+    if (glyph) {
+        m_glyph->setGeometry({snap((width - glyphSize) / 2, scale), y, glyphSize, glyphSize});
+        y = snap(y + glyphHeight, scale);
+    }
     m_title->setGeometry({left, y, inner, titleHeight});
     y += titleHeight + gap;
     m_note->setGeometry({left, y, inner, noteHeight});
 }
 
 LetterTile::LetterTile(double size)
-    : m_size(size)
 {
     m_letter = addChild<Label>();
     m_letter->setWeight(600);
     m_letter->setElide(Label::Elide::None);
     m_letter->setTextAlignment(Label::TextAlignment::Center);
-    m_letter->setFontSize(size >= metrics::detailTile ? metrics::welcomeTitleSize : 0);
+    setSize(size);
+}
+
+void LetterTile::setSize(double size)
+{
+    if (size == m_size)
+        return;
+    m_size = size;
+    if (size >= metrics::detailTile)
+        m_letter->setFontSize(metrics::welcomeTitleSize);
+    else if (size < metrics::listTile)
+        m_letter->setFontSize(metrics::points(7.5));
+    else
+        m_letter->setFontSize(0);
+    requestLayout();
+    requestPaint();
 }
 
 void LetterTile::setText(const std::string& title)
@@ -416,7 +455,10 @@ void LetterTile::layout()
 void LetterTile::paint(Painter& painter)
 {
     const Theme& theme = Theme::current();
-    const double radius = m_size >= metrics::detailTile ? theme.bigRadius : theme.smallRadius;
+    // A small tile keeps the list tile's proportions rather than turning round.
+    const double radius = m_size >= metrics::detailTile ? theme.bigRadius
+                          : m_size < metrics::listTile  ? std::round(theme.smallRadius * m_size / metrics::listTile)
+                                                        : theme.smallRadius;
     painter.drawRoundedRect(localRect(), {radius, 0, themeCorners()},
                             color(m_selected ? PasswordsColor::SelectedTile : PasswordsColor::Tile));
 }

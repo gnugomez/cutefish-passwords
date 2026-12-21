@@ -112,6 +112,7 @@ ui::PreferencesData preferencesData(const app::Preferences& preferences)
     data.clearClipboardSeconds = preferences.clipboardClearSeconds();
     data.quickUnlock = preferences.quickUnlock();
     data.quickUnlockMinutes = preferences.quickUnlockMinutes();
+    data.compactList = preferences.compactList();
     data.writeInPlace = preferences.writeInPlace();
     data.backupsEnabled = preferences.backupsEnabled();
     data.backupsToKeep = preferences.backupsToKeep();
@@ -132,6 +133,8 @@ void applyPreferencesData(const ui::PreferencesData& data, app::Preferences& pre
         preferences.setQuickUnlock(data.quickUnlock);
     if (data.quickUnlockMinutes != preferences.quickUnlockMinutes())
         preferences.setQuickUnlockMinutes(data.quickUnlockMinutes);
+    if (data.compactList != preferences.compactList())
+        preferences.setCompactList(data.compactList);
     if (data.writeInPlace != preferences.writeInPlace())
         preferences.setWriteInPlace(data.writeInPlace);
     if (data.backupsEnabled != preferences.backupsEnabled())

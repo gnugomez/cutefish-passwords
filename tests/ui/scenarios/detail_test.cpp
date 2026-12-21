@@ -49,7 +49,10 @@ TEST(DetailScenario, NothingSelected)
 {
     DetailScenario scenario({});
     EXPECT_TRUE(scenario.driver.shows("detail:empty"));
-    EXPECT_TRUE(scenario.driver.showsText("No Item Selected"));
+    EXPECT_EQ(scenario.driver.text("detail:emptyTitle"), "No Item Selected");
+    EXPECT_EQ(scenario.driver.text("detail:emptyText"),
+              "Select an item to see its details, or add one with the + button.");
+    EXPECT_TRUE(scenario.driver.shows("detail:emptyIcon"));
     EXPECT_FALSE(scenario.driver.shows("detail:title"));
     EXPECT_FALSE(scenario.driver.shows("header:edit"));
     EXPECT_FALSE(scenario.driver.shows("header:recover"));
@@ -321,5 +324,9 @@ TEST(DetailScenario, SelectingARowShowsIt)
     });
     scenario.driver.click("entries:row:0");
     EXPECT_FALSE(scenario.driver.shows("detail:empty"));
+    EXPECT_FALSE(scenario.driver.shows("detail:emptyIcon"));
     EXPECT_TRUE(scenario.driver.shows("detail:title"));
+    scenario.detail().setEntry(std::nullopt);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("detail:empty"));
 }

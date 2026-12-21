@@ -229,6 +229,10 @@ int main(int argc, char** argv)
         preferences.setDatabasePath(path);
         driver->layout();
         saver.save(window.window(), "unlock");
+        window.unlockView().showMoreOptions();
+        driver->layout();
+        saver.save(window.window(), "unlock-options");
+        window.unlockView().reset();
         driver->focus("unlock:password");
         driver->typeText("wrong");
         driver->typeKey(cutefish::ui::key::Return);
@@ -290,12 +294,19 @@ int main(int argc, char** argv)
             result = 1;
         }
 
+        driver->layout();
+        saver.save(window.window(), "browser-nothing-selected");
         for (const ui::EntryRow& row : window.entryList().rows()) {
             if (row.title == "Bank")
                 window.entryList().selectByUser(row.uuid);
         }
         driver->layout();
         saver.save(window.window(), "browser");
+        preferences.setCompactList(true);
+        driver->layout();
+        saver.save(window.window(), "browser-compact");
+        preferences.setCompactList(false);
+        driver->layout();
         const auto select = [&window, &driver](const std::string& title) {
             for (const ui::EntryRow& row : window.entryList().rows()) {
                 if (row.title == title)
@@ -380,6 +391,26 @@ int main(int argc, char** argv)
                 data.quickUnlockProblem = ui::QuickUnlockProblem::NoKeyring;
                 locking(data, "settings-quick-unlock-no-keyring");
                 settingsWindow.setData(shown);
+            }
+            // The Appearance card, scrolled to, with the compact list on.
+            {
+                preferences.setCompactList(true);
+                settingsWindow.setSection(ui::SettingsSection::General);
+                std::unique_ptr<TestDriver> page = driverFor(*dialog);
+                const double end = page->frame("page:general").bottom() - 24;
+                const double bottom = page->frame("preferences:compactListRow").bottom();
+                if (bottom > end) {
+                    cutefish::ui::ScrollEvent event;
+                    event.deltaY = bottom - end;
+                    event.precise = true;
+                    page->scroll("page:general", event);
+                    event.deltaY = 0;
+                    event.stop = true;
+                    page->scroll("page:general", event);
+                }
+                page->layout();
+                saver.save(*dialog, "settings-appearance");
+                preferences.setCompactList(false);
             }
             section(ui::SettingsSection::Files, "settings-files-default");
             // The Files section with direct writes and the backups in a

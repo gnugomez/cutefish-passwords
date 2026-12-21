@@ -70,6 +70,10 @@ inline constexpr double detailMinimumWidth = 320;
 inline constexpr double listRowGap = 2;
 inline constexpr double listRowPadding = 10;
 inline constexpr double listTile = 32;
+// The compact list's single-line rows.
+inline constexpr double compactRowHeight = 28;
+inline constexpr double compactRowGap = 0;
+inline constexpr double compactTile = 18;
 
 inline constexpr double pagePadding = 24;
 inline constexpr double pageTopMargin = 12;
@@ -151,6 +155,11 @@ enum class PasswordsColor : uint16_t {
     StatusOn,
     StatusWaiting,
     StatusOff,
+    // The lock on the application's icon while locked: a light disc in
+    // both modes, its glyph and its edge.
+    LockBadge,
+    LockBadgeGlyph,
+    LockBadgeEdge,
 };
 
 void addPasswordsColors(cutefish::ui::ColorMixer& mixer, const cutefish::ui::Theme& theme);

@@ -200,3 +200,22 @@ TEST(PreferencesTest, UnlockingWithTheSystemPasswordIsOffForADay)
     EXPECT_TRUE(preferences.quickUnlock());
     EXPECT_EQ(preferences.quickUnlockMinutes(), 24 * 60);
 }
+
+TEST(PreferencesTest, TheCompactListIsOffUntilTurnedOn)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("passwords.conf");
+    {
+        Preferences preferences(file);
+        EXPECT_FALSE(preferences.compactList());
+        int changes = 0;
+        auto counted = preferences.changed.connect([&changes] { ++changes; });
+        preferences.setCompactList(true);
+        EXPECT_TRUE(preferences.compactList());
+        EXPECT_EQ(changes, 1);
+    }
+    EXPECT_TRUE(Preferences(file).compactList());
+    EXPECT_NE(contents(file).find("[Appearance]"), std::string::npos);
+    Preferences(file).setCompactList(false);
+    EXPECT_FALSE(Preferences(file).compactList());
+}

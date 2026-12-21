@@ -67,6 +67,9 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
         refreshRows();
     }));
     m_window.setSortOrder(m_sort);
+    m_window.entryList().setCompact(m_services.preferences.compactList());
+    m_subscriptions.push_back(m_services.preferences.changed.connect(
+        [this] { m_window.entryList().setCompact(m_services.preferences.compactList()); }));
     m_subscriptions.push_back(m_window.sidebar().selectionChanged.connect([this](std::string id) {
         m_services.preferences.setLastSidebarItem(id);
         refreshRows();

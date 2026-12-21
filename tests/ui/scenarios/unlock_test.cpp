@@ -37,7 +37,15 @@ TEST(UnlockScenario, ShowsTheDatabase)
 {
     UnlockScenario scenario;
     EXPECT_EQ(scenario.driver.text("unlock:name"), "Passwords Is Locked");
-    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “Household” to unlock.");
+    EXPECT_TRUE(scenario.driver.shows("unlock:icon"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:badge"));
+    EXPECT_EQ(scenario.driver.find("unlock:path")->toolTip(), "/srv/vaults/household.kdbx");
+    // Only the password and Unlock; the rest behind More Options.
+    EXPECT_TRUE(scenario.driver.shows("unlock:moreOptions"));
+    for (const char* name : {"unlock:keyFile", "unlock:hardwareKey", "unlock:other", "unlock:quick",
+                             "unlock:usePassword"})
+        EXPECT_FALSE(scenario.driver.shows(name)) << name;
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “Household” to continue.");
     EXPECT_TRUE(scenario.driver.hasFocus("unlock:password"));
     EXPECT_FALSE(scenario.driver.shows("unlock:error"));
     EXPECT_FALSE(scenario.driver.shows("unlock:busy"));
@@ -49,7 +57,7 @@ TEST(UnlockScenario, NameFallsBackToTheFile)
     UnlockScenario scenario;
     scenario.unlock().setDatabase("", "/srv/vaults/household.kdbx");
     scenario.driver.layout();
-    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “household.kdbx” to unlock.");
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “household.kdbx” to continue.");
 }
 
 TEST(UnlockScenario, ReturnUnlocks)
@@ -78,6 +86,10 @@ TEST(UnlockScenario, KeyFile)
     UnlockScenario scenario;
     int choose = 0;
     auto subscription = scenario.unlock().chooseKeyFileRequested.connect([&] { ++choose; });
+    EXPECT_FALSE(scenario.driver.shows("unlock:keyFile"));
+    ASSERT_TRUE(scenario.driver.click("unlock:moreOptions"));
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("unlock:moreOptions"));
     EXPECT_TRUE(scenario.driver.shows("unlock:keyFile"));
     EXPECT_FALSE(scenario.driver.shows("unlock:keyFileName"));
     scenario.driver.click("unlock:keyFile");
@@ -147,6 +159,8 @@ TEST(UnlockScenario, OpenAnother)
     UnlockScenario scenario;
     int other = 0;
     auto subscription = scenario.unlock().openOtherRequested.connect([&] { ++other; });
+    scenario.driver.click("unlock:moreOptions");
+    scenario.driver.layout();
     scenario.driver.click("unlock:other");
     EXPECT_EQ(other, 1);
 }
@@ -159,6 +173,7 @@ TEST(UnlockScenario, HardwareKeyLineAndChoice)
     // Without hardware keys in this build nothing is offered.
     EXPECT_FALSE(scenario.driver.shows("unlock:hardwareKey"));
     scenario.unlock().setHardwareKeysAvailable(true);
+    scenario.unlock().showMoreOptions();
     scenario.driver.layout();
     EXPECT_TRUE(scenario.driver.click("unlock:hardwareKey"));
     EXPECT_EQ(chosen, 1);
@@ -267,11 +282,14 @@ TEST(UnlockScenario, TheSystemsPasswordInTheFormsPlace)
     scenario.unlock().setQuickUnlock(true);
     scenario.driver.layout();
     EXPECT_TRUE(scenario.unlock().isQuickUnlockShown());
-    EXPECT_EQ(scenario.driver.text("unlock:path"), "Unlock “Household” with your system password.");
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Unlock “Household” with your system password to continue.");
     EXPECT_FALSE(scenario.driver.shows("unlock:password"));
     EXPECT_FALSE(scenario.driver.shows("unlock:hardwareKey"));
-    EXPECT_EQ(scenario.driver.text("unlock:quick"), "Unlock");
+    EXPECT_EQ(scenario.driver.text("unlock:quick"), "Unlock…");
     EXPECT_EQ(scenario.driver.text("unlock:usePassword"), "Use Password Instead");
+    // Nothing else.
+    for (const char* name : {"unlock:moreOptions", "unlock:keyFile", "unlock:other", "unlock:submit"})
+        EXPECT_FALSE(scenario.driver.shows(name)) << name;
 
     ASSERT_TRUE(scenario.driver.click("unlock:quick"));
     EXPECT_EQ(quick, 1);
@@ -288,8 +306,9 @@ TEST(UnlockScenario, TheSystemsPasswordInTheFormsPlace)
     EXPECT_FALSE(scenario.unlock().isQuickUnlockShown());
     EXPECT_TRUE(scenario.driver.shows("unlock:password"));
     EXPECT_TRUE(scenario.driver.hasFocus("unlock:password"));
-    EXPECT_TRUE(scenario.driver.shows("unlock:hardwareKey"));
-    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “Household” to unlock.");
+    EXPECT_FALSE(scenario.driver.shows("unlock:hardwareKey"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:moreOptions"));
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “Household” to continue.");
     scenario.driver.typeText("pw");
     scenario.driver.typeKey(key::Return);
     ASSERT_EQ(scenario.requests.size(), 1u);
@@ -307,4 +326,44 @@ TEST(UnlockScenario, ReturnAsksTheSystem)
     scenario.driver.typeKey(key::Return);
     EXPECT_EQ(quick, 1);
     EXPECT_TRUE(scenario.requests.empty());
+}
+
+TEST(UnlockScenario, ARememberedKeyShowsTheOptionsAtOnce)
+{
+    UnlockScenario scenario;
+    scenario.unlock().setKeyFile("/media/stick/household.keyx");
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("unlock:moreOptions"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:keyFileName"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:other"));
+
+    scenario.unlock().setKeyFile({});
+    scenario.unlock().setHardwareKeysAvailable(true);
+    scenario.unlock().setHardwareKey(passwords::hardware::KeySlot{42, 2}, "Key 42, slot 2");
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("unlock:moreOptions"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:hardwareKeyName"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:keyFile"));
+
+    // Removing the last one leaves them shown until the form starts afresh.
+    scenario.driver.click("unlock:clearHardwareKey");
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("unlock:moreOptions"));
+    scenario.unlock().reset();
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("unlock:moreOptions"));
+    EXPECT_FALSE(scenario.driver.shows("unlock:keyFile"));
+}
+
+TEST(UnlockScenario, WaitingForATouchShowsTheOptions)
+{
+    UnlockScenario scenario;
+    scenario.driver.typeText("hunter2");
+    scenario.unlock().setBusy(true);
+    scenario.unlock().setWaitingForTouch(true);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.unlock().areOptionsShown());
+    EXPECT_FALSE(scenario.driver.shows("unlock:moreOptions"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:cancelTouch"));
+    EXPECT_FALSE(scenario.driver.find("unlock:other")->isEnabled());
 }

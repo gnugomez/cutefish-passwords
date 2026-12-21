@@ -163,7 +163,7 @@ private:
 };
 
 // A title and a sentence in the middle of a pane, for a list or a pane with
-// nothing to show.
+// nothing to show, with a quiet glyph over them when given one.
 class EmptyState : public cutefish::ui::View
 {
 public:
@@ -172,6 +172,11 @@ public:
     void setTexts(std::string title, std::string note);
     cutefish::ui::Label* title() const { return m_title; }
     cutefish::ui::Label* note() const { return m_note; }
+    // One of the glyphs, by name; empty for none.
+    void setGlyph(const std::string& name, double size);
+    cutefish::ui::Icon* glyph() const { return m_glyph; }
+    // The widest the texts wrap at.
+    void setTextWidth(double width);
 
     // Where the texts are centred between, from the view's top: the space
     // under a header.
@@ -183,7 +188,9 @@ protected:
 private:
     cutefish::ui::Label* m_title;
     cutefish::ui::Label* m_note;
+    cutefish::ui::Icon* m_glyph = nullptr;
     double m_topInset = 0;
+    double m_textWidth = 280;
 };
 
 // An entry's tile: the first letter of its title on a quiet rounded square.
@@ -192,6 +199,7 @@ class LetterTile : public cutefish::ui::View
 public:
     explicit LetterTile(double size);
 
+    void setSize(double size);
     void setText(const std::string& title);
     // On the selected row's accent fill.
     void setSelected(bool selected);
@@ -203,7 +211,7 @@ protected:
     void paint(cutefish::ui::Painter& painter) override;
 
 private:
-    double m_size;
+    double m_size = 0;
     bool m_selected = false;
     cutefish::ui::Label* m_letter;
 };
