@@ -661,6 +661,19 @@ TEST(Layout, DatabaseSettingsWindow)
             data.hasKeyFile = true;
             data.keyFilePath = "/home/sam/a/rather/long/path/to/the/folder/that/holds/the/household.keyx";
             data.hardwareKey = "Key 12345678, slot 2";
+            data.sync.available = true;
+            data.sync.downloadCommand =
+                "transfer-tool copy 'remote:A Folder With a Long Name/Another One/Passwords.kdbx' {file}";
+            data.sync.uploadCommand = "transfer-tool copy {file} remote:Passwords.kdbx";
+            data.sync.uploadProblem = "A quote is not closed.";
+            data.sync.automatic = true;
+            data.sync.status = SyncData::Status::Failed;
+            data.sync.lastSynced = 1'700'000'000;
+            data.sync.error = "The download command failed with exit status 3. Nothing was uploaded.";
+            data.sync.output = "transfer-tool: a line long enough to wrap at least once across the card, as a "
+                               "tool's error might be: remote:Passwords.kdbx not found\nsecond line";
+            data.sync.canSync = true;
+            data.sync.canUpload = true;
             settings.setData(data);
             settings.show();
             ASSERT_NE(settings.window(), nullptr);
@@ -701,6 +714,42 @@ TEST(Layout, DatabaseSettingsWindow)
             for (const char* name : {"preferences:changePassword", "preferences:changeKeyFile",
                                      "preferences:changeHardwareKey"})
                 other.expectSnapped(name);
+
+            settings.setSection(SettingsSection::DatabaseSync);
+            other.driver.layout();
+            {
+                const RectF syncPage = other.frame("page:database-sync");
+                const double cardEnd = syncPage.right() - 24;
+                for (const char* name : {"preferences:syncAutomatic", "preferences:syncNow",
+                                         "preferences:uploadDatabase"})
+                    EXPECT_NEAR(other.frame(name).right(), end, 1 / scale) << name;
+                EXPECT_LE(other.frame("preferences:syncAutomaticRowDetail").right(),
+                          other.frame("preferences:syncAutomatic").x + 1e-6);
+                EXPECT_LE(other.frame("preferences:syncNowDetail").right(), other.frame("preferences:syncNow").x + 1e-6);
+                const RectF download = other.frame("preferences:downloadCommand");
+                const RectF upload = other.frame("preferences:uploadCommand");
+                EXPECT_NEAR(download.x, upload.x, 1e-6);
+                EXPECT_NEAR(download.right(), upload.right(), 1e-6);
+                EXPECT_LE(download.right(), cardEnd + 1e-6);
+                EXPECT_TRUE(other.driver.shows("preferences:commandProblem"));
+                EXPECT_GE(other.frame("preferences:commandProblem").y, upload.bottom());
+                const RectF failure = other.frame("preferences:syncFailure");
+                const RectF error = other.frame("preferences:syncError");
+                const RectF output = other.frame("preferences:syncOutput");
+                EXPECT_NEAR(error.x, failure.x + metrics::cardHorizontalPadding, 1e-6);
+                EXPECT_NEAR(output.x, error.x, 1e-6);
+                EXPECT_GE(output.y, error.bottom());
+                EXPECT_LE(output.right(), failure.right() - metrics::cardHorizontalPadding + 1e-6);
+                EXPECT_LE(output.bottom(), failure.bottom() - metrics::cardVerticalPadding + 1e-6);
+                // The output wraps rather than running off the card.
+                EXPECT_GT(output.height, 2.5 * other.frame("preferences:syncStatus").height);
+                EXPECT_GE(other.frame("preferences:syncNowRow").y, failure.bottom() - 1e-6);
+                // As on the other pages, only what comes before wrapped
+                // text of the page.
+                for (const char* name : {"preferences:syncAutomatic", "preferences:syncTimeout",
+                                         "preferences:syncFailure"})
+                    other.expectSnapped(name);
+            }
 
             settings.setSection(SettingsSection::DatabasePairings);
             other.driver.layout();

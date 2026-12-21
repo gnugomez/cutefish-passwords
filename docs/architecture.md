@@ -154,6 +154,80 @@ Elements the model has no field for are kept as XML and written back.
 - Reloading on outside changes and saving after every change are not
   settings: turning either off would only let two versions drift apart.
 
+### Sync by commands
+
+For a remote copy reached only through a program, such as a cloud drive's
+command-line client, Database Settings has a Sync section. The database
+stays a file on this computer; a sync (`app::Syncer`, in `app/sync.cpp`)
+downloads the other copy, merges it in, and uploads the result.
+
+- **Commands.** Two lines kept in the preferences under the database's
+  path, never in the file: a download command and an upload command, each
+  with `{file}`, for example
+  `transfer-tool copy remote:Passwords.kdbx {file}`. A line is split into
+  words as a shell would (single and double quotes, backslashes) but runs
+  with no shell: the first word is looked up on the PATH, there is no
+  expansion, stdin is `/dev/null`, and output and errors are captured
+  together, the last 12 lines kept. A line without `{file}`, with an open
+  quote, a trailing backslash or several lines is refused, and stays in
+  its field with the reason. Each command has a time limit (30 s by
+  default); past it, or when the database locks, its whole process group
+  gets SIGTERM, then SIGKILL two seconds later. Running is behind
+  `app::CommandRunner`; `app::systemCommandRunner()` uses `posix_spawnp`
+  with a new process group and the signal mask the process blocked
+  cleared.
+- **Download.** `{file}` is a file named as the database in a new folder
+  made with `mkdtemp` in a 0700 directory: under the runtime directory, so
+  it is gone at logout even after a crash, or beside the settings file
+  for `--config`. A folder rather than a ready file, because transfer
+  tools may skip or refuse a destination that already exists. The folder
+  is removed with what is in it after every run. A failed command, a
+  missing or empty file stops the run: nothing is merged or uploaded.
+- **Merge.** `Session::mergeCopy` reads the copy with the database's
+  keys, the current and the previous one, deriving again for a new seed
+  and asking the hardware key as reloads do, then merges it in with
+  `vault::merge`. A copy that does not open, or a hardware key that is not
+  there, stops the run. A merge that changed something is saved through
+  the usual save, and the run waits for it; a save that fails (including
+  one waiting for the hardware key) stops the run.
+- **Upload rule.** The file is uploaded only when this side has something
+  the other copy lacks, which is when any of these holds:
+  1. there is no record of a sync that got through, or the SHA-256 of the
+     file before the download differs from the one recorded then: the
+     file changed here since;
+  2. merging the database into the copy (`vault::merge(copy, database)`)
+     would change the copy: it lacks an entry, an edit, a move or a
+     deletion;
+  3. an edit was made after the merge and saved during the run.
+  Otherwise nothing is uploaded: what the other copy brought is already
+  saved here. After a run that got through, the time and the SHA-256 of
+  the file are recorded for the database's path.
+- **Upload This Database** runs only the upload command, after a
+  confirmation that it replaces the other copy, for a first sync when
+  there is none yet. Automatic syncs never upload without a download that
+  got through.
+- **When.** Sync Now runs at once. With Sync Automatically on, a sync
+  starts 2 s after an unlock and 5 s after the last of a run of saves that
+  no sync made: each save restarts that wait, and the save a sync makes
+  starts nothing. One runs at a time; a sync asked for meanwhile makes one
+  more follow it. Locking stops a run at once. Nothing runs while locked.
+- **Failures.** The section's status shows the last error with the
+  command's last lines. A manual run says how it went in a toast; an
+  automatic one shows a toast only for the first failure after a run that
+  got through, then stays quiet until one gets through again. With Sync
+  Automatically on, a run that failed for want of the hardware key is
+  tried again when a key is plugged in.
+
+The commands are the user's own, run as the user: they get the database
+file, encrypted as it is on disk, and nothing else; no password or key
+reaches them. They are trusted as a line typed in a terminal would be,
+which is why they live in this computer's settings and never in the
+database, where another device's copy could change them. The remote copy
+can change between the download and the upload; the next sync merges
+what that upload overwrote only if another device still has it, as with
+any copy-based sync. Hashing the file runs on the thread pool, during
+syncs only: unlocking and saving cost nothing more.
+
 ## app
 
 `app::Session` is the one object the user interface talks to. Its states are
@@ -283,8 +357,11 @@ title.
   new XML 2.0 key file of 32 random bytes from the system's generator,
   never written over another file), and the hardware key. Each asks
   first, saying that a lost key file or key locks the database for good.
-  Browsers lists the browsers paired with the database, each removable,
-  and Import & Export follows.
+  Sync holds the two sync commands, Sync Automatically, the time limit,
+  the last sync's status with any error and output, Sync Now and Upload
+  This Database (see [Sync by commands](#sync-by-commands)). Browsers lists
+  the browsers paired with the database, each removable, and Import &
+  Export follows.
 
 The Keyring's report and hand-over steps are pages of its own, with a back
 button in the header; Escape goes back, then closes. Each window's last
@@ -295,7 +372,8 @@ the `PreferencesData` shown, and the signals the pages raise. The pages are
 passive; `shell::SettingsController` fills the data from the preferences,
 the session, the browser integration and the keyring, writes each change
 to the preferences at once, and runs what needs a dialog (the password,
-the key file and the hardware key, in `shell/databasesettings.cpp`;
+the key file and the hardware key, in `shell/databasesettings.cpp`, and
+the sync commands, in `shell/syncsettings.cpp`;
 removing a browser's pairing; the file choosers). After a new password,
 key file or hardware key is saved it offers, once, to delete the backups
 that still open the old way, and it remembers the key file's path for the

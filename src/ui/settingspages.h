@@ -197,6 +197,48 @@ private:
     std::vector<cutefish::ui::Switch*> m_browserSwitches;
 };
 
+// Syncing the database with its other copy through two commands: whether
+// it runs on its own, how long a command may take, the commands, how the
+// last sync went, and Sync Now and Upload This Database. Names:
+// "preferences:syncIntro", "preferences:syncAutomatic",
+// "preferences:syncTimeout", "preferences:downloadCommand",
+// "preferences:uploadCommand", "preferences:commandsNote",
+// "preferences:commandProblem", "preferences:syncStatus",
+// "preferences:syncError", "preferences:syncOutput", "preferences:syncNow",
+// "preferences:uploadDatabase" (their buttons, each with its "Detail").
+class SyncPage : public SettingsPage
+{
+public:
+    explicit SyncPage(SettingsContext& context);
+
+    std::string title() const override;
+    void update() override;
+    void retranslate() override;
+
+private:
+    class FailureRow;
+
+    void commandEdited(SyncCommand command);
+
+    PageIntro* m_intro;
+    SettingRow* m_automaticRow;
+    cutefish::ui::Switch* m_automatic;
+    SettingRow* m_timeoutRow;
+    cutefish::ui::RowComboBox* m_timeout;
+    SectionLabel* m_commandsLabel;
+    FormCard* m_commandsCard;
+    TextFormRow* m_download;
+    TextFormRow* m_upload;
+    Footnote* m_commandsNote;
+    Footnote* m_problem;
+    SectionLabel* m_statusLabel;
+    StatusRow* m_status;
+    FailureRow* m_failure;
+    DetailRow* m_syncNow;
+    SectionLabel* m_firstLabel;
+    DetailRow* m_uploadDatabase;
+};
+
 // The browsers paired with the database, which keeps their pairings, each
 // with Remove. Names: "preferences:pairing:<name>" (its Remove button),
 // "preferences:noPairings", "preferences:pairingsNote".

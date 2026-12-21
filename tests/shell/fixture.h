@@ -149,6 +149,8 @@ protected:
     BrowserOptions browserOptions;
     // And for the keyring: none.
     KeyringOptions keyringOptions;
+    // And for syncing: none, so no Sync section.
+    SyncOptions syncOptions;
     std::unique_ptr<app::ClipboardGuard> guard;
     std::unique_ptr<app::Preferences> preferences;
     std::unique_ptr<app::Session> session;

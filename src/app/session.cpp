@@ -82,6 +82,7 @@ Session::~Session()
         m_cancel->store(true);
     m_job.cancel();
     m_copiesJob.cancel();
+    m_copyJob.cancel();
     m_listJob.cancel();
     dropDatabase();
 }
@@ -230,6 +231,7 @@ void Session::becomeUnlocked(work::Opened& opened)
 void Session::dropDatabase()
 {
     m_copiesJob.cancel();
+    m_copyJob.cancel();
     if (m_database) {
         wipe(*m_database);
         m_database.reset();

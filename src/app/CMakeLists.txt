@@ -4,6 +4,8 @@
 # The running session over the toolkit's base library only.
 add_library(passwords-app STATIC
     clipboard_guard.cpp
+    command_runner.cpp
+    commands.cpp
     copies.cpp
     environment.cpp
     preferences.cpp
@@ -12,7 +14,9 @@ add_library(passwords-app STATIC
     session_hardware.cpp
     session_import.cpp
     session_keys.cpp
+    session_sync.cpp
     session_work.cpp
+    sync.cpp
     system_events.cpp
     wipe.cpp
 )

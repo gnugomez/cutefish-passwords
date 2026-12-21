@@ -104,6 +104,70 @@ std::string saveFailureText(const app::SaveFailure& failure)
     }
 }
 
+std::string syncErrorText(const app::SyncError& error)
+{
+    switch (error.kind) {
+    case app::SyncError::Kind::NotSetUp:
+        return tr("Enter both sync commands first.");
+    case app::SyncError::Kind::NoFolder:
+        return tr("No private folder could be made for the download.");
+    case app::SyncError::Kind::NoFile:
+        return tr("The download command ended without writing the file. Check that it writes to {file}.");
+    case app::SyncError::Kind::Unreadable:
+        if (error.unlockError && app::isHardwareKeyError(*error.unlockError))
+            return format(tr("The downloaded copy needs the hardware key: {reason}"),
+                          {{"reason", unlockErrorText(*error.unlockError, true)}});
+        if (error.unlockError == app::UnlockError::WrongKey)
+            return tr("The downloaded copy doesn’t open with this database’s password and key. Nothing was "
+                      "uploaded.");
+        return tr("The downloaded file isn’t a database this app can open. Nothing was uploaded.");
+    case app::SyncError::Kind::NotSaved:
+        return format(tr("{reason} Nothing was uploaded."), {{"reason", saveFailureText(error.saveFailure)}});
+    case app::SyncError::Kind::Command:
+        break;
+    }
+    const app::CommandOutcome& command = error.command;
+    const bool upload = error.upload;
+    switch (command.kind) {
+    case app::CommandOutcome::Kind::NotStarted:
+        return format(upload ? tr("The upload command couldn’t start: {reason}.")
+                             : tr("The download command couldn’t start: {reason}. Nothing was uploaded."),
+                      {{"reason", command.detail}});
+    case app::CommandOutcome::Kind::TimedOut:
+        return upload ? tr("The upload command took too long and was stopped.")
+                      : tr("The download command took too long and was stopped. Nothing was uploaded.");
+    case app::CommandOutcome::Kind::Killed:
+        return format(upload ? tr("The upload command was stopped by signal {signal}.")
+                             : tr("The download command was stopped by signal {signal}. Nothing was uploaded."),
+                      {{"signal", std::to_string(command.exitCode)}});
+    case app::CommandOutcome::Kind::Cancelled:
+        return tr("The sync was stopped.");
+    case app::CommandOutcome::Kind::Exited:
+        break;
+    }
+    return format(upload ? tr("The upload command failed with exit status {status}.")
+                         : tr("The download command failed with exit status {status}. Nothing was uploaded."),
+                  {{"status", std::to_string(command.exitCode)}});
+}
+
+std::string commandProblemText(app::CommandProblem problem)
+{
+    switch (problem) {
+    case app::CommandProblem::None:
+    case app::CommandProblem::Empty:
+        break;
+    case app::CommandProblem::SeveralLines:
+        return tr("A command is a single line.");
+    case app::CommandProblem::OpenQuote:
+        return tr("A quote is not closed.");
+    case app::CommandProblem::TrailingBackslash:
+        return tr("The command ends with a lone backslash.");
+    case app::CommandProblem::NoFile:
+        return tr("The command needs {file}, where the database file goes.");
+    }
+    return {};
+}
+
 std::string keyChangeFailureText(const app::KeyChangeResult& result)
 {
     if (result.keyError)

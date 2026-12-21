@@ -20,6 +20,11 @@ on any device, and a sync folder of your choice carries it between them.
   merging.
 - Locks after a time of inactivity, when the screen locks and before
   sleep. Copied passwords leave the clipboard after 30 seconds by default.
+- Optional: syncing with a copy that only a command reaches, such as
+  a cloud drive's client: a download and an upload command with
+  `{file}`, set in Database Settings, Sync. A sync downloads the other
+  copy, merges it in and uploads the result when this side has changes;
+  nothing is uploaded when the download fails.
 - Optional: serving the browser extension, and serving the desktop's
   keyring (the Secret Service API) from one group of the database.
 - Import from another password app's CSV export or from another KDBX

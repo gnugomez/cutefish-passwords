@@ -26,8 +26,8 @@ class SettingsRoot;
 // each with its coloured badge, and the section's page beside it under a
 // header with its title. The application's (General, Files, Browsers,
 // Keyring) works locked or unlocked; the database's (General, Security,
-// Browsers, Import & Export) names the database over its sections and in
-// its title. A page with pages of its own (the Keyring's report and
+// Sync, Browsers, Import & Export) names the database over its sections and
+// in its title. A page with pages of its own (the Keyring's report and
 // hand-over steps) shows them in place, with a back button in the header.
 // Each change is told at once through the context's signals. Escape goes
 // back a page, or closes the window. It is kept over the main window
@@ -63,7 +63,8 @@ public:
     cutefish::ui::Window* window() const { return m_window.get(); }
 
     // The sections the sidebar offers, the kind's: the application's
-    // Browsers and Keyring only when the data says they are available.
+    // Browsers and Keyring and the database's Sync only when the data says
+    // they are available.
     std::vector<SettingsSection> sections() const;
     // Shows the section, or the first when it is not offered; without
     // telling sectionChanged.

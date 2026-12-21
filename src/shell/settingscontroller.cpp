@@ -201,6 +201,7 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
     m_subscriptions.push_back(context.keyringAction.connect(
         [this](ui::KeyringAction action, std::string text) { keyringRequested(action, text); }));
     connectDatabaseSettings();
+    connectSync();
 }
 
 void SettingsController::keyringRequested(ui::KeyringAction action, const std::string& text)
@@ -302,6 +303,8 @@ ui::PreferencesData SettingsController::currentData() const
     }
     if (const std::optional<hardware::KeySlot> key = session.hardwareKey())
         data.hardwareKey = hardwareKeyName(*key);
+    if (open)
+        data.sync = syncData();
     if (m_sources.keyring && m_sources.keyring->isAvailable()) {
         data.keyringAvailable = true;
         data.keyring = keyringData(*m_sources.keyring, m_services.preferences, data.databaseUnlocked);

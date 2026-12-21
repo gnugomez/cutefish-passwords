@@ -92,6 +92,7 @@ enum class SettingsSection {
     Keyring,
     DatabaseGeneral,
     DatabaseSecurity,
+    DatabaseSync,
     DatabasePairings,
     ImportExport,
 };
@@ -133,6 +134,42 @@ struct DatabaseInfo
     uint32_t kdfParallelism = 0;
     size_t entries = 0;
     size_t groups = 0;
+};
+
+// The Sync page of Database Settings: the commands that carry the database
+// to its other copy and back, and how the last sync went.
+struct SyncData
+{
+    bool operator==(const SyncData&) const = default;
+
+    enum class Status {
+        Never,
+        Synced,
+        Syncing,
+        // Running the upload alone, for a first sync.
+        Uploading,
+        Failed,
+    };
+
+    // Without it, no Sync section.
+    bool available = false;
+    // As typed; a command that was refused stays in its field, with the
+    // reason in its problem.
+    std::string downloadCommand;
+    std::string uploadCommand;
+    std::string downloadProblem;
+    std::string uploadProblem;
+    bool automatic = false;
+    int timeoutSeconds = 30;
+    Status status = Status::Never;
+    // Seconds since the epoch of the last sync that got through.
+    std::optional<int64_t> lastSynced;
+    // While Failed: what went wrong, and the last lines the command wrote.
+    std::string error;
+    std::string output;
+    // Both commands are set and valid; the upload command is.
+    bool canSync = false;
+    bool canUpload = false;
 };
 
 // What the Settings window shows and changes.
@@ -208,6 +245,9 @@ struct PreferencesData
     // Without it, no Keyring section.
     bool keyringAvailable = false;
     KeyringData keyring;
+
+    // The open database's; empty while it is locked.
+    SyncData sync;
 };
 
 // The choices the dialog offers, in seconds, 0 for never.
@@ -215,6 +255,8 @@ const std::vector<int>& lockAfterChoices();
 const std::vector<int>& clearClipboardChoices();
 // How many backups the dialog offers to keep.
 const std::vector<int>& backupCountChoices();
+// How long a sync command may run, in seconds.
+const std::vector<int>& syncTimeoutChoices();
 // The choice nearest the value; never only for 0, or a value below zero.
 size_t choiceIndex(const std::vector<int>& choices, int seconds);
 

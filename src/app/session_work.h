@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The session's slow work, run on a pool thread. Each function owns what
 // it is given and touches nothing else, so it may finish after the session
@@ -146,6 +147,26 @@ kdbx::Result<kdbx::TransformedKey> deriveFor(const Keys& keys, const kdbx::KdfPa
 // has no value and `failure` says why.
 kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, const KeyAccess* access = nullptr,
                                       KeyFailure* failure = nullptr);
+
+// Another copy of the database, read with the first of the keys that opens
+// it; wiped when it goes.
+struct CopyRead
+{
+    CopyRead() = default;
+    CopyRead(CopyRead&&) = default;
+    CopyRead& operator=(CopyRead&&) = default;
+    ~CopyRead();
+
+    std::optional<model::Database> database;
+    // Why it did not open: the file, the keys, or the hardware key.
+    std::optional<UnlockError> error;
+};
+
+// Reads the file at `path` and decrypts it with each of `keys` in turn, as
+// decrypt() does: a copy saved with another seed is derived for again, and
+// with a hardware key that asks the key. A copy no key opens is WrongKey,
+// unless the hardware key did not answer.
+CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const KeyAccess* access = nullptr);
 
 // New keys for a save with a seed never written before: the same
 // credentials, the hardware key's answer to the new seed. The key asked is

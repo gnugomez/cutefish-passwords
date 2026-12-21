@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "app/clipboard_guard.h"
+#include "app/commands.h"
 #include "app/preferences.h"
 #include "app/service.h"
 #include "app/session.h"
@@ -135,6 +136,16 @@ int main(int argc, char** argv)
         options.keyring.dataHome = base::paths::dataHome();
     options.keyring.executable = PASSWORDS_EXECUTABLE_PATH;
     options.keyring.loginConfigDirectory = "/etc/pam.d";
+    options.sync.runner = app::systemCommandRunner();
+    options.sync.pool = &base::ThreadPool::global();
+    // Downloads of the database, encrypted as it is, kept out of the
+    // backups and gone at logout when there is a runtime directory.
+    if (!configPath.empty())
+        options.sync.directory = std::filesystem::path(configPath).parent_path().string() + "/sync";
+    else if (!runtime.empty())
+        options.sync.directory = runtime + "/cutefish-passwords/sync";
+    else
+        options.sync.directory = base::paths::stateHome() + "/cutefish-passwords/sync";
     shell::Shell shell(services, std::move(options));
 
     auto activate = service.activateRequested.connect([&shell](const std::string& token) { shell.activate(token); });

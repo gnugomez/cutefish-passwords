@@ -26,8 +26,17 @@ const std::vector<int>& backupCountChoices()
     return choices;
 }
 
-static constexpr const char* kPageIds[] = {"general",  "files",             "browsers",          "keyring",
-                                           "database", "database-security", "database-browsers", "import"};
+const std::vector<int>& syncTimeoutChoices()
+{
+    static const std::vector<int> choices = {10, 30, 60, 2 * 60, 5 * 60};
+    return choices;
+}
+
+static constexpr const char* kPageIds[] = {"general",       "files",
+                                           "browsers",      "keyring",
+                                           "database",      "database-security",
+                                           "database-sync", "database-browsers",
+                                           "import"};
 
 SettingsKind settingsKindOf(SettingsSection section)
 {
