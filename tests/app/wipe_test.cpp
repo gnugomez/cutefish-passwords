@@ -33,3 +33,27 @@ TEST(WipeTest, AKeyIsZeroed)
     wipe(key);
     EXPECT_EQ(key.key, (std::array<uint8_t, 32>{}));
 }
+
+TEST(WipeTest, AStringsWholeBufferIsScrubbed)
+{
+    // An earlier, longer value leaves its tail past the current size.
+    std::string text(100, 'x');
+    text.resize(4);
+    const char* buffer = text.data();
+    const size_t capacity = text.capacity();
+    wipe(text);
+    ASSERT_EQ(text.data(), buffer);
+    EXPECT_EQ(std::count(buffer, buffer + capacity, '\0'), std::ptrdiff_t(capacity));
+}
+
+TEST(WipeTest, CredentialsAssignedOverWipeTheirPassword)
+{
+    Credentials credentials(std::string("short"), {});
+    Credentials other(std::string("other"), "key");
+    credentials = std::move(other);
+    EXPECT_EQ(credentials.password, std::optional<std::string>("other"));
+    EXPECT_EQ(credentials.keyFilePath, "key");
+    EXPECT_FALSE(other.password);
+    credentials = Credentials();
+    EXPECT_FALSE(credentials.password);
+}

@@ -233,10 +233,11 @@ TEST(KdfTest, DefaultsHaveARandomSeed)
     const KdfParameters a = KdfParameters::createDefault();
     const KdfParameters b = KdfParameters::createDefault();
     EXPECT_EQ(a.type, KdfType::Argon2id);
-    EXPECT_EQ(a.memoryBytes, 16ull * 1024 * 1024);
+    EXPECT_EQ(a.memoryBytes, 64ull * 1024 * 1024);
     EXPECT_EQ(a.parallelism, 2u);
-    EXPECT_EQ(a.iterations, 500u);
+    EXPECT_EQ(a.iterations, 20u);
     EXPECT_LE(a.memoryBytes, kRecommendedMaxArgon2Memory);
+    EXPECT_EQ(kdfStrength(a), KdfStrength::Fine);
     EXPECT_EQ(a.seed.size(), 32u);
     EXPECT_NE(a.seed, b.seed);
 }
@@ -401,4 +402,38 @@ TEST(CompositeKeyTest, PartsOfAnotherShapeAreRefused)
     flags[0] = char(4);
     EXPECT_FALSE(key.setParts(flags));
     EXPECT_TRUE(key.matchesPassword("pw"));
+}
+
+TEST(KdfTest, CalibratedDefaultsTakeAtLeastEightPasses)
+{
+    const KdfParameters a = KdfParameters::createCalibrated();
+    const KdfParameters b = KdfParameters::createCalibrated();
+    EXPECT_EQ(a.memoryBytes, kRecommendedMaxArgon2Memory);
+    EXPECT_GE(a.iterations, 8u);
+    EXPECT_LE(a.iterations, 1000u);
+    // Timed once: the same passes, another seed.
+    EXPECT_EQ(a.iterations, b.iterations);
+    EXPECT_NE(a.seed, b.seed);
+    EXPECT_EQ(kdfStrength(a), KdfStrength::Fine);
+}
+
+TEST(KdfTest, StrengthAgainstTheRecommendedFigures)
+{
+    KdfParameters parameters = KdfParameters::createDefault();
+    parameters.memoryBytes = 16ull * 1024 * 1024;
+    parameters.iterations = 16;
+    EXPECT_EQ(kdfStrength(parameters), KdfStrength::Fine);
+    parameters.iterations = 15;
+    EXPECT_EQ(kdfStrength(parameters), KdfStrength::Weak);
+    parameters.memoryBytes = 4ull * 1024 * 1024;
+    parameters.iterations = 1000;
+    EXPECT_EQ(kdfStrength(parameters), KdfStrength::Weak);
+    parameters.memoryBytes = kRecommendedMaxArgon2Memory + 1024;
+    parameters.iterations = 2;
+    EXPECT_EQ(kdfStrength(parameters), KdfStrength::Heavy);
+    parameters.type = KdfType::AesKdf;
+    parameters.iterations = 60'000;
+    EXPECT_EQ(kdfStrength(parameters), KdfStrength::Weak);
+    parameters.iterations = 10'000'000;
+    EXPECT_EQ(kdfStrength(parameters), KdfStrength::Fine);
 }

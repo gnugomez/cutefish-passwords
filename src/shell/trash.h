@@ -14,7 +14,13 @@ namespace passwords::shell {
 // extension when that is taken, and beside it under "info" a ".trashinfo"
 // with its original path and `now` in local time, so that file managers
 // can put it back. False when it can't be moved there, as from another
-// file system: the file is then where it was.
+// file system: the file is then where it was. A symbolic link, or a file
+// with other hard links, is refused, as moving the name would leave the
+// content where it is; true only once the name is gone.
 bool moveToTrash(const std::string& path, const std::string& trash, std::time_t now);
+
+// Deletes the file, refusing as moveToTrash() does a link or a file with
+// other hard links; true only once it is gone.
+bool deleteFile(const std::string& path);
 
 } // namespace passwords::shell

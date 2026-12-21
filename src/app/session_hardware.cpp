@@ -228,7 +228,20 @@ PreparedKeys prepareKeys(const Keys& current, const KeyAccess& access)
     }
     const kdbx::KdfParameters parameters = current.transformed.kdf.withNewSeed();
     const std::string& seed = kdbx::hardwareChallenge(parameters);
-    Asked asked = askIdentified(current, access, seed);
+    Asked asked;
+    if (current.verified) {
+        asked = askIdentified(current, access, seed);
+    } else {
+        // Only a key whose answer derives the current keys again is asked.
+        const Identified identified = identifyKey(current, access);
+        if (!identified.key) {
+            prepared.failure = identified.failure;
+            return prepared;
+        }
+        asked.response = access.keys->challenge(*identified.key, seed, access.interaction);
+        if (!asked.response)
+            asked.failure = unlockErrorFor(asked.response.error);
+    }
     if (!asked.failure)
         asked.failure = confirm(access, *current.hardware, seed, asked.response);
     if (asked.failure) {
@@ -246,6 +259,7 @@ PreparedKeys prepareKeys(const Keys& current, const KeyAccess& access)
     prepared.keys->transformed = *derived.value;
     prepared.keys->composite = current.composite;
     prepared.keys->hardware = hardware::KeySlot{asked.response.serial, current.hardware->slot};
+    prepared.keys->verified = true;
     wipe(*derived.value);
     return prepared;
 }
@@ -299,6 +313,7 @@ KeyResult rekey(const Keys& current, std::optional<hardware::KeySlot> hardwareKe
     result.keys->transformed = *derived.value;
     result.keys->composite = base;
     result.keys->hardware = hardwareKey;
+    result.keys->verified = true;
     wipe(*derived.value);
     return result;
 }

@@ -4,6 +4,7 @@
 #include "vault/editing.h"
 
 #include "vault/digest.h"
+#include "vault/removals.h"
 #include "vault/search.h"
 
 #include <botan/system_rng.h>
@@ -24,6 +25,19 @@ model::Uuid newUuid()
     uuid.bytes[6] = uint8_t((uuid.bytes[6] & 0x0F) | 0x40);
     uuid.bytes[8] = uint8_t((uuid.bytes[8] & 0x3F) | 0x80);
     return uuid;
+}
+
+// A time for an edit of something last changed at `previous`: now, unless
+// that is not later, as when another device's clock ran ahead. An edit
+// dated before what it replaces would lose to it in every merge.
+static model::Time after(model::Time previous, model::Time now)
+{
+    return std::max(now, previous + 1);
+}
+
+static model::Time latestChange(const model::Times& times)
+{
+    return std::max(times.lastModification, times.locationChanged);
 }
 
 static model::Times newTimes(const model::Times& draft, model::Time now)
@@ -59,23 +73,26 @@ model::Database createDatabase(std::string name, model::Time now)
     return database;
 }
 
-static void recordDeletion(model::Database& database, const model::Uuid& uuid, model::Time now)
+// Merging removes an object only for a record later than its last change.
+static void recordDeletion(model::Database& database, const model::Uuid& uuid, const model::Times& times,
+                           model::Time now)
 {
+    const model::Time time = after(latestChange(times), now);
     for (model::DeletedObject& deleted : database.deletedObjects) {
         if (deleted.uuid == uuid) {
-            deleted.deletionTime = std::max(deleted.deletionTime, now);
+            deleted.deletionTime = std::max(deleted.deletionTime, time);
             return;
         }
     }
-    database.deletedObjects.push_back({uuid, now});
+    database.deletedObjects.push_back({uuid, time});
 }
 
 static size_t recordGroupDeletion(model::Database& database, const model::Group& group, model::Time now)
 {
     size_t count = 1;
-    recordDeletion(database, group.uuid, now);
+    recordDeletion(database, group.uuid, group.times, now);
     for (const model::Entry& entry : group.entries) {
-        recordDeletion(database, entry.uuid, now);
+        recordDeletion(database, entry.uuid, entry.times, now);
         ++count;
     }
     for (const model::Group& child : group.groups)
@@ -190,34 +207,10 @@ bool updateEntry(model::Database& database, const model::Uuid& uuid, const model
         history.insert(position, std::move(*current));
     }
     next.history = std::move(history);
-    next.times.lastModification = now;
-    next.times.lastAccess = now;
+    next.times.lastModification = after(current->times.lastModification, now);
+    next.times.lastAccess = std::max(now, next.times.lastModification);
     *current = std::move(next);
     trimHistory(*current, database.meta);
-    return true;
-}
-
-// Sets or removes the item; false when the items already hold that.
-static bool setCustomDataItem(std::vector<model::CustomDataItem>& items, const std::string& key,
-                              const std::optional<std::string>& value, model::Time now)
-{
-    const auto found = std::find_if(items.begin(), items.end(), [&](const model::CustomDataItem& item) {
-        return item.key == key;
-    });
-    if (!value) {
-        if (found == items.end())
-            return false;
-        items.erase(found);
-        return true;
-    }
-    if (found == items.end()) {
-        items.push_back({key, *value, now});
-        return true;
-    }
-    if (found->value == *value)
-        return false;
-    found->value = *value;
-    found->lastModification = now;
     return true;
 }
 
@@ -227,7 +220,7 @@ bool setEntryCustomData(model::Database& database, const model::Uuid& uuid, cons
     model::Entry* entry = findEntry(database, uuid).item;
     if (!entry || !setCustomDataItem(entry->customData, key, value, now))
         return false;
-    entry->times.lastModification = std::max(entry->times.lastModification, now);
+    entry->times.lastModification = after(entry->times.lastModification, now);
     return true;
 }
 
@@ -236,7 +229,7 @@ bool renameDatabase(model::Database& database, std::string name, model::Time now
     if (database.meta.databaseName == name)
         return false;
     database.meta.databaseName = std::move(name);
-    database.meta.databaseNameChanged = now;
+    database.meta.databaseNameChanged = after(database.meta.databaseNameChanged, now);
     return true;
 }
 
@@ -272,7 +265,7 @@ static model::Uuid ensureRecycleBin(model::Database& database, model::Time now)
     bin.enableSearching = model::TriState::Disabled;
     database.root.groups.push_back(std::move(bin));
     database.meta.recycleBinUuid = database.root.groups.back().uuid;
-    database.meta.recycleBinChanged = now;
+    database.meta.recycleBinChanged = after(database.meta.recycleBinChanged, now);
     return database.meta.recycleBinUuid;
 }
 
@@ -284,15 +277,16 @@ static void relocateEntry(model::Database& database, const model::Uuid& uuid, co
     model::Entry entry = std::move(*position);
     found.parent->entries.erase(position);
     entry.previousParentGroup = found.parent->uuid;
-    entry.times.locationChanged = now;
+    entry.times.locationChanged = after(entry.times.locationChanged, now);
     target->entries.push_back(std::move(entry));
 }
 
 static void eraseEntry(model::Database& database, const model::Uuid& uuid, model::Time now)
 {
     const EntryLocation found = findEntry(database, uuid);
+    const model::Times times = found.item->times;
     found.parent->entries.erase(found.parent->entries.begin() + (found.item - found.parent->entries.data()));
-    recordDeletion(database, uuid, now);
+    recordDeletion(database, uuid, times, now);
 }
 
 Removal recycleEntry(model::Database& database, const model::Uuid& uuid, model::Time now)
@@ -385,8 +379,8 @@ bool updateGroup(model::Database& database, const model::Uuid& uuid, const model
     group->customData = edited.customData;
     group->times.expires = edited.times.expires;
     group->times.expiry = edited.times.expiry;
-    group->times.lastModification = now;
-    group->times.lastAccess = now;
+    group->times.lastModification = after(group->times.lastModification, now);
+    group->times.lastAccess = std::max(now, group->times.lastModification);
     return true;
 }
 
@@ -396,8 +390,8 @@ bool renameGroup(model::Database& database, const model::Uuid& uuid, std::string
     if (!group || group->name == name)
         return false;
     group->name = std::move(name);
-    group->times.lastModification = now;
-    group->times.lastAccess = now;
+    group->times.lastModification = after(group->times.lastModification, now);
+    group->times.lastAccess = std::max(now, group->times.lastModification);
     return true;
 }
 
@@ -410,7 +404,7 @@ static void relocateGroup(model::Database& database, const model::Uuid& uuid, co
     // Erasing moves the siblings, so the target is looked up afterwards.
     found.parent->groups.erase(position);
     group.previousParentGroup = previousParent;
-    group.times.locationChanged = now;
+    group.times.locationChanged = after(group.times.locationChanged, now);
     findGroup(database, targetGroup).item->groups.push_back(std::move(group));
 }
 
@@ -431,11 +425,11 @@ static void eraseGroup(model::Database& database, const model::Uuid& uuid, model
     recordGroupDeletion(database, *found.item, now);
     if (!database.meta.recycleBinUuid.isNull() && contains(*found.item, database.meta.recycleBinUuid)) {
         database.meta.recycleBinUuid = {};
-        database.meta.recycleBinChanged = now;
+        database.meta.recycleBinChanged = after(database.meta.recycleBinChanged, now);
     }
     if (!database.meta.entryTemplatesGroup.isNull() && contains(*found.item, database.meta.entryTemplatesGroup)) {
         database.meta.entryTemplatesGroup = {};
-        database.meta.entryTemplatesGroupChanged = now;
+        database.meta.entryTemplatesGroupChanged = after(database.meta.entryTemplatesGroupChanged, now);
     }
     found.parent->groups.erase(found.parent->groups.begin() + (found.item - found.parent->groups.data()));
 }
@@ -493,14 +487,14 @@ size_t emptyRecycleBin(model::Database& database, model::Time now)
     bin->groups.clear();
     size_t count = 0;
     for (const model::Entry& entry : contents.entries) {
-        recordDeletion(database, entry.uuid, now);
+        recordDeletion(database, entry.uuid, entry.times, now);
         ++count;
     }
     for (const model::Group& group : contents.groups) {
         count += recordGroupDeletion(database, group, now);
         if (!database.meta.entryTemplatesGroup.isNull() && contains(group, database.meta.entryTemplatesGroup)) {
             database.meta.entryTemplatesGroup = {};
-            database.meta.entryTemplatesGroupChanged = now;
+            database.meta.entryTemplatesGroupChanged = after(database.meta.entryTemplatesGroupChanged, now);
         }
     }
     return count;

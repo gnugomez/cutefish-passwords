@@ -59,6 +59,8 @@ struct SettingsContext
     // The name typed for the database, trimmed.
     cutefish::base::Signal<std::string> renameDatabaseRequested;
     cutefish::base::Signal<> changePasswordRequested;
+    // Strengthen beside a weak key derivation.
+    cutefish::base::Signal<> strengthenKdfRequested;
     cutefish::base::Signal<KeyFileAction> keyFileRequested;
     cutefish::base::Signal<> changeDatabaseRequested;
     cutefish::base::Signal<> newDatabaseRequested;

@@ -43,6 +43,7 @@ void SettingsController::connectDatabaseSettings()
             refresh();
     }));
     m_subscriptions.push_back(context.changePasswordRequested.connect([this] { changePassword(); }));
+    m_subscriptions.push_back(context.strengthenKdfRequested.connect([this] { strengthenKdf(); }));
     m_subscriptions.push_back(
         context.keyFileRequested.connect([this](ui::KeyFileAction action) { keyFileRequested(action); }));
     m_subscriptions.push_back(context.hardwareKeyRequested.connect([this] { chooseHardwareKey(); }));
@@ -268,6 +269,24 @@ void SettingsController::changePassword()
     m_passwordDialog->show();
 }
 
+// What opens the database stays; only the key derivation's parameters
+// change, to those a new database gets.
+void SettingsController::strengthenKdf()
+{
+    app::Session& session = m_services.session;
+    if (session.state() != app::State::Unlocked || session.isChangingKey())
+        return;
+    app::KeyChange change;
+    change.replacesKdf = true;
+    const bool started = changeKey(std::move(change), [this](const app::KeyChangeResult& result) {
+        m_window.toast().show(result.saved ? std::string(tr("The key derivation is strengthened."))
+                                           : keyChangeFailureText(result),
+                              result.saved ? cutefish::ui::Toast::Normal : cutefish::ui::Toast::Long);
+    });
+    if (!started)
+        m_window.toast().show(tr("The key derivation can’t be changed now."), cutefish::ui::Toast::Long);
+}
+
 void SettingsController::keyFileRequested(ui::KeyFileAction action)
 {
     app::Session& session = m_services.session;
@@ -346,19 +365,26 @@ void SettingsController::confirmKeyFile(const std::string& path, bool created)
                                                    std::filesystem::path(path).filename().string(),
                                                    m_services.session.hasKeyFile());
     confirmation->onRejected = discard;
-    confirmation->onAccepted = [this, path, discard] {
+    confirmation->onAccepted = [this, path, created, discard] {
         app::KeyChange change;
         change.replacesKeyFile = true;
         change.keyFilePath = path;
-        const bool started = changeKey(std::move(change), [this, path, discard](const app::KeyChangeResult& result) {
+        const auto finished = [this, path, created, discard](const app::KeyChangeResult& result) {
             if (!result.saved) {
-                discard();
-                m_window.toast().show(keyChangeFailureText(result), cutefish::ui::Toast::Long);
+                // The file on disk may need the new key file now: it is
+                // deleted only once known to open without it.
+                if (result.previousKeyHolds || !created) {
+                    discard();
+                    m_window.toast().show(keyChangeFailureText(result), cutefish::ui::Toast::Long);
+                } else {
+                    m_window.toast().show(keptKeyFileText(result, path), cutefish::ui::Toast::Long);
+                }
                 return;
             }
             m_services.preferences.setKeyFilePath(m_services.session.databasePath(), path);
             m_window.toast().show(tr("The database now opens with the key file."));
-        });
+        };
+        const bool started = changeKey(std::move(change), finished);
         if (!started) {
             discard();
             m_window.toast().show(tr("The key file can’t be changed now."), cutefish::ui::Toast::Long);

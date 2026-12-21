@@ -32,8 +32,9 @@ static void wipe(std::vector<model::UnknownElement>& elements)
 
 void wipe(std::string& text)
 {
-    if (!text.empty())
-        Botan::secure_scrub_memory(text.data(), text.size());
+    // The whole buffer: what an earlier, longer value left there too.
+    if (text.capacity() > 0)
+        Botan::secure_scrub_memory(text.data(), text.capacity());
     text.clear();
 }
 

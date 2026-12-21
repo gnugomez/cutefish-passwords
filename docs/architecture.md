@@ -107,11 +107,25 @@ temporary directory and cannot reach real data.
 writing is `write()` with the transformed key kept from reading, so a save
 costs no key derivation.
 
-New databases use Argon2id with 16 MiB, parallelism 2 and 500 passes,
-about half a second on a current desktop processor. The memory is small
-because phones open the same file in autofill extensions with little
-memory to spare; `kRecommendedMaxArgon2Memory` (64 MiB) is the figure to
-warn above.
+New databases use Argon2id with 64 MiB and parallelism 2, the passes timed
+once per process for about 0.75 s on the processor at hand, at least 8
+(`KdfParameters::createCalibrated()`). The memory stops at
+`kRecommendedMaxArgon2Memory` (64 MiB) because phones open the same file in
+autofill extensions with little memory to spare; within that, memory is
+what makes guessing on graphics processors costly. `kdfStrength()` calls
+parameters above that figure Heavy and those below the
+`kMinRecommended*` figures (8 MiB, 256 MiB of memory times passes, a
+million AES-KDF rounds) Weak; the Security page says so in one line, and
+Strengthen gives a weak database a new database's parameters with what
+opens it now (`KeyChange::replacesKdf`). Nothing else changes a
+database's parameters.
+
+The writer refuses what the reader would: XML nested deeper or with more
+elements than the parser takes, a header above its limits, content above
+the inflate limit, and (in `vault/storage.h`) a file above
+`kMaxDatabaseFileSize`. Bytes after the last block are refused: they
+cannot change what is read, as every block before is authenticated, but
+they mean the file is not what was written.
 
 A database that other devices also protect with a hardware key's
 challenge-response looks exactly like one opened with the wrong password:
@@ -152,9 +166,21 @@ Elements the model has no field for are kept as XML and written back.
   XML dropped, and so on. Of two equal states the richer form is kept, the
   local one when neither is richer, so merging a file that is only a
   rewrite of what is held changes nothing and is not saved back. The
-  database's own custom data converges item by item on its timestamp; a
-  difference there alone is no change, as some programs rewrite an item on
-  every save. A group whose placements would form a cycle goes to the root,
+  database's own custom data converges item by item on its timestamp, and
+  entries' custom data with the entry. A removal is kept as a record of its
+  own (`vault/removals.h`: the item `org.cutefish.Passwords.RemovedCustomData`,
+  one `<time> <key>` line per removed key, dropped after 400 days), so an
+  older copy that still has the item does not bring it back; adding the
+  key again later wins. Other programs carry the record as any other item.
+  A new value alone is no change, as some programs rewrite an item on every
+  save; an item added or removed is. Group custom data is merged with the
+  group, newest wins. A merge is refused, leaving the local database as it
+  was, when the other copy has a null UUID or one UUID twice, when the
+  local one does (unlocking gives each later duplicate a new UUID, saved as
+  an edit, so this does not last), or when the root is an entry on either
+  side (`MergeReport::refused`). Edits are stamped `max(now, previous + 1)`,
+  so a copy whose clock ran ahead does not win over a later edit here.
+  A group whose placements would form a cycle goes to the root,
   moved one second after its newest placement, so merging again keeps it
   there.
 - `vault/storage.h`: reads the file, and saves it by writing a temporary
@@ -168,8 +194,12 @@ Elements the model has no field for are kept as XML and written back.
   removed when they repeat the file, otherwise moved to the backups).
   Where the folder refuses a new file or the rename (some network and FUSE
   mounts), or when Settings asks for it, the file is written in place
-  instead: backup first, then write, truncate, fsync, read back and decrypt,
-  and the backup written back on failure. A symbolic link is followed and
+  instead: a safety copy first, then write, truncate, fsync, read back and
+  decrypt. On failure the previous bytes are written back and read back to
+  check; when that fails too the safety copy is kept beside the file as
+  `<name>.previous-<UTC time>.kdbx` (mode 0600; the backup, or a new copy,
+  when it cannot be), and the save fails with `StorageError::NotRestored`
+  and that path, which the message shows. A symbolic link is followed and
   kept either way. Conflict copies always go beside the file, named
   `<name>.unmerged-<time>.kdbx`.
 
@@ -212,15 +242,19 @@ downloads the other copy, merges it in, and uploads the result.
 - **Download.** `{file}` is a file named as the database in a new folder
   made with `mkdtemp` in a 0700 directory: under the runtime directory, so
   it is gone at logout even after a crash, or beside the settings file
-  for `--config`. A folder rather than a ready file, because transfer
+  for `--config`. That directory must be a real directory (not a link)
+  owned by the user; one open to others is made 0700, and the run stops
+  when it cannot be. A folder rather than a ready file, because transfer
   tools may skip or refuse a destination that already exists. The folder
   is removed with what is in it after every run. A failed command, a
   missing or empty file stops the run: nothing is merged or uploaded.
 - **Merge.** `Session::mergeCopy` reads the copy with the database's
   keys, the current and the previous one, deriving again for a new seed
   and asking the hardware key as reloads do, then merges it in with
-  `vault::merge`. A copy that does not open, or a hardware key that is not
-  there, stops the run. A merge that changed something is saved through
+  `vault::merge`. A copy that does not open, a hardware key that is not
+  there, a copy whose root group has another UUID (another database with
+  the same password), or a merge refused (above) stops the run: nothing is
+  merged or uploaded. A merge that changed something is saved through
   the usual save, and the run waits for it; a save that fails (including
   one waiting for the hardware key) stops the run.
 - **Upload rule.** The file is uploaded only when this side has something
@@ -235,6 +269,11 @@ downloads the other copy, merges it in, and uploads the result.
   Otherwise nothing is uploaded: what the other copy brought is already
   saved here. After a run that got through, the time and the SHA-256 of
   the file are recorded for the database's path.
+- **Upload.** `{file}` is a private snapshot of the database file, read
+  until it matches the file's state before and after and written 0600 into
+  a new folder like the download's, so a save during the upload cannot
+  tear what goes up. A lock lets a running upload finish (or reach its time
+  limit), as it carries only the encrypted file; quitting stops it.
 - **Upload This Database** runs only the upload command, after a
   confirmation that it replaces the other copy, for a first sync when
   there is none yet. Automatic syncs never upload without a download that
@@ -243,7 +282,8 @@ downloads the other copy, merges it in, and uploads the result.
   starts 2 s after an unlock and 5 s after the last of a run of saves that
   no sync made: each save restarts that wait, and the save a sync makes
   starts nothing. One runs at a time; a sync asked for meanwhile makes one
-  more follow it. Locking stops a run at once. Nothing runs while locked.
+  more follow it. Locking stops a run at once, but for an upload under
+  way. Nothing new runs while locked.
 - **Failures.** The section's status shows the last error with the
   command's last lines. A manual run says how it went in a toast; an
   automatic one shows a toast only for the first failure after a run that
@@ -277,7 +317,13 @@ syncs only: unlocking and saving cost nothing more.
 - **External change**, from the file watcher, reloads and merges. The
   session keeps the composite key beside the transformed one, because
   another program may give the file a new key-derivation seed when it
-  saves; the key is then derived again, off the event loop.
+  saves; the key is then derived again, off the event loop. For such a
+  copy (the file rewritten, a conflict copy, a sync download) the file's
+  parameters, unauthenticated until derived, may ask at most 4 times the
+  open database's Argon2 memory and 8 times its work, and never more than
+  1 GiB, 32 GiB of memory times passes or 2^28 AES-KDF rounds
+  (`work::copyKdfAllowed`); a copy beyond that is not read until the
+  database is locked and opened by hand, which keeps the reader's limits.
 - **Lock** drops the database and the key. It happens on request, after
   inactivity, and when the session locks or the machine goes to sleep.
   For sleep, `app::BusSystemEvents` holds a delay inhibitor lock from the
@@ -295,11 +341,20 @@ syncs only: unlocking and saving cost nothing more.
   answer the new seed), derives it, and the change is saved at once
   through the usual save. It is kept only once that save is on disk: a
   failed save, a key that does not answer, or a lock before the save puts
-  the key from before back, so the file and the session always agree, and
-  the caller is told why. The current password is checked against the
-  SHA-256 the composite key keeps of it, in constant time
-  (`Session::checkPassword`); the session keeps no password. A change that
-  would leave nothing to open the database with is refused.
+  the key from before back, and the caller is told why. A lock while the
+  new key's save is writing cannot stop that save landing: the lock's last
+  save then writes the database under the key from before, and the caller
+  is told only once that save is over. `KeyChangeResult::previousKeyHolds`
+  says whether the file is known to open as before; when it is not (that
+  last save failed, or a restore did), the Database Settings window keeps a
+  key file it made for the change and names it, rather than deleting what
+  the file may need. The password dialog checks the current password
+  against the SHA-256 the composite key keeps of it, in constant time
+  (`Session::checkPassword`); the session itself takes no current
+  password, and adding or removing a key file asks for none (a person at
+  an unlocked session can change what opens it). The session keeps no
+  password. A change that would leave nothing to open the database with is
+  refused.
 
 ### Hardware keys
 
@@ -315,9 +370,14 @@ The session never keeps an answer. Because the seed is the challenge and
 every save takes a new seed, as other programs do, a save first runs a
 `Prepare` job (new seed, ask the key, derive) and only then takes its
 snapshot, so edits made while a touch is awaited go into the same save.
-The key asked is the one that unlocked, by serial; another key with the
-same secret (a backup) is accepted after it answers the current seed
-correctly, and any other key is refused before anything is written. A
+The key asked is the one that unlocked, by serial, trusted while no key
+has come or gone since its answer opened the file or made the keys
+(`Keys::verified`). After any key comes or goes, the key, even one with the
+same serial, must first answer the current seed so that it derives the
+keys in use again; another key with the same secret (a backup) is accepted
+the same way, and any other key is refused before anything is written.
+That check costs one more answer (a touch, for a key that needs one) and
+one key derivation, once per change of keys plugged in. A
 key that needs no touch is asked twice and the answers compared. Without
 the key a save fails with the edits kept and `KeyWait::Save`; the
 `/dev/bus/usb` directories are watched (creation and removal only, then

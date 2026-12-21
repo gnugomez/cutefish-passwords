@@ -66,14 +66,24 @@ bool Session::mergeCopies(std::vector<std::string> paths,
             if (!isUnlocked())
                 return;
             bool changed = false;
-            for (const model::Database& copy : read.databases)
-                changed = vault::merge(*m_database, copy).changed || changed;
+            std::vector<std::string> merged;
+            for (size_t i = 0; i < read.databases.size(); ++i) {
+                const vault::MergeReport report = vault::merge(*m_database, read.databases[i]);
+                // A copy whose tree cannot be merged stays where it is, as
+                // one that does not open does.
+                if (report.refused != vault::MergeRefusal::None) {
+                    read.unreadable.push_back(std::move(read.merged[i]));
+                    continue;
+                }
+                merged.push_back(std::move(read.merged[i]));
+                changed = report.changed || changed;
+            }
             if (changed) {
                 databaseChanged.emit(DatabaseChange{DatabaseChange::Source::Merge, {}});
                 ++m_editGeneration;
                 scheduleSave();
             }
-            (*result)(std::move(read.merged), std::move(read.unreadable));
+            (*result)(std::move(merged), std::move(read.unreadable));
         });
     return true;
 }
@@ -129,6 +139,11 @@ bool Session::changeKey(KeyChange change, std::function<void(const KeyChangeResu
     return true;
 }
 
+kdbx::KdfStrength Session::kdfStrength() const
+{
+    return isUnlocked() ? kdbx::kdfStrength(m_key->transformed.kdf) : kdbx::KdfStrength::Fine;
+}
+
 bool Session::hasPassword() const
 {
     return isUnlocked() && m_key->composite && m_key->composite->hasPassword();
@@ -167,8 +182,12 @@ void Session::finishKeyChange(KeyChangeResult result)
 void Session::startCredentials(CredentialChange change)
 {
     kdbx::KdfParameters parameters = m_key->transformed.kdf;
-    parameters.seed = m_environment.newKdfParameters().seed;
+    if (change.keyChange && change.keyChange->replacesKdf)
+        parameters = m_environment.newKdfParameters();
+    else
+        parameters.seed = m_environment.newKdfParameters().seed;
     m_jobKind = Job::Credentials;
+    m_jobDevicesGeneration = m_devicesGeneration;
     m_credentialFailure.reset();
     work::KeyAccess access = keyAccess(true);
     if (change.keyChange) {
@@ -209,6 +228,7 @@ void Session::credentialsDone(work::KeyResult result)
         if (keyChange) {
             KeyChangeResult outcome;
             outcome.keyError = m_credentialFailure;
+            outcome.previousKeyHolds = true;
             finishKeyChange(outcome);
         }
         runPending();
@@ -218,6 +238,7 @@ void Session::credentialsDone(work::KeyResult result)
     if (!m_previousKey)
         m_previousKey = m_key;
     m_key = *result.keys;
+    distrustAfterDeviceChange(*m_key);
     m_prepared.reset();
     m_keyFresh = true;
     ++m_keyGeneration;
@@ -308,6 +329,7 @@ void Session::setKeyWait(KeyWait wait)
 void Session::startPrepare()
 {
     m_jobKind = Job::Prepare;
+    m_jobDevicesGeneration = m_devicesGeneration;
     m_job = m_environment.pool->run(
         [current = *m_key, access = keyAccess(true)]() { return work::prepareKeys(current, access); },
         [this](work::PreparedKeys prepared) { prepareDone(std::move(prepared)); });
@@ -319,7 +341,7 @@ void Session::prepareDone(work::PreparedKeys prepared)
     setWaitingForTouch(false);
     if (!prepared.keys) {
         m_saveWanted = false;
-        m_saveFailure = SaveFailure{vault::StorageError::None, prepared.detail, prepared.failure};
+        m_saveFailure = SaveFailure{vault::StorageError::None, prepared.detail, prepared.failure, {}};
         if (m_saveState == SaveState::Failed)
             saveStateChanged.emit(SaveState::Failed);
         setSaveState(SaveState::Failed);
@@ -328,7 +350,24 @@ void Session::prepareDone(work::PreparedKeys prepared)
         return;
     }
     m_prepared = std::move(prepared.keys);
+    distrustAfterDeviceChange(*m_prepared);
     runPending();
+}
+
+void Session::distrustAfterDeviceChange(work::Keys& keys) const
+{
+    if (m_devicesGeneration != m_jobDevicesGeneration)
+        keys.verified = false;
+}
+
+void Session::distrustHardwareKeys()
+{
+    // Another key may now answer to the serial number the keys remember.
+    ++m_devicesGeneration;
+    for (std::optional<work::Keys>* keys : {&m_key, &m_previousKey, &m_prepared}) {
+        if (*keys)
+            (*keys)->verified = false;
+    }
 }
 
 void Session::devicesChanged()

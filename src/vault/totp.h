@@ -32,6 +32,9 @@ struct TotpConfig
 inline constexpr int kTotpMinDigits = 6;
 inline constexpr int kTotpMaxDigits = 8;
 inline constexpr int kTotpMaxPeriod = 24 * 60 * 60;
+// Far more than any issuer uses (RFC 4226 asks for 16 bytes, 20 is usual),
+// and within every HMAC key length the library takes.
+inline constexpr size_t kTotpMaxSecretBytes = 1024;
 
 // The custom fields an older convention keeps a key in: the base 32 seed,
 // and "<period>;<digits>".
@@ -60,7 +63,7 @@ std::string base32Encode(std::string_view bytes);
 // The scheme, type, parameter names and algorithm are case-insensitive;
 // the label and values are percent-decoded ("+" stays a plus). Defaults
 // are SHA1, 6 digits and 30 seconds. Nullopt for HOTP, a missing or
-// invalid secret, digits outside 6-8, a period outside 1 s-24 h, a bad
+// invalid secret, one longer than kTotpMaxSecretBytes, digits outside 6-8, a period outside 1 s-24 h, a bad
 // escape, or an encoder parameter (a variant code this does not produce).
 std::optional<TotpConfig> parseOtpAuthUri(std::string_view uri);
 std::string toOtpAuthUri(const TotpConfig& config);
@@ -68,7 +71,7 @@ std::string toOtpAuthUri(const TotpConfig& config);
 // From the entry's otp field holding an otpauth URI, else from the TimeOtp
 // fields, else from the older seed and settings pair; the issuer and
 // account of the last two are the entry's title and user name. Nullopt
-// when none gives a valid key: a form whose key, length, period or
+// when none gives a valid key (one of 1 to kTotpMaxSecretBytes bytes): a form whose key, length, period or
 // algorithm is invalid gives way to the next, and settings that ask for
 // anything but a period and a digit count give none.
 std::optional<TotpConfig> totpConfig(const model::Entry& entry);
@@ -84,7 +87,8 @@ void setTotp(model::Entry& entry, const TotpConfig& config);
 // Removes every field of the conventions.
 void clearTotp(model::Entry& entry);
 
-// RFC 4226, zero-padded; empty for an empty key or digits outside 1-9.
+// RFC 4226, zero-padded; empty for an empty key, one longer than
+// kTotpMaxSecretBytes, digits outside 1-9, or any failure of the library.
 std::string hotpCode(std::string_view secret, TotpConfig::Algorithm algorithm, int digits, uint64_t counter);
 // Empty when the configuration is unusable.
 std::string totpCode(const TotpConfig& config, model::Time now);

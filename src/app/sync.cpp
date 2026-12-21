@@ -8,8 +8,11 @@
 #include <botan/hash.h>
 #include <botan/hex.h>
 
+#include <cerrno>
+#include <fcntl.h>
 #include <filesystem>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 namespace passwords::app {
@@ -24,19 +27,24 @@ std::string fileDigest(const std::string& path)
     return Botan::hex_encode(hash->final(), false);
 }
 
-// A folder of the user's alone for one download; it goes with what is in
-// it when this goes.
+// A folder of the user's alone for one download or upload; it goes with
+// what is in it when this goes. Nullptr unless `parent` is a directory of
+// this user's, not a link, that only this user may enter.
 class DownloadFolder
 {
 public:
-    static std::unique_ptr<DownloadFolder> make(const std::string& parent)
+    static std::unique_ptr<DownloadFolder> make(const std::string& parent, const char* prefix = "download")
     {
         if (parent.empty())
             return nullptr;
         std::error_code error;
         std::filesystem::create_directories(parent, error);
-        ::chmod(parent.c_str(), 0700);
-        std::string pattern = parent + "/download-XXXXXX";
+        struct stat status{};
+        if (::lstat(parent.c_str(), &status) != 0 || !S_ISDIR(status.st_mode) || status.st_uid != ::getuid())
+            return nullptr;
+        if ((status.st_mode & 077) != 0 && ::chmod(parent.c_str(), 0700) != 0)
+            return nullptr;
+        std::string pattern = parent + "/" + prefix + "-XXXXXX";
         if (!::mkdtemp(pattern.data()))
             return nullptr;
         return std::unique_ptr<DownloadFolder>(new DownloadFolder(std::move(pattern)));
@@ -58,6 +66,48 @@ private:
 
     std::string m_path;
 };
+
+namespace {
+
+struct Snapshot
+{
+    std::string path;
+    std::string digest;
+};
+
+// A 0600 copy of the file at `path` as `copy`, made only of bytes that were
+// the whole file: a file that changed while it was read is read again.
+Snapshot takeSnapshot(const std::string& path, const std::string& copy)
+{
+    static constexpr int kAttempts = 3;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        const vault::FileRead file = vault::readFile(path);
+        if (!file)
+            return {};
+        if (!vault::statMatches(path, file.identity))
+            continue;
+        const int fd = ::open(copy.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0)
+            return {};
+        size_t done = 0;
+        while (done < file.bytes.size()) {
+            const ssize_t count = ::write(fd, file.bytes.data() + done, file.bytes.size() - done);
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count <= 0)
+                break;
+            done += size_t(count);
+        }
+        const bool written = done == file.bytes.size() && ::fsync(fd) == 0;
+        ::close(fd);
+        if (!written)
+            return {};
+        return {copy, Botan::hex_encode(file.identity.sha256.data(), file.identity.sha256.size(), false)};
+    }
+    return {};
+}
+
+} // namespace
 
 struct Syncer::Run
 {
@@ -152,6 +202,8 @@ Syncer::~Syncer()
 {
     if (m_run)
         m_run->cancel->store(true);
+    if (m_uploadCancel)
+        m_uploadCancel->store(true);
     m_job.cancel();
 }
 
@@ -163,6 +215,8 @@ bool Syncer::unlocked() const
 void Syncer::stop()
 {
     m_stopped = true;
+    if (m_uploadCancel)
+        m_uploadCancel->store(true);
     abandon();
 }
 
@@ -323,6 +377,10 @@ void Syncer::merge()
         return;
     const bool started = m_session.mergeCopy(m_run->copy, [this](const CopyMerge& merge) {
         m_run->folder.reset();
+        if (merge.otherDatabase) {
+            finish(syncError(SyncError::Kind::OtherDatabase));
+            return;
+        }
         if (merge.error) {
             SyncError error = syncError(SyncError::Kind::Unreadable);
             error.unlockError = merge.error;
@@ -398,12 +456,25 @@ void Syncer::upload()
     if (!m_run)
         return;
     const SplitCommand command = splitCommand(m_run->settings.uploadCommand);
+    const std::string name = std::filesystem::path(m_run->path).filename().string();
     m_job = m_environment.pool->run(
         [runner = m_environment.runner, words = command.words, timeout = timeoutOf(m_run->settings),
-         cancel = m_run->cancel, path = m_run->path]() {
+         cancel = m_run->cancel, path = m_run->path, directory = m_environment.directory, name]() {
             Uploaded uploaded;
-            uploaded.digest = fileDigest(path);
-            uploaded.outcome = runner->run(withFile(words, path), timeout, cancel);
+            // The command gets a private copy, so that a save or a lock
+            // meanwhile can neither tear nor stop what it sends.
+            const std::unique_ptr<DownloadFolder> folder = DownloadFolder::make(directory, "upload");
+            const std::string copy = folder ? folder->path() + "/" + (name.empty() ? std::string("database") : name)
+                                            : std::string();
+            const Snapshot snapshot = folder ? takeSnapshot(path, copy) : Snapshot{};
+            if (snapshot.path.empty()) {
+                uploaded.outcome.kind = CommandOutcome::Kind::NotStarted;
+                uploaded.outcome.detail = folder ? "the database file could not be copied for the upload"
+                                                 : "no private folder could be made for the upload";
+                return uploaded;
+            }
+            uploaded.digest = snapshot.digest;
+            uploaded.outcome = runner->run(withFile(words, snapshot.path), timeout, cancel);
             return uploaded;
         },
         [this](Uploaded uploaded) {
@@ -461,7 +532,12 @@ void Syncer::abandon()
     m_followUpManual = false;
     if (!m_run)
         return;
-    m_run->cancel->store(true);
+    // An upload sends a private copy of encrypted bytes: it runs on to its
+    // end, or its time limit, unless the application quits.
+    if (m_phase != SyncPhase::Uploading || m_stopped)
+        m_run->cancel->store(true);
+    else
+        m_uploadCancel = m_run->cancel;
     m_job.cancel();
     m_run.reset();
     setPhase(SyncPhase::Idle);

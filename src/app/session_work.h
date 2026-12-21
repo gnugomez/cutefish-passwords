@@ -6,6 +6,7 @@
 #include "hardware/keys.h"
 #include "kdbx/kdbx.h"
 #include "model/model.h"
+#include "vault/merge.h"
 #include "vault/storage.h"
 
 #include <memory>
@@ -27,7 +28,8 @@ struct Credentials
     Credentials() = default;
     Credentials(std::optional<std::string> password, std::string keyFilePath);
     Credentials(Credentials&&) = default;
-    Credentials& operator=(Credentials&&) = default;
+    // Wipes the password it held before taking the other's.
+    Credentials& operator=(Credentials&& other) noexcept;
     ~Credentials();
 
     // Nullopt for a key file alone; an empty password counts as given.
@@ -49,7 +51,8 @@ struct KeyChange
 {
     KeyChange() = default;
     KeyChange(KeyChange&&) = default;
-    KeyChange& operator=(KeyChange&&) = default;
+    // Wipes the password it held before taking the other's.
+    KeyChange& operator=(KeyChange&& other) noexcept;
     ~KeyChange();
 
     bool replacesPassword = false;
@@ -58,6 +61,9 @@ struct KeyChange
     bool replacesKeyFile = false;
     // The new key file; empty for none.
     std::string keyFilePath;
+    // The key derivation takes the parameters a new database gets
+    // (SessionEnvironment::newKdfParameters) in place of the current ones.
+    bool replacesKdf = false;
 };
 
 enum class UnlockError {
@@ -131,6 +137,12 @@ struct Keys
     // The slot whose answer joins the composite key, and the serial number
     // of the key that last gave one; nullopt without a hardware key.
     std::optional<hardware::KeySlot> hardware;
+    // The key with that serial number has shown it holds the secret: its
+    // answer opened the file or made these keys, and no key came or went
+    // since. Otherwise a key is trusted for a new seed only once its answer
+    // to the current seed derives these keys again: another key may carry
+    // the same serial number.
+    bool verified = false;
 };
 
 // What stopped work that needed the hardware key; nullopt when nothing did.
@@ -143,11 +155,24 @@ kdbx::Result<kdbx::TransformedKey> deriveFor(const Keys& keys, const kdbx::KdfPa
                                              const KeyAccess* access, KeyFailure& failure,
                                              uint32_t* serial = nullptr);
 
+// The most a copy of the open database (a conflict copy, a sync download,
+// the file rewritten by another program) may ask of the key derivation,
+// against `open`, the open database's: at most 4 times its Argon2 memory
+// and 8 times its work (memory times passes, or AES-KDF rounds), and never
+// above kMaxCopyArgon2Memory, kMaxCopyArgon2Work or kMaxCopyAesKdfRounds.
+// Opening a file by hand keeps the reader's own, wider limits: the user
+// waits for that one and can stop it.
+inline constexpr uint64_t kMaxCopyArgon2Memory = 1ull << 30;
+inline constexpr uint64_t kMaxCopyArgon2Work = 1ull << 35;
+inline constexpr uint64_t kMaxCopyAesKdfRounds = 1ull << 28;
+bool copyKdfAllowed(const kdbx::KdfParameters& copy, const kdbx::KdfParameters& open);
+
 // Decrypts with the transformed key while the file's KDF parameters are
 // those it was derived with; otherwise derives again from the composite
 // key first, which is slow and, with a hardware key, asks it for the new
-// seed's answer through `access`. When the key does not answer, the result
-// has no value and `failure` says why.
+// seed's answer through `access`. Parameters copyKdfAllowed() refuses are
+// UnsupportedKdf, before any derivation. When the key does not answer, the
+// result has no value and `failure` says why.
 kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, const KeyAccess* access = nullptr,
                                       KeyFailure* failure = nullptr);
 
@@ -326,6 +351,8 @@ struct SaveOutcome
     std::string detail;
     // Where a final save put what the file could not take.
     std::string conflictCopy;
+    // vault::SaveResult::keptCopy of a write in place that could not be undone.
+    std::string keptCopy;
     // A final save that could write neither: the snapshot, encrypted and
     // verified, for a later attempt. Holds no plain text.
     std::string unwritten;
@@ -339,6 +366,9 @@ struct SaveOutcome
     // still writing it. Nothing was written; try again a little later.
     bool notReady = false;
 };
+
+// Why vault::merge() refused, for a log, in English.
+std::string refusalText(vault::MergeRefusal refusal);
 
 // Bytes that fail to open for a reason a file still being written gives:
 // cut short, or not a database yet.

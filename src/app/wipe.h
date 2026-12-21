@@ -16,12 +16,14 @@
 // the old buffer went back to the allocator unwiped; so did the buffers of
 // the XML parser, the toolkit's text views and the clipboard. Pages may
 // have been swapped out or written into a core dump. Attachment bytes are
-// shared and immutable, and are only freed. This shortens how long the
+// shared and immutable: those read from a file scrub themselves when their
+// last holder lets go (kdbx::sharedScrubbed); others are only freed. This
+// shortens how long the
 // database's own strings stay readable in this process; it is no
 // guarantee that no copy remains.
 namespace passwords::app {
 
-// Scrubs the characters held, then empties the string.
+// Scrubs the string's whole buffer, then empties it.
 void wipe(std::string& text);
 void wipe(model::Entry& entry);
 void wipe(model::Group& group);

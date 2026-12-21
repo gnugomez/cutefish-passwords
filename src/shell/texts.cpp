@@ -89,6 +89,16 @@ std::string saveFailureText(vault::StorageError error)
 
 std::string saveFailureText(const app::SaveFailure& failure)
 {
+    if (failure.error == vault::StorageError::NotRestored) {
+        if (failure.keptCopy.empty())
+            return tr("Changes can’t be saved, and the database file may be damaged. Your changes are kept while "
+                      "the database stays unlocked.");
+        return format(tr("Changes can’t be saved, and the database file may be damaged. Its previous version is "
+                         "kept at {path}."),
+                      {{"path", failure.keptCopy}});
+    }
+    if (failure.error == vault::StorageError::TooLarge)
+        return tr("Changes can’t be saved: the database would be too large to open again.");
     if (!failure.keyFailure)
         return saveFailureText(failure.error);
     switch (*failure.keyFailure) {
@@ -121,6 +131,9 @@ std::string syncErrorText(const app::SyncError& error)
             return tr("The downloaded copy doesn’t open with this database’s password and key. Nothing was "
                       "uploaded.");
         return tr("The downloaded file isn’t a database this app can open. Nothing was uploaded.");
+    case app::SyncError::Kind::OtherDatabase:
+        return tr("The downloaded copy is another database, though it opens with this one’s password. Nothing was "
+                  "merged or uploaded.");
     case app::SyncError::Kind::NotSaved:
         return format(tr("{reason} Nothing was uploaded."), {{"reason", saveFailureText(error.saveFailure)}});
     case app::SyncError::Kind::Command:
@@ -172,12 +185,24 @@ std::string keyChangeFailureText(const app::KeyChangeResult& result)
 {
     if (result.keyError)
         return unlockErrorText(*result.keyError, app::isHardwareKeyError(*result.keyError));
+    if (!result.previousKeyHolds) {
+        if (result.saveFailure)
+            return format(tr("{reason} The database may open only with the new protection now."),
+                          {{"reason", saveFailureText(*result.saveFailure)}});
+        return tr("The database locked while the change was saved. It may open only with the new protection now.");
+    }
     if (result.saveFailure)
         return format(tr("{reason} The database still opens as before."),
                       {{"reason", saveFailureText(*result.saveFailure)}});
     if (result.locked)
         return tr("The database locked before the change was saved. It still opens as before.");
     return tr("The change couldn’t be made. The database still opens as before.");
+}
+
+std::string keptKeyFileText(const app::KeyChangeResult& result, const std::string& keyFile)
+{
+    return format(tr("{reason} Keep the new key file “{path}”: the database may need it."),
+                  {{"reason", keyChangeFailureText(result)}, {"path", keyFile}});
 }
 
 std::string touchKeyText()

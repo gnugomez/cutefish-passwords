@@ -156,10 +156,17 @@ key, the browsers paired with it, and importing and saving a copy.
 
 Change Password asks for the current password and the new one twice. A key
 file can be added (an existing file, or a new one Passwords makes),
-replaced or removed. Each change is saved at once, and is kept only if the
-save succeeds; otherwise the database still opens as before. Keep a copy
-of a key file apart from the database: without it the database can't be
-opened.
+replaced or removed; that asks for no password. Each change is saved at
+once, and is kept only if the save succeeds; otherwise the database still
+opens as before, or, when that is not certain (the database locked while
+the change was being written and the last save failed), the message says
+so and a new key file is kept. Keep a copy of a key file apart from the
+database: without it the database can't be opened.
+
+New databases derive their key with Argon2id at 64 MiB, timed for about
+three quarters of a second on this computer. Security says when a
+database's key derivation is weak, with Strengthen to give it those
+settings, or heavier than some phones can open.
 
 Unlock with System Password (Settings > General > Locking, off by
 default) keeps the database's key while it is locked, so that Unlock asks

@@ -29,7 +29,8 @@ FileKeys deriveFileKeys(std::string_view masterSeed, const std::array<uint8_t, 3
 std::array<uint8_t, 32> headerHmac(const FileKeys& keys, std::string_view header);
 
 // Joins the blocks that follow the header after checking every block's
-// HMAC. Throws a FormatError (Corrupted).
+// HMAC. Throws a FormatError (Corrupted), also for bytes after the last
+// (empty) block.
 std::string readBlocks(std::string_view data, const FileKeys& keys);
 std::string writeBlocks(std::string_view payload, const FileKeys& keys);
 

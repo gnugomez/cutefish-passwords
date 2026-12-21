@@ -219,8 +219,9 @@ TEST(MergeRewriteTest, DatabaseCustomDataAloneIsNoChangeButConverges)
     // What another program writes anew on each save: the time and padding.
     remote.meta.customData.push_back({"_LAST_MODIFIED", "Sun Dec 20 17:04:22 2026 GMT", 3000});
     remote.meta.customData.push_back({"PADDING", "0123456789abcdef", 3000});
+    // New items are a change, saved once.
     model::Database merged = local;
-    EXPECT_FALSE(merge(merged, remote).changed);
+    EXPECT_TRUE(merge(merged, remote).changed);
     EXPECT_EQ(merged.meta.customData.size(), local.meta.customData.size() + 2);
 
     // Its next save writes new values: the later ones are taken, quietly.

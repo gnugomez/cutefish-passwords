@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 
 namespace passwords::kdbx {
@@ -33,11 +34,6 @@ static std::array<uint8_t, 32> sha256(std::string_view bytes)
     return digest;
 }
 
-static void scrub(std::string& bytes)
-{
-    Botan::secure_scrub_memory(bytes.data(), bytes.size());
-    bytes.clear();
-}
 
 static std::optional<std::array<uint8_t, 32>> toKey(std::string& bytes)
 {
@@ -66,7 +62,7 @@ static XmlKeyFile readXmlKeyFile(std::string_view bytes, std::array<uint8_t, 32>
     XmlNode root;
     try {
         root = parseXml(bytes, nullptr);
-    } catch (const FormatError&) {
+    } catch (const std::exception&) {
         return XmlKeyFile::NotXml;
     }
     if (root.name != "KeyFile")
@@ -286,6 +282,43 @@ KdfParameters KdfParameters::createDefault()
     parameters.seed.resize(SeedLength);
     Botan::system_rng().randomize(reinterpret_cast<uint8_t*>(parameters.seed.data()), parameters.seed.size());
     return parameters;
+}
+
+KdfParameters KdfParameters::createCalibrated()
+{
+    static constexpr double kTargetSeconds = 0.75;
+    static constexpr uint64_t kMinPasses = 8;
+    static constexpr uint64_t kMaxPasses = 1000;
+    static const uint64_t passes = [] {
+        KdfParameters probe = createDefault();
+        probe.iterations = 2;
+        CompositeKey key;
+        key.setPassword("calibration");
+        const auto start = std::chrono::steady_clock::now();
+        Result<TransformedKey> derived = deriveKey(key, probe);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (!derived || seconds <= 0)
+            return KdfParameters().iterations;
+        derived.value->clear();
+        const double perPass = seconds / double(probe.iterations);
+        return std::clamp(uint64_t(kTargetSeconds / perPass), kMinPasses, kMaxPasses);
+    }();
+    KdfParameters parameters = createDefault();
+    parameters.iterations = passes;
+    return parameters;
+}
+
+KdfStrength kdfStrength(const KdfParameters& parameters)
+{
+    if (parameters.type == KdfType::AesKdf)
+        return parameters.iterations < kMinRecommendedAesKdfRounds ? KdfStrength::Weak : KdfStrength::Fine;
+    if (parameters.memoryBytes > kRecommendedMaxArgon2Memory)
+        return KdfStrength::Heavy;
+    // The reader caps memory and passes, so the product does not overflow.
+    if (parameters.memoryBytes < kMinRecommendedArgon2Memory
+        || parameters.memoryBytes * parameters.iterations < kMinRecommendedArgon2Work)
+        return KdfStrength::Weak;
+    return KdfStrength::Fine;
 }
 
 KdfParameters KdfParameters::withNewSeed() const

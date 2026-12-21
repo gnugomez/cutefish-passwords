@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace passwords::shell {
@@ -47,11 +48,32 @@ static bool writeAll(int fd, std::string_view text)
     return true;
 }
 
+// Whether a name is taken, by anything: a link counts as itself.
+static bool taken(const std::filesystem::path& path)
+{
+    struct stat status{};
+    return ::lstat(path.c_str(), &status) == 0 || errno != ENOENT;
+}
+
+// A regular file that this name alone leads to.
+static bool soleName(const std::string& path)
+{
+    struct stat status{};
+    return ::lstat(path.c_str(), &status) == 0 && S_ISREG(status.st_mode) && status.st_nlink == 1;
+}
+
+bool deleteFile(const std::string& path)
+{
+    return soleName(path) && ::unlink(path.c_str()) == 0 && !taken(path);
+}
+
 bool moveToTrash(const std::string& path, const std::string& trash, std::time_t now)
 {
     namespace fs = std::filesystem;
     std::error_code error;
-    if (trash.empty() || !fs::is_regular_file(path, error))
+    // The rename moves the name: a link would leave the file it leads to,
+    // and another hard link the same bytes, where they are.
+    if (trash.empty() || !soleName(path))
         return false;
     const fs::path files = fs::path(trash) / "files";
     const fs::path info = fs::path(trash) / "info";
@@ -84,10 +106,11 @@ bool moveToTrash(const std::string& path, const std::string& trash, std::time_t 
         const bool written = writeAll(fd, content);
         ::close(fd);
         const fs::path target = files / name;
-        if (written && !fs::exists(target, error) && ::rename(original.c_str(), target.c_str()) == 0)
-            return true;
+        if (written && !taken(target)
+            && ::renameat2(AT_FDCWD, original.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) == 0)
+            return !taken(original);
         ::unlink(infoFile.c_str());
-        if (!written || !fs::exists(target, error))
+        if (!written || !taken(target))
             return false;
     }
     return false;
