@@ -45,8 +45,14 @@ TEST(AccessListTest, KeysRoundTripWithEscapedPaths)
     EXPECT_EQ(programFromKey(programKey(kNotes)), kNotes);
     const Program terminal{Program::Kind::Terminal, "/usr/bin/terminal", "/usr/bin/helper"};
     EXPECT_EQ(programFromKey(programKey(terminal)), terminal);
+    // A unit is the user's own processes' choice: never remembered, and
+    // a line written for one before reads as nothing.
     const Program service{Program::Kind::Service, "sync.service", "/usr/bin/helper"};
-    EXPECT_EQ(programFromKey(programKey(service)), service);
+    EXPECT_EQ(programKey(service), "");
+    EXPECT_EQ(programFromKey("service\tsync.service\t/usr/bin/helper").kind, Program::Kind::Unknown);
+    const Program sandboxed{Program::Kind::Sandboxed, "org.example.Notes", ""};
+    EXPECT_EQ(programKey(sandboxed), "sandbox\torg.example.Notes");
+    EXPECT_EQ(programFromKey(programKey(sandboxed)), sandboxed);
 
     EXPECT_EQ(programKey(Program{}), "");
     EXPECT_EQ(programKey(Program{Program::Kind::Unknown, "", "/usr/bin/helper"}), "");
@@ -110,13 +116,69 @@ TEST(AccessListTest, AddAndRemove)
     EXPECT_FALSE(*empty);
 }
 
+TEST(AccessListTest, AProgramAllowedToReadIsNotAllowedToChange)
+{
+    model::Entry entry;
+    const auto reading = accessWith(entry, kEditor, AccessKind::Read);
+    ASSERT_TRUE(reading && *reading);
+    EXPECT_EQ(**reading, "1\nexe\t/usr/bin/editor\t\tread");
+    setList(entry, *reading);
+    EXPECT_TRUE(isAllowed(entry, kEditor, AccessKind::Read));
+    EXPECT_FALSE(isAllowed(entry, kEditor, AccessKind::Change));
+    EXPECT_EQ(accessListOf(entry).programs, std::vector<Program>{kEditor});
+    EXPECT_EQ(accessListOf(entry).readOnly, std::vector<Program>{kEditor});
+    EXPECT_FALSE(accessWith(entry, kEditor, AccessKind::Read));
+
+    // With a helper the three fields are full.
+    const auto helped = accessWith(entry, kMail, AccessKind::Read);
+    ASSERT_TRUE(helped && *helped);
+    setList(entry, *helped);
+    EXPECT_EQ(listOf(entry), "1\nexe\t/usr/bin/editor\t\tread\nexe\t/usr/bin/mail-reader\t/usr/bin/helper\tread");
+    EXPECT_FALSE(isAllowed(entry, kMail, AccessKind::Change));
+
+    // Allowed to change later: the line widens.
+    const auto changing = accessWith(entry, kEditor, AccessKind::Change);
+    ASSERT_TRUE(changing && *changing);
+    setList(entry, *changing);
+    EXPECT_TRUE(isAllowed(entry, kEditor, AccessKind::Change));
+    EXPECT_EQ(listOf(entry), "1\nexe\t/usr/bin/editor\nexe\t/usr/bin/mail-reader\t/usr/bin/helper\tread");
+    // Removing takes either kind of line.
+    const auto removed = accessWithout(entry, programKey(kMail));
+    ASSERT_TRUE(removed && *removed);
+    setList(entry, *removed);
+    EXPECT_FALSE(isAllowed(entry, kMail));
+}
+
+TEST(AccessListTest, AnOlderLineAllowsChangingAsBefore)
+{
+    model::Entry entry;
+    setList(entry, std::string("1\nexe\t/usr/bin/editor"));
+    EXPECT_TRUE(isAllowed(entry, kEditor, AccessKind::Change));
+    // Listed both ways: the wider; a line of a kind not known: left out.
+    setList(entry, std::string("1\nexe\t/usr/bin/editor\t\tread\nexe\t/usr/bin/editor\nexe\t/usr/bin/x\t\twrite"));
+    EXPECT_TRUE(isAllowed(entry, kEditor, AccessKind::Change));
+    EXPECT_EQ(accessListOf(entry).programs, std::vector<Program>{kEditor});
+}
+
+TEST(AccessListTest, NothingIsRememberedForAServiceOrAnUnknownProgram)
+{
+    model::Entry entry;
+    const Program service{Program::Kind::Service, "backup.service", "/usr/bin/helper"};
+    EXPECT_FALSE(accessWith(entry, service));
+    setList(entry, std::string("1\nservice\tbackup.service\t/usr/bin/helper"));
+    EXPECT_FALSE(isAllowed(entry, service));
+    EXPECT_TRUE(accessListOf(entry).programs.empty());
+}
+
 TEST(AccessListTest, APortalSecretIsItsAppsFromTheStart)
 {
     model::Entry entry;
     entry.setValue(protocol::PortalAppIdAttribute, "org.example.Notes");
     EXPECT_TRUE(isAllowed(entry, kNotes));
     EXPECT_FALSE(isAllowed(entry, Program{Program::Kind::App, "org.example.Other", ""}));
-    // Not an executable that happens to have that name.
+    // Not a sandboxed bus caller that says it is that app, nor an
+    // executable that happens to have that name.
+    EXPECT_FALSE(isAllowed(entry, Program{Program::Kind::Sandboxed, "org.example.Notes", ""}));
     EXPECT_FALSE(isAllowed(entry, Program{Program::Kind::Executable, "org.example.Notes", ""}));
 }
 

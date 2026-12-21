@@ -233,12 +233,12 @@ TEST_F(SessionStoreTest, LockStateChangesAndWriteState)
     EXPECT_FALSE(store.servedGroup());
 }
 
-TEST_F(SessionStoreTest, RenamesTheGroup)
+TEST_F(SessionStoreTest, FollowsTheGroupTheUserRenamed)
 {
     SessionStore& store = makeStore();
-    EXPECT_FALSE(store.setCollectionLabel("Before the group exists"));
     store.addEntry(titled("Token"));
-    EXPECT_TRUE(store.setCollectionLabel("Desktop secrets"));
+    ASSERT_TRUE(store.servedGroup());
+    ASSERT_TRUE(session->renameGroup(store.servedGroup()->uuid, "Desktop secrets"));
     EXPECT_EQ(store.collection().label, "Desktop secrets");
     // Found again by the setting, though no longer by name.
     EXPECT_EQ(servedTitles(), std::vector<std::string>{"/Token"});

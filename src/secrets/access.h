@@ -19,9 +19,15 @@
 //   exe<TAB>/usr/bin/program
 //   exe<TAB>/usr/bin/mail<TAB>/usr/bin/helper
 //   app<TAB>org.example.App
+//   exe<TAB>/usr/bin/viewer<TAB><TAB>read
 //
 // a version line, then one programKey() per line, sorted and unique, with
-// '%', tab and line breaks in a path as "%XX". A change of the list alone
+// '%', tab and line breaks in a path as "%XX". A line is the program's
+// key alone when the program may use, change and delete the item (every
+// line written before there were kinds of access means that), or its key's
+// three fields and "read" when it may only use the secret: a reader that
+// does not know that form leaves the line out, so it allows less, never
+// more. A change of the list alone
 // makes no history item but moves the entry's modification time, so a
 // merge takes the newer list whole: two devices that each added a program
 // end with the later one's list, never flapping, and a program removed on
@@ -35,26 +41,41 @@ namespace passwords::secrets {
 
 inline constexpr const char* AccessKey = "org.cutefish.Passwords.KeyringAccess";
 
+// What a program may do with an item without asking.
+enum class AccessKind {
+    // Use its secret.
+    Read,
+    // Use it, change it and delete the item.
+    Change,
+};
+
 struct AccessList
 {
     // False for a list of a version this does not know: nothing is added
     // to it or removed from it.
     bool readable = true;
+    // Every program listed.
     std::vector<Program> programs;
+    // Those of them that may only read.
+    std::vector<Program> readOnly;
 };
 
 AccessList accessListOf(const model::Entry& entry);
 // The custom data value for the list; nullopt for an empty one, whose item
-// goes.
-std::optional<std::string> encodeAccessList(const std::vector<Program>& programs);
+// goes. A program in both is only allowed to read.
+std::optional<std::string> encodeAccessList(const std::vector<Program>& programs,
+                                            const std::vector<Program>& readOnly = {});
 
-// Listed, or a sandboxed app whose id is the item's app_id: the desktop
-// portal's secret of that app belongs to it from the start.
-bool isAllowed(const model::Entry& entry, const Program& program);
+// Listed for that kind of access, or a sandboxed app whose id is the
+// item's app_id: the desktop portal's secret of that app belongs to it
+// from the start.
+bool isAllowed(const model::Entry& entry, const Program& program, AccessKind kind = AccessKind::Read);
 
-// The new value with the program added or removed; nullopt when nothing
-// changes (already there, not there, unknown program, unreadable list).
-std::optional<std::optional<std::string>> accessWith(const model::Entry& entry, const Program& program);
+// The new value with the program added (or allowed to change what it could
+// only read) or removed; nullopt when nothing changes (already allowed as
+// much, not there, unknown program, unreadable list).
+std::optional<std::optional<std::string>> accessWith(const model::Entry& entry, const Program& program,
+                                                     AccessKind kind = AccessKind::Change);
 std::optional<std::optional<std::string>> accessWithout(const model::Entry& entry, const std::string& key);
 
 } // namespace passwords::secrets

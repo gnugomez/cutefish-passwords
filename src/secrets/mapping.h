@@ -31,6 +31,13 @@
 // stays, as the other program does, so a field the user added survives.
 namespace passwords::secrets {
 
+// What a client may store, far above what programs keep in a keyring.
+inline constexpr size_t kMaxSecretSize = 1024 * 1024;
+inline constexpr size_t kMaxLabelSize = 64 * 1024;
+inline constexpr size_t kMaxAttributes = 64;
+inline constexpr size_t kMaxAttributeNameSize = 1024;
+inline constexpr size_t kMaxAttributeValueSize = 64 * 1024;
+
 struct SecretValue
 {
     std::string value;
@@ -60,7 +67,8 @@ struct ItemChange
 // Applies the change to the entry, or explains in English why it was
 // refused and leaves the entry as it was: a field reference in any value,
 // an attribute naming the password, a protected field, a one-time password
-// seed or the content type field, or an empty attribute name.
+// seed, a passkey field or the content type field, an empty attribute
+// name, or anything past the limits above.
 std::optional<std::string> applyChange(model::Entry& entry, const ItemChange& change);
 
 // The attribute names a client may not write (see applyChange).

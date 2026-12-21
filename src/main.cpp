@@ -48,6 +48,9 @@ static constexpr const char* kIcon = "cutefish-passwords";
 
 int main(int argc, char** argv)
 {
+    // A peer that closes its end (a sandboxed app's secret pipe, a client's
+    // socket) must fail that write, not end the application.
+    std::signal(SIGPIPE, SIG_IGN);
     // Not hardening::refuseTracing(): see there.
     hardening::disableCoreDumps();
 

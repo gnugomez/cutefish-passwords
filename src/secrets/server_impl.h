@@ -32,6 +32,8 @@ namespace passwords::secrets {
 
 namespace dbus = cutefish::base::dbus;
 
+class CallerIdentifier;
+
 struct Server::Impl
 {
     struct Client
@@ -41,6 +43,13 @@ struct Server::Impl
 
     struct Session
     {
+        Session() = default;
+        Session(Session&&) = default;
+        Session& operator=(Session&&) = default;
+        // The key is zeroed however the session ends: closed, its client
+        // gone, or the provider stopping.
+        ~Session();
+
         std::string owner;
         bool encrypted = false;
         crypto::Bytes key;
@@ -101,6 +110,8 @@ struct Server::Impl
         bool ready = false;
         Caller caller;
         dbus::PendingCall call;
+        // Until it is found or taken for unknown (identifyWait).
+        std::unique_ptr<app::Timer> timer;
         std::vector<std::function<void(const Caller&)>> waiting;
     };
 
@@ -165,6 +176,9 @@ struct Server::Impl
     uint64_t requestUnlock(const std::string& owner, std::function<void(bool)> done, std::string appId = {});
     void cancelWaiter(uint64_t id);
     void showUnlock();
+    // After a waiter went without an answer: when none is left, the card
+    // goes too.
+    void withdrawUnlockIfUnwanted();
     void unlockAnswered(bool unlocked);
     void resolveWaiters(bool unlocked);
     void lockStateChanged(bool unlocked);
@@ -221,10 +235,13 @@ struct Server::Impl
     std::optional<model::Uuid> replaceTarget(const std::optional<protocol::Attributes>& attributes, bool replace) const;
     // Creates or replaces an item now; the item's path, or an error. A new
     // item is the creator's: on its access list when it is known, else
-    // allowed to `owner` for a while.
+    // allowed to `owner` for a while. With `approved`, the user allowed
+    // replacing that item: nothing is written when the item that would be
+    // replaced now is another, or none.
     bool storeItem(const std::optional<std::string>& label,
                    const std::optional<protocol::Attributes>& attributes, const SecretValue& secret, bool replace,
-                   const std::string& owner, std::string& path, std::string& error);
+                   const std::string& owner, std::string& path, std::string& error,
+                   const std::optional<model::Uuid>& approved = std::nullopt);
     // CreateItem's work once unlocked: asks first when it replaces another
     // program's item, holding `held` (when given) at most accessWait.
     // `finish` gets the path, or an error name and text.
@@ -242,12 +259,18 @@ struct Server::Impl
     void emitCollectionProperties(const std::vector<std::string>& names);
 
     // server_access.cpp
+    // `then` once the caller is known, checked again first (recheck()).
     void withCaller(const std::string& owner, std::function<void(const Caller&)> then);
     const Caller* knownCaller(const std::string& owner) const;
+    // A known caller whose process no longer runs what it ran when it was
+    // found (secrets/caller.h) is an unknown program from then on.
+    void recheck(const std::string& owner);
     // The sender of the message being handled, for property handlers.
     std::string currentSender() const;
-    bool mayUse(const std::string& owner, const model::Uuid& uuid) const;
-    std::vector<model::Uuid> lacking(const std::string& owner, const std::vector<model::Uuid>& uuids) const;
+    // Whether the owner may do what `purpose` says with the item now.
+    bool mayUse(const std::string& owner, const model::Uuid& uuid, Purpose purpose = Purpose::Read) const;
+    std::vector<model::Uuid> lacking(const std::string& owner, const std::vector<model::Uuid>& uuids,
+                                     Purpose purpose = Purpose::Read) const;
     // Asks about the items the owner may not use; `done` once the user
     // answered, or the question went: it checks mayUse() again itself.
     void requestAccess(const std::string& owner, Purpose purpose, const std::vector<model::Uuid>& uuids,
@@ -296,7 +319,11 @@ struct Server::Impl
     std::vector<Waiter> waiters;
     uint64_t nextWaiter = 1;
     PromptHandle unlockPrompt;
-    dbus::PendingCall identifying;
+    // Each showUnlock() is a round; an answer about an earlier round's
+    // caller is not used.
+    uint64_t unlockRound = 0;
+    // The round whose card is up.
+    uint64_t shownRound = 0;
     bool asking = false;
     bool quiet = false;
     std::unique_ptr<app::Timer> quietTimer;
@@ -304,14 +331,22 @@ struct Server::Impl
     std::vector<WaitingCall> waiting;
     uint64_t nextWaiting = 1;
 
+    // The default `identify`'s.
+    std::unique_ptr<CallerIdentifier> identifier;
     std::map<std::string, Identity> identities;
     std::deque<AccessAsk> accessAsks;
     uint64_t nextAccessAsk = 1;
     PromptHandle accessPrompt;
     std::vector<AccessWait> accessWaits;
     uint64_t nextAccessWait = 1;
-    // Allow Once, by connection and item; Deny, by program and item.
-    std::map<std::pair<std::string, model::Uuid>, Clock::time_point> grants;
+    // Allow Once, by connection and item, until when and for what (a
+    // change allows reading too); Deny, by program and item.
+    struct Grant
+    {
+        Clock::time_point until;
+        Purpose purpose = Purpose::Read;
+    };
+    std::map<std::pair<std::string, model::Uuid>, Grant> grants;
     std::map<std::pair<std::string, model::Uuid>, Clock::time_point> denials;
 
     std::unique_ptr<dbus::Object> portalObject;

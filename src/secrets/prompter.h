@@ -6,6 +6,7 @@
 #include "model/model.h"
 #include "secrets/program.h"
 
+#include "base/dbus_types.h"
 #include "base/signal.h"
 
 #include <cstdint>
@@ -43,6 +44,10 @@ struct Caller
     // Who the call is for: the executable itself, or the program behind a
     // shell, interpreter or helper (secrets/program.h).
     Program program;
+    // For telling later whether the process still runs what was found
+    // (secrets/caller.h): its descriptor while pinned, and its start time.
+    cutefish::base::dbus::UnixFd processFd;
+    uint64_t startTime = 0;
 };
 
 struct UnlockRequest

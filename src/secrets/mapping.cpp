@@ -107,6 +107,10 @@ bool isReportedOnly(std::string_view key)
 
 bool isHiddenField(std::string_view name)
 {
+    for (const std::string_view prefix : compat::PasskeyFieldPrefixes) {
+        if (name.starts_with(prefix))
+            return true;
+    }
     return name == model::fields::Otp || name == "TOTP Seed" || name == "TOTP Settings"
         || name.starts_with("TimeOtp-") || name.starts_with("HmacOtp-") || name == compat::ContentTypeField;
 }
@@ -187,10 +191,18 @@ bool matches(const protocol::Attributes& reported, const protocol::Attributes& q
 
 std::optional<std::string> applyChange(model::Entry& entry, const ItemChange& change)
 {
+    if (change.label && change.label->size() > kMaxLabelSize)
+        return std::string("The label is too long");
+    if (change.attributes && change.attributes->size() > kMaxAttributes)
+        return std::string("Too many attributes");
+    if (change.secret && (change.secret->value.size() > kMaxSecretSize || change.secret->contentType.size() > kMaxLabelSize))
+        return std::string("The secret is too large");
     if (change.label && hasReference(*change.label))
         return std::string("A label may not hold a field reference");
     if (change.attributes) {
         for (const auto& [key, value] : *change.attributes) {
+            if (key.size() > kMaxAttributeNameSize || value.size() > kMaxAttributeValueSize)
+                return std::string("An attribute is too long");
             if (isReportedOnly(key))
                 continue;
             if (key.empty())

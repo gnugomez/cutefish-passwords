@@ -6,6 +6,7 @@
 #include "app/wipe.h"
 
 #include <algorithm>
+#include <botan/mem_ops.h>
 
 namespace passwords::secrets {
 
@@ -19,6 +20,11 @@ bool isServedAlias(const std::string& name)
 }
 
 } // namespace
+
+Server::Impl::Session::~Session()
+{
+    Botan::secure_scrub_memory(key.data(), key.size());
+}
 
 bool Server::Impl::publishService()
 {
@@ -158,11 +164,7 @@ void Server::Impl::openSession(dbus::MethodCall& call)
 
 void Server::Impl::closeSession(const std::string& path)
 {
-    const auto found = sessions.find(path);
-    if (found == sessions.end())
-        return;
-    std::fill(found->second.key.begin(), found->second.key.end(), 0);
-    sessions.erase(found);
+    sessions.erase(path);
 }
 
 bool Server::Impl::decodeSecret(const std::string& sender, const protocol::Secret& secret, SecretValue& out,
@@ -173,6 +175,12 @@ bool Server::Impl::decodeSecret(const std::string& sender, const protocol::Secre
     if (found == sessions.end() || found->second.owner != sender) {
         errorName = protocol::errors::NoSession;
         errorText = "No such session";
+        return false;
+    }
+    // Checked before anything is decrypted; the padding adds a block at most.
+    if (value.size() > kMaxSecretSize + crypto::kIvSize || contentType.size() > kMaxLabelSize) {
+        errorName = protocol::errors::InvalidArgs;
+        errorText = "The secret is too large";
         return false;
     }
     out.contentType = contentType;

@@ -21,6 +21,7 @@ class EventLoop;
 }
 
 namespace passwords::secrets {
+class CallerIdentifier;
 class Prompter;
 class Server;
 class SessionStore;
@@ -152,7 +153,7 @@ private:
     cutefish::base::dbus::NameWatch m_watch;
     std::string m_owner;
     bool m_shutDown = false;
-    cutefish::base::dbus::PendingCall m_identifying;
+    std::unique_ptr<secrets::CallerIdentifier> m_identifying;
     cutefish::base::dbus::PendingCall m_unitCall;
     cutefish::base::dbus::PendingCall m_reload;
     std::vector<cutefish::base::Subscription> m_importSubscriptions;

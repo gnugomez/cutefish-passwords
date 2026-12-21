@@ -62,12 +62,14 @@ private:
 };
 
 // The name the card shows for a caller: the sandboxed app's id when the
-// desktop portal gave one, else its executable's file name; "" unknown.
+// desktop portal gave one, or its sandbox did (unverified), else its
+// executable's file name; "" unknown. Made fit to show (shownText()).
 std::string askerName(const secrets::UnlockRequest& request);
 
 // How a program is named to the user: its name, prominent, and the small
 // lines under it (the full path, what it ran). A program can pick its own
-// file name; the path tells more. "An app" when unknown.
+// file name; the path tells more. "An app" when unknown. Every part is
+// made fit to show (shownText()).
 struct ProgramName
 {
     std::string name;

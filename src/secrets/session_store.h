@@ -53,7 +53,6 @@ public:
     bool updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified) override;
     bool removeEntry(const model::Uuid& uuid) override;
     bool setEntryCustomData(const model::Uuid& uuid, const std::string& key, std::optional<std::string> value) override;
-    bool setCollectionLabel(const std::string& label) override;
     void lock() override;
     WriteState writeState() const override;
     void retryWrite() override;

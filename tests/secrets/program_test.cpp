@@ -148,7 +148,7 @@ TEST_F(ProgramTest, AnInterpreterIsItsScriptOrWhoRanIt)
     const std::string script = directory + "/tool.py";
     { std::ofstream(script) << "print('x')\n"; }
 
-    ProcessInfo& byPath = tree.add(400, 300, 300, "/usr/bin/python3.12", {"python3", "-u", script});
+    ProcessInfo& byPath = tree.add(400, 300, 300, "/usr/bin/python3.12", {"python3", script});
     byPath.workingDirectory = "/";
     EXPECT_EQ(tree.identify(400), (Program{Program::Kind::Script, script, "/usr/bin/python3.12"}));
     ProcessInfo& relative = tree.add(401, 300, 300, "/usr/bin/python3.12", {"python3", "tool.py"});
@@ -162,6 +162,17 @@ TEST_F(ProgramTest, AnInterpreterIsItsScriptOrWhoRanIt)
     // A script that runs the helper.
     tree.add(404, 400, 300, kHelper);
     EXPECT_EQ(tree.identify(404), (Program{Program::Kind::Script, script, kHelper}));
+
+    // An option before the script can make the interpreter run other code
+    // than that file: unknown, never "the next file", never its parent.
+    ProcessInfo& optioned = tree.add(405, 402, 300, "/usr/bin/python3.12", {"python3", "-u", script});
+    optioned.workingDirectory = "/";
+    EXPECT_EQ(tree.identify(405), (Program{Program::Kind::Unknown, {}, "/usr/bin/python3.12"}));
+    ProcessInfo& included = tree.add(406, 402, 300, "/usr/bin/perl", {"perl", "-I", script, "-e", "1"});
+    included.workingDirectory = "/";
+    EXPECT_EQ(tree.identify(406).kind, Program::Kind::Unknown);
+    tree.add(407, 405, 300, kHelper);
+    EXPECT_EQ(tree.identify(407), (Program{Program::Kind::Unknown, {}, kHelper}));
     std::filesystem::remove_all(directory);
 }
 
@@ -181,6 +192,61 @@ TEST_F(ProgramTest, ShellsComeFromTheShellsFile)
     std::filesystem::remove_all(directory);
 }
 
+TEST_F(ProgramTest, ASandboxedProcessIsItsAppUnverified)
+{
+    desktop();
+    // The app itself, or the bus proxy started for it: the same file says.
+    ProcessInfo& app = tree.add(400, 300, 300, "/usr/bin/xdg-dbus-proxy");
+    app.sandboxed = true;
+    app.appId = "org.example.Notes";
+    EXPECT_EQ(tree.identify(400), (Program{Program::Kind::Sandboxed, "org.example.Notes", ""}));
+    EXPECT_NE(programKey(tree.identify(400)), programKey(Program{Program::Kind::App, "org.example.Notes", ""}));
+    // A sandbox that names no app: unknown, never one shared program.
+    ProcessInfo& nameless = tree.add(401, 300, 300, "/app/bin/notes");
+    nameless.sandboxed = true;
+    EXPECT_EQ(tree.identify(401), (Program{Program::Kind::Unknown, {}, "/app/bin/notes"}));
+    // A helper whose parent is in a sandbox: nothing is taken from there.
+    tree.add(402, 400, 300, kHelper);
+    EXPECT_EQ(tree.identify(402).kind, Program::Kind::Unknown);
+}
+
+TEST_F(ProgramTest, ARuntimeThatRunsAnyAppIsUnknown)
+{
+    desktop();
+    for (const std::string runtime : {"/usr/bin/java", "/usr/lib/electron/electron", "/usr/bin/wine64",
+                                      "/usr/bin/bwrap", "/usr/bin/xdg-dbus-proxy"}) {
+        tree.add(400, 300, 300, runtime, {runtime, "/home/sam/app"});
+        EXPECT_EQ(tree.identify(400), (Program{Program::Kind::Unknown, {}, runtime})) << runtime;
+        tree.add(401, 400, 300, kHelper);
+        EXPECT_EQ(tree.identify(401), (Program{Program::Kind::Unknown, {}, kHelper})) << runtime;
+    }
+}
+
+TEST_F(ProgramTest, AnExecutableThatIsNotTheFileAtItsPathIsUnknown)
+{
+    desktop();
+    // In another mount namespace, or no longer the file at that path.
+    ProcessInfo& moved = tree.add(400, 300, 300, kMail);
+    moved.verified = false;
+    EXPECT_EQ(tree.identify(400).kind, Program::Kind::Unknown);
+    tree.add(401, 400, 300, kHelper);
+    EXPECT_EQ(tree.identify(401), (Program{Program::Kind::Unknown, {}, kHelper}));
+    ProcessInfo& helper = tree.add(402, 300, 300, kHelper);
+    helper.verified = false;
+    EXPECT_EQ(tree.identify(402), (Program{Program::Kind::Unknown, {}, kHelper}));
+}
+
+TEST_F(ProgramTest, AServiceIsShownButNeverRemembered)
+{
+    tree.add(1, 0, 1, "/usr/lib/systemd/systemd");
+    tree.add(100, 1, 100, kManager);
+    tree.add(400, 100, 400, kHelper).unit = "backup.service";
+    const Program service = tree.identify(400);
+    EXPECT_EQ(service, (Program{Program::Kind::Service, "backup.service", kHelper}));
+    // Any program of the user can start a unit of that name.
+    EXPECT_EQ(programKey(service), "");
+}
+
 TEST_F(ProgramTest, NoExecutableIsUnknown)
 {
     ProcessInfo nothing;
@@ -195,6 +261,12 @@ TEST(SystemProcessesTest, ReadsThisProcessAndItsParent)
     EXPECT_EQ(self->executable, std::filesystem::read_symlink("/proc/self/exe").string());
     EXPECT_EQ(self->parent, uint32_t(::getppid()));
     EXPECT_FALSE(self->arguments.empty());
+    EXPECT_GT(self->startTime, 0u);
+    EXPECT_EQ(processStartTime(uint32_t(::getpid())), self->startTime);
+    EXPECT_EQ(executableLink(uint32_t(::getpid())), self->executable);
+    // Its executable is the file at its path, in this mount namespace.
+    EXPECT_TRUE(self->verified);
+    EXPECT_FALSE(self->sandboxed);
     const std::optional<ProcessInfo> parent = systemProcesses()(self->parent, &*self);
     ASSERT_TRUE(parent);
     EXPECT_EQ(parent->pid, self->parent);

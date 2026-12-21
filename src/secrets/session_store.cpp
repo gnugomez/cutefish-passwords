@@ -193,16 +193,6 @@ bool SessionStore::setEntryCustomData(const model::Uuid& uuid, const std::string
     return entry(uuid) && m_session.setEntryCustomData(uuid, key, std::move(value));
 }
 
-bool SessionStore::setCollectionLabel(const std::string& label)
-{
-    const model::Group* group = servedGroup();
-    if (!group || label.empty())
-        return false;
-    if (group->name == label)
-        return true;
-    return m_session.renameGroup(group->uuid, label);
-}
-
 void SessionStore::lock()
 {
     m_session.lock();

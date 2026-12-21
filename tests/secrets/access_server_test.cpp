@@ -7,6 +7,7 @@
 #include "secrets/access.h"
 #include "secrets/server.h"
 
+#include "child_process.h"
 #include "support.h"
 
 #include <gtest/gtest.h>
@@ -57,6 +58,8 @@ protected:
             caller.busName = name;
             if (const auto found = programs.find(name); found != programs.end())
                 caller.program = found->second;
+            if (const auto found = callers.find(name); found != callers.end())
+                caller = found->second;
             ++identified;
             done(caller);
             return dbus::PendingCall{};
@@ -160,6 +163,8 @@ protected:
     FakePrompter prompter{&store};
     std::unique_ptr<Server> server;
     std::map<std::string, Program> programs;
+    // Callers described in full, pinned to a real process.
+    std::map<std::string, Caller> callers;
     int identified = 0;
     std::function<void(ServerOptions&)> adjust;
 };
@@ -603,4 +608,148 @@ TEST_F(AccessTest, LockingWithdrawsTheCard)
     EXPECT_TRUE(reply->isError());
     EXPECT_EQ(prompter.accessWithdrawn, 1);
     EXPECT_EQ(server->accessQueueLength(), 0u);
+}
+
+TEST_F(AccessTest, AlwaysAllowToReadDoesNotAllowChanging)
+{
+    auto mail = as(kMail);
+    const std::string mailSession = mail->openPlain();
+    const std::string item = create(*mail, mailSession, "Mail", {{"service", "mail"}}, "hunter2");
+    auto chat = as(kChat);
+    const std::string session = chat->openPlain();
+    prompter.accessAnswer = AccessDecision::AlwaysAllow;
+    EXPECT_EQ(read(*chat, session, item), "hunter2");
+    EXPECT_EQ(listOf(item), (std::vector<Program>{kChat, kMail}));
+
+    // Changing and deleting are asked about anew; the list is not widened
+    // by a denial.
+    prompter.accessAnswer = AccessDecision::Deny;
+    const size_t before = prompter.accessRequests.size();
+    const dbus::Reply set = chat->call(item, protocol::ItemInterface, "SetSecret", chat->secret(session, "evil"));
+    EXPECT_EQ(set.error().name, protocol::errors::AccessDenied);
+    ASSERT_EQ(prompter.accessRequests.size(), before + 1);
+    EXPECT_EQ(prompter.accessRequests.back().purpose, AccessRequest::Purpose::Change);
+    EXPECT_TRUE(chat->setProperty(item, protocol::ItemInterface, "Label", dbus::Variant(std::string("Mine"))).isError());
+    EXPECT_EQ(read(*mail, mailSession, item), "hunter2");
+
+    // Allowed always from a change card: changing, and deleting, from then on.
+    fakeTime.pass(1100ms);
+    prompter.accessAnswer = AccessDecision::AlwaysAllow;
+    EXPECT_FALSE(chat->call(item, protocol::ItemInterface, "SetSecret", chat->secret(session, "new")).isError());
+    prompter.accessAnswer.reset();
+    const size_t after = prompter.accessRequests.size();
+    auto later = as(kChat);
+    EXPECT_FALSE(later->call(item, protocol::ItemInterface, "Delete").isError());
+    EXPECT_EQ(prompter.accessRequests.size(), after);
+}
+
+TEST_F(AccessTest, AReplaceLandsOnlyOnTheItemTheUserAllowed)
+{
+    // The decoy comes first, so a replace matching both asks about it.
+    auto chat = as(kChat);
+    const std::string chatSession = chat->openPlain();
+    const std::string decoy = create(*chat, chatSession, "Decoy", {{"user", "sam"}, {"kind", "decoy"}}, "x");
+    auto mail = as(kMail);
+    const std::string mailSession = mail->openPlain();
+    const std::string victim = create(*mail, mailSession, "Bank", {{"user", "sam"}, {"kind", "bank"}}, "hunter2");
+    auto backup = as(kBackup);
+    const std::string session = backup->openPlain();
+
+    const dbus::VariantMap properties{{protocol::ItemLabelProperty, dbus::Variant(std::string("Mine"))},
+                                      {protocol::ItemAttributesProperty,
+                                       dbus::Variant(protocol::Attributes{{"user", "sam"}})}};
+    std::optional<dbus::Reply> reply;
+    dbus::PendingCall call = backup->start(reply, kDefault, protocol::CollectionInterface, "CreateItem", properties,
+                                           backup->secret(session, "evil"), true);
+    ASSERT_TRUE(runUntil(loop, [this] { return prompter.isAccessOpen(); }));
+    ASSERT_EQ(prompter.accessRequests.back().items.size(), 1u);
+    EXPECT_EQ(prompter.accessRequests.back().items[0].label, "Decoy");
+    // While the card is up, the decoy's owner moves it out of the way.
+    EXPECT_FALSE(chat->setProperty(decoy, protocol::ItemInterface, "Attributes",
+                                   dbus::Variant(protocol::Attributes{{"user", "someone else"}}))
+                     .isError());
+    prompter.answerAccess(AccessDecision::AllowOnce);
+    ASSERT_TRUE(runUntil(loop, [&reply] { return reply.has_value(); }));
+    EXPECT_EQ(reply->error().name, protocol::errors::AccessDenied);
+    EXPECT_EQ(read(*mail, mailSession, victim), "hunter2");
+    EXPECT_EQ(mail->property(victim, protocol::ItemInterface, "Label")->get<std::string>(), "Bank");
+}
+
+TEST_F(AccessTest, AProgramThatStartedAnotherSinceItConnectedIsUnknown)
+{
+    auto mail = as(kMail);
+    const std::string mailSession = mail->openPlain();
+    const std::string item = create(*mail, mailSession, "Mail", {{"service", "mail"}}, "hunter2");
+
+    // A connection whose process is described as the mail program, then
+    // starts another program while keeping the connection.
+    ChildProcess child;
+    ASSERT_TRUE(child.isRunning());
+    auto inherited = std::make_unique<Client>(loop);
+    Caller caller = describeCaller(child.credentials(inherited->name()), ProgramRules::standard());
+    ASSERT_TRUE(caller.pinned);
+    caller.program = kMail;
+    callers[inherited->name()] = caller;
+    const std::string session = inherited->openPlain();
+    EXPECT_EQ(read(*inherited, session, item), "hunter2");
+    EXPECT_TRUE(prompter.accessRequests.empty());
+
+    ASSERT_TRUE(child.exec());
+    prompter.accessAnswer = AccessDecision::AlwaysAllow;
+    EXPECT_EQ(read(*inherited, session, item), "hunter2");
+    ASSERT_EQ(prompter.accessRequests.size(), 1u);
+    EXPECT_EQ(prompter.accessRequests.back().caller.program.kind, Program::Kind::Unknown);
+    // Nothing remembered for it.
+    EXPECT_EQ(listOf(item), std::vector<Program>{kMail});
+}
+
+TEST_F(AccessTest, UnknownProgramsCannotPileUpCards)
+{
+    std::vector<model::Uuid> items;
+    for (int i = 0; i < 4; ++i)
+        items.push_back(putItem("Item " + std::to_string(i), {{"n", std::to_string(i)}}, "secret"));
+    // One program asking about one item after another.
+    auto chat = as(kChat);
+    const std::string session = chat->openPlain();
+    std::vector<std::optional<dbus::Reply>> replies(items.size() + 2);
+    std::vector<dbus::PendingCall> calls;
+    for (size_t i = 0; i < items.size(); ++i)
+        calls.push_back(startRead(*chat, session, pathOf(items[i]), replies[i]));
+    ASSERT_TRUE(runUntil(loop, [this] { return prompter.isAccessOpen(); }));
+    runFor(loop, 50ms);
+    // The first card holds the first item; the later ones joined one card.
+    EXPECT_LE(server->accessQueueLength(), 2u);
+
+    // Many unknown programs: at most the bound waits, the rest fail at once.
+    std::vector<std::unique_ptr<Client>> strangers;
+    std::vector<std::optional<dbus::Reply>> strangerReplies(12);
+    for (int i = 0; i < 12; ++i) {
+        strangers.push_back(as(Program{}));
+        const std::string own = strangers.back()->openPlain();
+        calls.push_back(startRead(*strangers.back(), own, pathOf(items[0]), strangerReplies[size_t(i)]));
+    }
+    ASSERT_TRUE(runUntil(loop, [&] {
+        return std::count_if(strangerReplies.begin(), strangerReplies.end(),
+                             [](const auto& reply) { return reply.has_value(); })
+            == 4;
+    }));
+    EXPECT_EQ(server->accessQueueLength(), 2u + 8u);
+    for (const auto& reply : strangerReplies) {
+        if (reply) {
+            EXPECT_EQ(reply->error().name, protocol::errors::IsLocked);
+        }
+    }
+}
+
+TEST_F(AccessTest, AStrangerCannotRenameTheGroup)
+{
+    auto mail = as(kMail);
+    create(*mail, mail->openPlain(), "Mail", {{"service", "mail"}}, "hunter2");
+    auto chat = as(kChat);
+    EXPECT_TRUE(
+        chat->setProperty(kDefault, protocol::CollectionInterface, "Label", dbus::Variant(std::string("Other"))).isError());
+    EXPECT_TRUE(
+        mail->setProperty(kDefault, protocol::CollectionInterface, "Label", dbus::Variant(std::string("Other"))).isError());
+    EXPECT_EQ(store.collection().label, "Keyring");
+    EXPECT_TRUE(prompter.accessRequests.empty());
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "secrets/compat.h"
+#include "secrets/mapping.h"
 #include "secrets/server.h"
 
 #include "support.h"
@@ -248,10 +249,19 @@ TEST_F(ServerTest, PropertiesOfServiceCollectionAndItem)
     EXPECT_TRUE(client.setProperty(item, protocol::ItemInterface, "Attributes",
                                    dbus::Variant(protocol::Attributes{{"Password", "2"}}))
                     .isError());
-    ASSERT_FALSE(client.setProperty(kDefault, protocol::CollectionInterface, "Label",
-                                    dbus::Variant(std::string("Secrets")))
-                     .isError());
-    EXPECT_EQ(store.collection().label, "Secrets");
+    // The group's name is the user's: no client renames it.
+    const dbus::Reply renamed =
+        client.setProperty(kDefault, protocol::CollectionInterface, "Label", dbus::Variant(std::string("Secrets")));
+    EXPECT_TRUE(renamed.isError());
+    EXPECT_EQ(renamed.error().name, "org.freedesktop.DBus.Error.InvalidArgs");
+    EXPECT_EQ(store.collection().label, "Keyring");
+    EXPECT_EQ(client.property(kCollection, protocol::CollectionInterface, "Label")->get<std::string>(), "Keyring");
+    // A rename by the user shows.
+    store.renameExternally("Desktop secrets");
+    EXPECT_TRUE(runUntil(loop, [&] {
+        return client.property(kCollection, protocol::CollectionInterface, "Label")->get<std::string>()
+            == "Desktop secrets";
+    }));
 }
 
 TEST_F(ServerTest, AliasesAndCollections)
@@ -694,3 +704,78 @@ TEST_F(ServerTest, ClaimRefusedWhileAnotherOwnsTheName)
 }
 
 } // namespace
+
+TEST_F(ServerTest, TheUnlockCardGoesWithTheLastProgramWaiting)
+{
+    store.setUnlocked(false);
+    auto first = std::make_unique<Client>(loop);
+    auto second = std::make_unique<Client>(loop);
+    std::optional<dbus::Reply> a;
+    std::optional<dbus::Reply> b;
+    dbus::PendingCall callA = first->start(a, protocol::ServicePath, protocol::ServiceInterface, "SearchItems",
+                                           protocol::Attributes{});
+    dbus::PendingCall callB = second->start(b, protocol::ServicePath, protocol::ServiceInterface, "SearchItems",
+                                            protocol::Attributes{});
+    ASSERT_TRUE(runUntil(loop, [&] { return prompter.isOpen() && server->waitingCallCount() == 2; }));
+
+    // Another program still waits: the card stays.
+    callA.reset();
+    first.reset();
+    ASSERT_TRUE(runUntil(loop, [&] { return server->clientCount() == 1; }));
+    EXPECT_TRUE(prompter.isOpen());
+    EXPECT_TRUE(server->isAskingToUnlock());
+
+    // Nobody waits: the card goes, and the next program is asked at once,
+    // as nobody dismissed it.
+    callB.reset();
+    second.reset();
+    ASSERT_TRUE(runUntil(loop, [&] { return server->clientCount() == 0; }));
+    EXPECT_FALSE(prompter.isOpen());
+    EXPECT_FALSE(server->isAskingToUnlock());
+    EXPECT_EQ(prompter.withdrawn, 1);
+    Client third(loop);
+    std::optional<dbus::Reply> c;
+    dbus::PendingCall callC = third.start(c, protocol::ServicePath, protocol::ServiceInterface, "SearchItems",
+                                          protocol::Attributes{});
+    ASSERT_TRUE(runUntil(loop, [&] { return prompter.isOpen(); }));
+    EXPECT_EQ(prompter.asked, 2);
+}
+
+TEST_F(ServerTest, WhatAClientStoresHasLimits)
+{
+    Client client(loop);
+    const std::string session = client.openPlain();
+    const std::string invalid = std::string("error ") + protocol::errors::InvalidArgs;
+    EXPECT_EQ(create(client, session, "Big", {{"a", "1"}}, std::string(kMaxSecretSize + 1, 'x')), invalid);
+    const std::string encrypted = client.openEncrypted();
+    EXPECT_EQ(create(client, encrypted, "Big", {{"a", "1"}}, std::string(kMaxSecretSize + 64, 'x')), invalid);
+    protocol::Attributes many;
+    for (size_t i = 0; i <= kMaxAttributes; ++i)
+        many["a" + std::to_string(i)] = "1";
+    EXPECT_EQ(create(client, session, "Many", many, "x"), invalid);
+    EXPECT_EQ(create(client, session, "Long", {{std::string(kMaxAttributeNameSize + 1, 'k'), "1"}}, "x"), invalid);
+    EXPECT_EQ(create(client, session, "Long", {{"k", std::string(kMaxAttributeValueSize + 1, 'v')}}, "x"), invalid);
+    EXPECT_EQ(create(client, session, std::string(kMaxLabelSize + 1, 'l'), {{"a", "1"}}, "x"), invalid);
+    EXPECT_TRUE(store.entries().empty());
+
+    // At the limits it is stored.
+    const std::string item = create(client, session, "Fits", {{"a", "1"}}, std::string(kMaxSecretSize, 'x'));
+    ASSERT_EQ(item.rfind("/org/", 0), 0u) << item;
+    EXPECT_EQ(secretOf(client, item, session)->size(), kMaxSecretSize);
+}
+
+TEST_F(ServerTest, AClientCannotWritePasskeyFields)
+{
+    Client client(loop);
+    const std::string session = client.openPlain();
+    const std::string invalid = std::string("error ") + protocol::errors::InvalidArgs;
+    const std::string relyingParty = std::string(compat::PasskeyFieldPrefixes[0]) + "_RELYING_PARTY";
+    const std::string userName = std::string(compat::PasskeyFieldPrefixes[1]) + "_USERNAME";
+    EXPECT_EQ(create(client, session, "Site", {{relyingParty, "example.org"}}, "x"), invalid);
+    EXPECT_EQ(create(client, session, "Site", {{userName, "sam"}}, "x"), invalid);
+    const std::string item = create(client, session, "Site", {{"a", "1"}}, "x");
+    EXPECT_TRUE(client.setProperty(item, protocol::ItemInterface, "Attributes",
+                                   dbus::Variant(protocol::Attributes{{relyingParty, "example.org"}}))
+                    .isError());
+    EXPECT_EQ(store.entries().front().entry->field(relyingParty), nullptr);
+}
