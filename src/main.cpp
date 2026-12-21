@@ -41,7 +41,7 @@ static_assert(std::string_view(app::Service::kName) == passwords::browser::kAppl
 
 // The application's themed icon: a padlock, as the theme has no other
 // icon for keeping secrets.
-static constexpr const char* kIcon = "system-lock-screen";
+static constexpr const char* kIcon = "cutefish-passwords";
 
 int main(int argc, char** argv)
 {

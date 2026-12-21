@@ -190,7 +190,7 @@ int main(int argc, char** argv)
         NoBrowser urls;
         shell::Services services{session, preferences, guard, files, urls, [&now] { return now; }, uiTimers.factory()};
         shell::ShellOptions options;
-        options.iconSource = "system-lock-screen";
+        options.iconSource = "cutefish-passwords";
         options.backupDirectory = scratch.file("backups");
         options.browser.available = true;
         options.browser.socketPath = scratch.file("run/browser.socket");
