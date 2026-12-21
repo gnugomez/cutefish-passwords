@@ -125,6 +125,7 @@ int runHost(int input, int output, const std::string& socketPath, const HostOpti
     FrameReader fromBrowser;
     FrameReader fromApplication;
     int status = 0;
+    bool answered = false;
 
     if (application < 0 && options.startApplication) {
         std::vector<std::string> queued;
@@ -166,6 +167,9 @@ int runHost(int input, int output, const std::string& socketPath, const HostOpti
             }
             bool browserGone = false;
             while (const std::optional<std::string> message = fromApplication.next()) {
+                if (!answered && options.answered)
+                    options.answered();
+                answered = true;
                 if (!writeAll(output, frame(*message))) {
                     browserGone = true;
                     break;

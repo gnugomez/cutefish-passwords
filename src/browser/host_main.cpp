@@ -38,7 +38,6 @@ static bool startApplication()
 int main(int argc, char** argv)
 {
     passwords::hardening::disableCoreDumps();
-    passwords::hardening::refuseTracing();
     std::signal(SIGPIPE, SIG_IGN);
 
     std::string socket;
@@ -47,6 +46,11 @@ int main(int argc, char** argv)
             socket = argv[i + 1];
     }
     passwords::browser::HostOptions options;
+    // Not before: the application names the program that connects by its
+    // executable, which /proc hides for a non-dumpable process. Until then
+    // this process holds only the browser's first messages, a public key or
+    // sealed for the application.
+    options.answered = [] { passwords::hardening::refuseTracing(); };
     if (socket.empty()) {
         socket = passwords::browser::socketPath(cutefish::base::paths::runtimeDirectory());
         options.startApplication = startApplication;

@@ -657,6 +657,8 @@ int main(int argc, char** argv)
                 return summary;
             };
             const auto capturePrompt = [&](const std::string& state, PromptHandle handle) {
+                // As the user sees it once the guard time is over.
+                uiTimers.fire(ui::PromptDialog::kInputGuard);
                 const std::vector<ui::PromptDialog*> open = shell.prompter().prompts();
                 if (!open.empty() && open.back()->window()) {
                     open.back()->window()->setScale(scale);
@@ -667,12 +669,22 @@ int main(int argc, char** argv)
             AssociationRequest associate;
             associate.databaseName = "Household";
             capturePrompt("prompt-associate", shell.prompter().associate(associate, [](AssociationDecision) {}));
+            associate.program = "/usr/lib/cutefish-passwords-browser-host";
+            associate.parentName = "web-browser";
+            associate.isHostRelay = true;
+            capturePrompt("prompt-associate-relay", shell.prompter().associate(associate, [](AssociationDecision) {}));
+            associate.program = "/home/sam/.local/bin/sync-helper";
+            associate.parentName = "launcher";
+            associate.isHostRelay = false;
+            capturePrompt("prompt-associate-other", shell.prompter().associate(associate, [](AssociationDecision) {}));
             AccessRequest access;
             access.pageUrl = "https://accounts.mail.example.org/login";
             access.pageHost = "accounts.mail.example.org";
             access.client = "Browser";
             access.entries = {entry("Mail", "sam@example.org"), entry("Mail (work)", "sam.w@example.org")};
             capturePrompt("prompt-access", shell.prompter().allowAccess(access, [](AccessDecision) {}));
+            access.entries.resize(1);
+            capturePrompt("prompt-access-one", shell.prompter().allowAccess(access, [](AccessDecision) {}));
             SaveRequest save;
             save.pageUrl = "https://shop.example.net/signup";
             save.pageHost = "shop.example.net";

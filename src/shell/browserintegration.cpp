@@ -99,6 +99,7 @@ void BrowserIntegration::start()
     options.policy.suffixes = m_suffixes.get();
     options.policy.timers = m_services.timers;
     options.knownDatabase = [this] { return knownDatabase(); };
+    options.hostRelayPath = m_options.hostPath;
     m_server = std::make_unique<browser::Server>(*m_store, m_prompter, std::move(options));
     m_unlock = m_server->unlockRequested.connect([this] { unlockRequested.emit(); });
     if (!m_server->start()) {

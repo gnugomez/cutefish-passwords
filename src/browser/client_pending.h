@@ -28,7 +28,8 @@ template<typename Decision, typename Start>
 bool ClientSession::ask(const Request& request, std::chrono::milliseconds timeout, Start start,
                         std::function<void(Decision)> decided, std::function<void()> abandoned)
 {
-    if (m_pending || m_context.pendingPrompts >= m_context.policy.maxPendingPrompts)
+    if (m_pending || m_context.pendingPrompts >= m_context.policy.maxPendingPrompts
+        || *m_peer->pendingPrompts >= m_context.policy.maxPendingPromptsPerPeer)
         return false;
 
     const uint64_t id = ++m_promptGeneration;
@@ -38,6 +39,7 @@ bool ClientSession::ask(const Request& request, std::chrono::milliseconds timeou
     m_pending->requestId = request.requestId;
     m_pending->abandoned = std::move(abandoned);
     ++m_context.pendingPrompts;
+    ++*m_peer->pendingPrompts;
 
     const std::weak_ptr<bool> alive = m_alive;
     auto done = [this, alive, id, decided = std::move(decided)](Decision decision) {

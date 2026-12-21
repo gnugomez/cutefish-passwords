@@ -4,11 +4,13 @@
 #pragma once
 
 #include "browser/client.h"
+#include "browser/peer_process.h"
 
 #include "base/signal.h"
 
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,12 +36,20 @@ struct ServerOptions
     std::string socketPath;
     ClientPolicy policy;
     size_t maxConnections = 16;
+    // Connections of one peer process, so that one cannot take them all.
+    size_t maxConnectionsPerProcess = 4;
     // Browser clients on one connection; the oldest goes when another comes.
     size_t maxClientsPerConnection = 4;
     // A peer that reads nothing while this much waits for it is dropped.
     size_t maxQueuedOutput = 4 * 1024 * 1024;
     // Who may connect. Null: processes of this user, by SO_PEERCRED.
     std::function<bool(int fd)> acceptPeer;
+    // Who is connected, read once as the connection comes. Null:
+    // peerOfSocket().
+    std::function<PeerProcess(int fd)> identifyPeer;
+    // The host relay the manifests name: a pairing question asked through
+    // another program says so. Empty: none is.
+    std::string hostRelayPath;
     // What is known of the database while it is locked
     // (ClientContext::knownDatabase).
     std::function<const KnownDatabase*()> knownDatabase;
@@ -86,6 +96,8 @@ private:
 
     void accept(int fd);
     void remove(Connection* connection);
+    // The quiet times shared by the connections of one user and executable.
+    std::shared_ptr<ConnectionQuiet> quietFor(const PeerProcess& process);
     void lockStateChanged(bool unlocked);
 
     Store& m_store;
@@ -95,6 +107,9 @@ private:
     ClientContext m_context;
     std::unique_ptr<cutefish::base::LocalServer> m_listener;
     std::vector<std::unique_ptr<Connection>> m_connections;
+    // Kept while a connection uses them or they run, so that connecting
+    // again finds them.
+    std::map<std::string, std::shared_ptr<ConnectionQuiet>> m_quiets;
     std::string m_error;
     cutefish::base::Subscription m_lockState;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

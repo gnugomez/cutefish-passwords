@@ -99,10 +99,13 @@ them.
 Turn on Settings > Browsers > Browser Integration, then switch on each browser
 found. That writes a native messaging manifest into the browser's
 directory naming `cutefish-passwords-browser-host`. Install the
-KeePassXC-Browser extension in the browser and connect it; Passwords asks
-you to name and confirm the connection, and asks again before a site's
-logins are first released. While the database is locked, requests are
-refused; a click on the extension's field icon shows an unlock prompt.
+KeePassXC-Browser extension in the browser and connect it; Passwords shows
+which program asks, warns when it is not the installed host, and connects
+only when you click Connect (Return never does). It asks again before a
+site's logins are first released, and no prompt takes a key or click in
+its first moment on screen. While the database is locked, a paired browser
+still sees it as open, and a click on the extension's field icon shows an
+unlock prompt; connecting a new browser waits for an unlock.
 
 ### Keyring
 
@@ -210,8 +213,10 @@ application does not show are kept.
   implements only the container format.
 - A locked database holds no decrypted content in memory.
 - The browser socket accepts only your own user's processes; nothing is
-  released to a browser without a prompt, and nothing is answered while
-  locked.
+  released to a browser without a prompt, and nothing is released while
+  locked. A pairing is a key the extension sends to whoever answers the
+  socket: a program running as you that takes the socket's place can
+  collect it and use it as that browser.
 - Any program running as you can read the Keyring group while the
   database is unlocked. The application's process stays readable by a
   debugger (its file dialogs go through the desktop portal, which refuses

@@ -5,6 +5,7 @@
 
 #include "browser/client_pending.h"
 #include "browser/codec.h"
+#include "browser/display_text.h"
 #include "browser/framing.h"
 
 #include <algorithm>
@@ -88,10 +89,11 @@ void ClientContext::unlockDismissed()
     unlockAsker.reset();
 }
 
-ClientSession::ClientSession(ClientContext& context, Send send, std::shared_ptr<ConnectionQuiet> quiet)
+ClientSession::ClientSession(ClientContext& context, Send send, std::shared_ptr<const ConnectionPeer> peer)
     : m_context(context)
     , m_send(std::move(send))
-    , m_quiet(quiet ? std::move(quiet) : std::make_shared<ConnectionQuiet>())
+    , m_peer(peer ? std::move(peer) : std::make_shared<const ConnectionPeer>())
+    , m_quiet(m_peer->quiet)
 {
 }
 
@@ -164,7 +166,9 @@ void ClientSession::handle(const Value& message)
         }
         // Locked and unknown, nothing but the key exchange is answered,
         // and without opening the message: there is nothing it could be
-        // used for.
+        // used for. With no pairing to check, a gesture's unlock is asked
+        // for any client, as the application's bus name opens the window
+        // for any process of the user.
         if (protocol::stringMember(message, "triggerUnlock") == "true")
             askUnlock();
         replyError(action, Error::DatabaseNotOpened, requestId);
@@ -241,6 +245,7 @@ void ClientSession::changePublicKeys(const Value& message)
     m_usedNonces.clear();
     m_association.reset();
     m_released.clear();
+    m_unlockWanted = false;
 
     Value response = Value::object();
     response.insert("action", action);
@@ -344,6 +349,7 @@ void ClientSession::finishPending(bool unanswered)
 {
     std::unique_ptr<Pending> pending = std::move(m_pending);
     --m_context.pendingPrompts;
+    --*m_peer->pendingPrompts;
     if (unanswered && pending->unanswered)
         pending->unanswered();
     // The handle goes last: withdrawing a question already answered is a
@@ -366,6 +372,7 @@ void ClientSession::databaseLocked()
 {
     m_association.reset();
     m_released.clear();
+    m_unlockWanted = false;
     if (!m_pending)
         return;
     const std::string action = m_pending->action;
@@ -433,6 +440,9 @@ void ClientSession::associate(const Request& request)
     const model::Database* database = m_context.store.database();
     AssociationRequest question;
     question.databaseName = database->meta.databaseName;
+    question.program = m_peer->executable;
+    question.parentName = m_peer->parentName;
+    question.isHostRelay = m_peer->isHostRelay;
     for (const model::CustomDataItem& item : database->meta.customData) {
         if (item.key.starts_with(kAssociationPrefix))
             question.existingNames.push_back(item.key.substr(kAssociationPrefix.size()));
@@ -447,6 +457,8 @@ void ClientSession::associate(const Request& request)
             [this, request, idKey, hash](AssociationDecision decision) {
                 if (!decision.accepted)
                     associationTurnedDown();
+                // Shown in later prompts as the browser asking.
+                decision.name = displayText(decision.name, kMaxAssociationName);
                 const model::Database* current = m_context.store.database();
                 if (!decision.accepted || !current || databaseHash(m_context.store) != hash
                     || !isAcceptableName(decision.name)) {

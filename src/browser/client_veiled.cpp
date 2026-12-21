@@ -5,6 +5,8 @@
 
 #include "vault/generator.h"
 
+#include <utility>
+
 using cutefish::base::json::Value;
 
 // A locked database the integration knows: to the extension it stays open
@@ -19,7 +21,7 @@ static constexpr size_t kMaxAssociationName = 256;
 
 static bool needsContents(std::string_view action)
 {
-    return action == actions::Associate || action == actions::GetLogins || action == actions::SetLogin
+    return action == actions::GetLogins || action == actions::SetLogin
            || action == actions::GetDatabaseGroups || action == actions::CreateNewGroup
            || action == actions::PasskeysGet || action == actions::PasskeysRegister;
 }
@@ -30,9 +32,15 @@ void ClientSession::handleVeiled(const Value& message, const std::string& action
     if (!request)
         return;
     // The extension sets it on a gesture in the page, on the get-databasehash
-    // before the request it is about; never on a page load.
-    if (protocol::stringMember(message, "triggerUnlock") == "true")
-        askUnlock();
+    // before the request it is about; never on a page load. It is outside
+    // the sealed message, so only a client that proved its pairing may ask
+    // for the unlock; one whose test comes next asks once it passes.
+    if (protocol::stringMember(message, "triggerUnlock") == "true") {
+        if (isVeilAssociated(known))
+            askUnlock();
+        else
+            m_unlockWanted = true;
+    }
 
     if (action == actions::GetDatabaseHash) {
         Value params = Value::object();
@@ -48,7 +56,14 @@ void ClientSession::handleVeiled(const Value& message, const std::string& action
         replyError(*request, Error::AccessToAllEntriesDenied);
         return;
     }
-    if (action != actions::Associate && !isVeilAssociated(known)) {
+    // Pairing asks for nothing while locked, not even the unlock: else any
+    // process of the user could have the pairing question follow the
+    // user's own unlock.
+    if (action == actions::Associate) {
+        replyError(*request, Error::DatabaseNotOpened);
+        return;
+    }
+    if (!isVeilAssociated(known)) {
         replyError(*request, Error::AssociationFailed);
         return;
     }
@@ -97,6 +112,7 @@ void ClientSession::testVeiledAssociation(const Request& request, const KnownDat
     const std::string name = protocol::stringMember(request.body, "id");
     const std::string key = protocol::stringMember(request.body, "key");
     if (name.size() > kMaxAssociationName || !known.proves(name, key)) {
+        m_unlockWanted = false;
         replyError(request, Error::AssociationFailed);
         return;
     }
@@ -107,6 +123,8 @@ void ClientSession::testVeiledAssociation(const Request& request, const KnownDat
     params.insert("hash", known.hash);
     params.insert("id", name);
     respond(request, std::move(params));
+    if (std::exchange(m_unlockWanted, false))
+        askUnlock();
 }
 
 void ClientSession::hold(const Request& request)
@@ -153,6 +171,7 @@ void ClientSession::unlockDeclined()
 
 bool ClientSession::databaseUnlocked()
 {
+    m_unlockWanted = false;
     if (m_held.empty())
         return false;
     if (m_heldTimer)

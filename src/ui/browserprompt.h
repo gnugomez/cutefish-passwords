@@ -3,8 +3,11 @@
 
 #pragma once
 
+#include "app/environment.h"
+
 #include "base/signal.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -46,6 +49,9 @@ struct PromptContent
     std::string client;
     // Small lines under those, as the asking program's path.
     std::vector<std::string> notes;
+    // A line under those in the warning color, as for a program that is
+    // not the one expected.
+    std::string warning;
     std::string message;
     // A name to type, as for a browser being connected.
     bool hasName = false;
@@ -65,6 +71,13 @@ struct PromptContent
     std::string confirmText;
     std::string cancelText;
     std::string alternativeText;
+    // Nothing confirms for PromptDialog::kInputGuard after the window
+    // shows: keys and clicks meant for another window do not answer it.
+    bool guardsInput = false;
+    // Only the confirming button confirms, clicked or pressed with Space
+    // once the user moved the focus to it; Return never does, and the
+    // button is not drawn as the default.
+    bool confirmsByPointerOnly = false;
 };
 
 struct PromptAnswer
@@ -81,24 +94,32 @@ struct PromptAnswer
 // A browser's question as the system asks one: a translucent card with
 // the compositor's blur behind it, centred on the screen, without a title
 // bar, so it cannot be dragged, and kept above other windows, as a new
-// window is focused as it maps. Return confirms, Escape, a close by the
-// compositor and Cancel answer no; the confirming button needs a name or
-// password typed and, with choices, one checked.
+// window is focused as it maps. Return confirms (unless
+// `confirmsByPointerOnly`), Escape, a close by the compositor and Cancel
+// answer no, at any time; the confirming button needs a name or password
+// typed, with choices one checked, and with `guardsInput` the guard time
+// over, disabled until then.
 //
 // An app's access to the keyring's items is the same card with three
 // buttons: the alternative, Cancel and the confirming one, in that order,
 // the confirming one Return's.
 //
 // Names: "prompt:icon", "prompt:title", "prompt:site", "prompt:host",
-// "prompt:client", "prompt:note:<n>", "prompt:message", "prompt:name",
+// "prompt:client", "prompt:note:<n>", "prompt:warning", "prompt:message",
+// "prompt:name",
 // "prompt:password", "prompt:error", "prompt:choice:<n>", "prompt:items",
 // "prompt:item:<n>", "prompt:remember", "prompt:alternative",
 // "prompt:cancel", "prompt:confirm".
 class PromptDialog
 {
 public:
+    // How long a prompt with `guardsInput` ignores what would confirm it,
+    // from when its window shows, on the loop's monotonic clock.
+    static constexpr std::chrono::milliseconds kInputGuard{800};
+
     // The application's themed icon, shown at the top of every prompt.
-    explicit PromptDialog(PromptContent content, std::string iconName = {});
+    // The guard's timer comes from `timers`; null: the loop's.
+    explicit PromptDialog(PromptContent content, std::string iconName = {}, app::TimerFactory timers = {});
     // Closes the window without answering.
     ~PromptDialog();
 
@@ -121,6 +142,8 @@ public:
     // With a password: the field and the buttons wait while it is checked.
     void setBusy(bool busy);
     bool isBusy() const { return m_busy; }
+    // Within the guard time of a prompt with `guardsInput`.
+    bool isGuarded() const { return m_guarded; }
 
     // Once, and the window has closed. With a password only a refusal is
     // an answer; the password goes to passwordEntered.
@@ -136,6 +159,9 @@ private:
 
     PromptContent m_content;
     std::string m_iconName;
+    app::TimerFactory m_timers;
+    std::unique_ptr<app::Timer> m_guard;
+    bool m_guarded = false;
     std::unique_ptr<cutefish::ui::Window> m_window;
     Content* m_view = nullptr;
     bool m_answered = false;

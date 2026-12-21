@@ -15,6 +15,8 @@
 // The questions the browser integration asks the user. The server never
 // releases a secret or changes the database on its own: each of these is
 // the user's decision, and the application answers them with its dialogs.
+// Every string in a request may come from a browser, a page or the
+// database: shown, it goes through displayText() (display_text.h).
 //
 // Every question is asynchronous. `done` is called at most once, on the
 // event loop's thread, and may be called before the method returns. The
@@ -38,6 +40,13 @@ struct AssociationRequest
     std::string databaseName;
     // Names already in use: choosing one of them replaces that browser.
     std::vector<std::string> existingNames;
+    // The program connected to the socket, its executable's path, and its
+    // parent's name (for the host relay, the browser); empty when unknown.
+    // They say who asks, not that it is a browser.
+    std::string program;
+    std::string parentName;
+    // The program is the host relay the manifests name.
+    bool isHostRelay = false;
 };
 
 struct AssociationDecision
@@ -102,6 +111,9 @@ struct PasskeyRegistrationRequest
     std::string userDisplayName;
     // Entries holding a passkey for the same site and user.
     std::vector<EntrySummary> sameUser;
+    // The database holds one of the credentials the page excludes: nothing
+    // is saved, and the page is told so only once the user has seen this.
+    bool excluded = false;
 };
 
 struct PasskeyRegistrationDecision

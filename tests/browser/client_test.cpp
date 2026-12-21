@@ -175,7 +175,11 @@ TEST_F(ClientTest, AssociationNeedsTheExchangedKeyAndTheUsersYes)
     timers.fire(policy.quietAfterDismiss);
     timers.fire(policy.connectionQuietAfterDismiss);
 
-    prompter.autoAssociate = AssociationDecision{true, "bad\nname", false};
+    // The name goes into later prompts: stored as one clean line.
+    prompter.autoAssociate = AssociationDecision{true, "bad\nname\u202E", false};
+    EXPECT_TRUE(call(actions::Associate, inner)) << last.serialize();
+    EXPECT_EQ(store.customData("KPXC_BROWSER_bad name"), envelope::toBase64(client.keys.publicKey));
+    prompter.autoAssociate = AssociationDecision{true, "\n\u200E", false};
     EXPECT_FALSE(call(actions::Associate, inner));
     EXPECT_EQ(errorCode(last), int(Error::ActionCancelledOrDenied));
 
@@ -183,7 +187,7 @@ TEST_F(ClientTest, AssociationNeedsTheExchangedKeyAndTheUsersYes)
     prompter.autoAssociate = AssociationDecision{true, "Taken", false};
     EXPECT_FALSE(call(actions::Associate, inner));
     EXPECT_EQ(store.customData("KPXC_BROWSER_Taken"), "x");
-    EXPECT_EQ(prompter.associations.back().existingNames, (std::vector<std::string>{"Taken"}));
+    EXPECT_EQ(prompter.associations.back().existingNames, (std::vector<std::string>{"bad name", "Taken"}));
     prompter.autoAssociate = AssociationDecision{true, "Taken", true};
     EXPECT_TRUE(call(actions::Associate, inner));
     EXPECT_EQ(store.customData("KPXC_BROWSER_Taken"), envelope::toBase64(client.keys.publicKey));
@@ -858,4 +862,91 @@ TEST_F(ClientTest, DeclinedPasskeyRegistrationStoresNothing)
     EXPECT_EQ((*answer)["response"]["errorCode"].toInt(), int(Error::PasskeysRequestCanceled));
     EXPECT_TRUE(store.data.root.groups.empty());
     EXPECT_EQ(store.edits, 0);
+}
+
+// One process cannot take every question slot: its connections' clients
+// share a limit of their own.
+TEST_F(ClientTest, OneProcessGetsAShareOfTheQuestions)
+{
+    auto peer = std::make_shared<ConnectionPeer>();
+    std::vector<std::unique_ptr<ClientSession>> sessions;
+    std::vector<std::vector<Value>> sessionReplies(4);
+    std::vector<TestClient> clients(4);
+    for (size_t i = 0; i < 4; ++i) {
+        std::vector<Value>* target = &sessionReplies[i];
+        sessions.push_back(std::make_unique<ClientSession>(
+                *context, [target](const Value& reply) { target->push_back(reply); }, peer));
+        sessions.back()->handle(clients[i].changePublicKeys());
+        ASSERT_TRUE(clients[i].acceptKeys(sessionReplies[i].back()));
+        Value inner = Value::object();
+        inner.insert("key", envelope::toBase64(clients[i].keys.publicKey));
+        sessions.back()->handle(clients[i].request(actions::Associate, inner));
+    }
+    EXPECT_EQ(*peer->pendingPrompts, policy.maxPendingPromptsPerPeer);
+    EXPECT_EQ(prompter.openQuestions(), policy.maxPendingPromptsPerPeer);
+    EXPECT_EQ(errorCode(sessionReplies[2].back()), int(Error::ActionCancelledOrDenied));
+
+    // Another process still gets one.
+    exchangeKeys();
+    Value inner = Value::object();
+    inner.insert("key", envelope::toBase64(client.keys.publicKey));
+    session->handle(client.request(actions::Associate, inner));
+    EXPECT_TRUE(session->isWaiting());
+    sessions.clear();
+    EXPECT_EQ(*peer->pendingPrompts, 0u);
+}
+
+// The pairing question carries who is connected, as the server read it.
+TEST_F(ClientTest, ThePairingQuestionNamesTheProgram)
+{
+    auto peer = std::make_shared<ConnectionPeer>();
+    peer->executable = "/usr/lib/host-relay";
+    peer->parentName = "browser";
+    peer->isHostRelay = true;
+    session = std::make_unique<ClientSession>(*context, [this](const Value& reply) { replies.push_back(reply); }, peer);
+    associate();
+    ASSERT_EQ(prompter.associations.size(), 1u);
+    EXPECT_EQ(prompter.associations[0].program, "/usr/lib/host-relay");
+    EXPECT_EQ(prompter.associations[0].parentName, "browser");
+    EXPECT_TRUE(prompter.associations[0].isHostRelay);
+}
+
+// A credential the page excludes is told only once the user has seen the
+// question, so a page cannot test unseen what the database holds.
+TEST_F(ClientTest, AnExcludedPasskeyIsToldOnlyAfterTheQuestion)
+{
+    associate();
+    prompter.autoRegister = true;
+    Value inner = withKeys(Value::object());
+    inner.insert("origin", "https://www.example.com");
+    Value publicKey = browser::test::parse(R"({"challenge":"dGhpcyBpcyBhIGNoYWxsZW5nZSE",
+        "rp":{"id":"example.com","name":"Example"},
+        "user":{"id":"dXNlci0xMjM","name":"alice","displayName":"Alice"},
+        "pubKeyCredParams":[{"type":"public-key","alg":-7}]})");
+    inner.insert("publicKey", publicKey);
+    const std::optional<Value> created = call(actions::PasskeysRegister, inner);
+    ASSERT_TRUE(created) << last.serialize();
+    prompter.autoRegister.reset();
+
+    Value descriptor = Value::object();
+    descriptor.insert("type", "public-key");
+    descriptor.insert("id", (*created)["response"]["id"].toString());
+    publicKey.insert("excludeCredentials", Value(Value::Array{descriptor}));
+    inner.insert("publicKey", publicKey);
+    const int edits = store.edits;
+    for (const bool acknowledged : {false, true}) {
+        const size_t before = replies.size();
+        session->handle(client.request(actions::PasskeysRegister, inner));
+        EXPECT_EQ(replies.size(), before);
+        ASSERT_TRUE(session->isWaiting());
+        EXPECT_TRUE(prompter.registrations.back().excluded);
+        EXPECT_TRUE(prompter.registrations.back().sameUser.empty());
+        ASSERT_TRUE(prompter.answer(Value(acknowledged)));
+        ASSERT_EQ(replies.size(), before + 1);
+        const std::optional<Value> answer = client.open(replies.back());
+        ASSERT_TRUE(answer) << replies.back().serialize();
+        EXPECT_EQ((*answer)["response"]["errorCode"].toInt(),
+                  int(acknowledged ? Error::PasskeysCredentialIsExcluded : Error::PasskeysRequestCanceled));
+    }
+    EXPECT_EQ(store.edits, edits);
 }

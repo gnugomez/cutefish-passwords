@@ -25,12 +25,14 @@ add_library(passwords-browser STATIC
     client_passkeys.cpp
     client_veiled.cpp
     codec.cpp
+    display_text.cpp
     entry_access.cpp
     envelope.cpp
     known_database.cpp
     manifest.cpp
     passkey.cpp
     passkey_entry.cpp
+    peer_process.cpp
     protocol.cpp
     public_suffix.cpp
     server.cpp

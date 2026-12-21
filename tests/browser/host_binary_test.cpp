@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <poll.h>
@@ -127,15 +128,21 @@ TEST(HostBinaryTest, RelaysOneMessageEachWay)
         }
     }
     EXPECT_TRUE(noCore);
+    // Until the application answers, it can name the host by its
+    // executable; from the answer on no other process can read it.
+    const std::string exe = "/proc/" + std::to_string(child) + "/exe";
     char target[4096];
-    errno = 0;
-    EXPECT_LT(::readlink(("/proc/" + std::to_string(child) + "/exe").c_str(), target, sizeof target), 0);
-    EXPECT_EQ(errno, EACCES);
+    const ssize_t length = ::readlink(exe.c_str(), target, sizeof target);
+    ASSERT_GT(length, 0);
+    EXPECT_EQ(std::string(target, size_t(length)), std::filesystem::canonical(host).string());
 
     const std::string answer = R"({"action":"change-public-keys","success":"true"})";
     ASSERT_TRUE(writeAll(application, frame(answer)));
     FrameReader fromStdout;
     EXPECT_EQ(readMessage(output[0], fromStdout), answer);
+    errno = 0;
+    EXPECT_LT(::readlink(exe.c_str(), target, sizeof target), 0);
+    EXPECT_EQ(errno, EACCES);
 
     // The browser closing the pipe ends the host.
     ::close(input[1]);

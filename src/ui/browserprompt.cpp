@@ -9,6 +9,7 @@
 
 #include "base/event_loop.h"
 #include "base/i18n.h"
+#include "base/timer.h"
 #include "ui/application.h"
 #include "ui/check_box.h"
 #include "ui/color_provider.h"
@@ -148,11 +149,33 @@ static Label* centredLabel(View* parent, const std::string& name, const std::str
     return label;
 }
 
+// The loop's timer, for a prompt given no factory.
+class LoopGuardTimer final : public passwords::app::Timer
+{
+public:
+    LoopGuardTimer()
+    {
+        m_timer.setSingleShot(true);
+        m_timer.onTimeout = [this] {
+            if (onTimeout)
+                onTimeout();
+        };
+    }
+
+    void start(std::chrono::milliseconds interval) override { m_timer.start(interval); }
+    void stop() override { m_timer.stop(); }
+    bool isActive() const override { return m_timer.isActive(); }
+
+private:
+    cutefish::base::Timer m_timer;
+};
+
 // Everything inside the card's padding, top to bottom.
 class PromptDialog::Content : public View
 {
 public:
     Content(PromptDialog& dialog, const PromptContent& content, const std::string& iconName)
+        : m_dialog(dialog)
     {
         setName("prompt");
         icon = addChild<ThemeIcon>(iconName, kIcon);
@@ -173,6 +196,7 @@ public:
             note->setWrapAnywhere(true);
             notes.push_back(note);
         }
+        warning = centredLabel(this, "prompt:warning", content.warning, kDetailSize, 600);
         message = centredLabel(this, "prompt:message", content.message, Theme::current().fontSize(), 400);
 
         name = addChild<TextField>(content.name);
@@ -181,7 +205,8 @@ public:
         name->setVisible(content.hasName);
         name->selectAll();
         name->onTextChanged = [this] { updateConfirm(); };
-        name->onAccepted = [&dialog] { dialog.finish(true); };
+        if (!content.confirmsByPointerOnly)
+            name->onAccepted = [&dialog] { dialog.finish(true); };
         password = addChild<TextField>();
         password->setName("prompt:password");
         password->setEchoMode(TextField::EchoMode::Password);
@@ -233,7 +258,7 @@ public:
         cancel->setName("prompt:cancel");
         cancel->onClicked = [&dialog] { dialog.finish(false); };
         confirm = addChild<DialogButton>(content.confirmText.empty() ? std::string(tr("Allow")) : content.confirmText,
-                                         true);
+                                         !content.confirmsByPointerOnly);
         confirm->setName("prompt:confirm");
         confirm->onClicked = [&dialog] { dialog.finish(true); };
         updateConfirm();
@@ -245,6 +270,7 @@ public:
     Label* host;
     Label* client;
     std::vector<Label*> notes;
+    Label* warning;
     Label* message;
     TextField* name;
     TextField* password;
@@ -274,7 +300,7 @@ public:
 
     bool canConfirm() const
     {
-        if (busy)
+        if (busy || m_dialog.m_guarded)
             return false;
         if (name->isVisible() && name->text().find_first_not_of(" \t") == std::string::npos)
             return false;
@@ -311,12 +337,15 @@ protected:
         client->setColor(ColorId::DisabledText);
         for (Label* note : notes)
             note->setColor(ColorId::DisabledText);
+        warning->setColor(accent::orange);
         message->setColor(ColorId::Text);
         error->setColor(isNotice ? ColorRecipe(ColorId::Text) : ColorRecipe(accent::red));
         place(geometry().width, true);
     }
 
 private:
+    PromptDialog& m_dialog;
+
     // Lays the blocks out, or only measures them; returns the height.
     double place(double width, bool apply) const
     {
@@ -344,6 +373,7 @@ private:
         text(client, 2);
         for (Label* note : notes)
             text(note, 2);
+        text(warning, 6);
         text(message, 10);
         put(name, std::ceil(name->sizeHint().height), kBlockSpacing);
         put(password, std::ceil(password->sizeHint().height), kBlockSpacing);
@@ -425,9 +455,10 @@ private:
     SizeF m_blurred;
 };
 
-PromptDialog::PromptDialog(PromptContent content, std::string iconName)
+PromptDialog::PromptDialog(PromptContent content, std::string iconName, app::TimerFactory timers)
     : m_content(std::move(content))
     , m_iconName(std::move(iconName))
+    , m_timers(std::move(timers))
 {
 }
 
@@ -459,7 +490,8 @@ void PromptDialog::show()
     m_view = content.get();
     m_window->setContentView(std::make_unique<Card>(std::move(content)));
     m_window->addShortcut(NoModifier, key::Escape, [this] { finish(false); });
-    m_window->addShortcut(NoModifier, key::Return, [this] { finish(true); });
+    if (!m_content.confirmsByPointerOnly)
+        m_window->addShortcut(NoModifier, key::Return, [this] { finish(true); });
     // A prompt is never lost: whatever closes it answers no.
     m_window->onCloseRequested = [this] { finish(false); };
     m_view->setError(m_error, m_notice);
@@ -470,10 +502,23 @@ void PromptDialog::show()
         m_view->password->setFocus(FocusReason::Other);
     else if (m_content.hasName)
         m_view->name->setFocus(FocusReason::Other);
-    else
+    // A focused button takes Space, which a user typing elsewhere presses
+    // often: a guarded prompt leaves the focus for Tab to give.
+    else if (!m_content.guardsInput)
         m_view->confirm->setFocus(FocusReason::Other);
     m_window->show();
     m_window->activate();
+    if (m_content.guardsInput) {
+        m_guarded = true;
+        m_guard = m_timers ? m_timers() : std::make_unique<LoopGuardTimer>();
+        m_guard->onTimeout = [this] {
+            m_guarded = false;
+            if (m_view)
+                m_view->updateConfirm();
+        };
+        m_guard->start(kInputGuard);
+        m_view->updateConfirm();
+    }
 }
 
 void PromptDialog::finish(bool accept, bool alternative)

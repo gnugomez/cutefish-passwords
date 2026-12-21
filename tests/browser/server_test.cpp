@@ -323,11 +323,82 @@ TEST_F(ServerTest, SurvivesFloods)
     EXPECT_EQ(answered, 2000);
     EXPECT_EQ(server->connectionCount(), 1u);
 
+    // One process gets a share of the connections.
+    std::vector<std::unique_ptr<Peer>> peers;
+    for (int i = 0; i < 20; ++i)
+        peers.push_back(std::make_unique<Peer>(connectTo(socketPath)));
+    runUntil(loop, [&] { return false; }, std::chrono::milliseconds(200));
+    EXPECT_EQ(server->connectionCount(), 4u);
+}
+
+TEST_F(ServerTest, ManyProcessesShareTheConnections)
+{
+    server.reset();
+    uint32_t next = 100;
+    startServer([&next](ServerOptions& options) {
+        options.identifyPeer = [&next](int) { return PeerProcess{::geteuid(), next++, "/usr/bin/program", "shell"}; };
+    });
     std::vector<std::unique_ptr<Peer>> peers;
     for (int i = 0; i < 20; ++i)
         peers.push_back(std::make_unique<Peer>(connectTo(socketPath)));
     runUntil(loop, [&] { return false; }, std::chrono::milliseconds(200));
     EXPECT_EQ(server->connectionCount(), 16u);
+}
+
+// Connecting again does not get round a refused pairing's quiet time: it
+// belongs to the program, not to its connection.
+TEST_F(ServerTest, ARefusedPairingStaysQuietForTheProgramAcrossConnections)
+{
+    server.reset();
+    uint32_t next = 100;
+    startServer([&next](ServerOptions& options) {
+        options.identifyPeer = [&next](int) { return PeerProcess{::geteuid(), next++, "/usr/bin/program", "shell"}; };
+    });
+    const ClientPolicy policy;
+    auto pair = [this](bool accept) {
+        std::unique_ptr<Peer> peer = connect();
+        TestClient browser("pairing");
+        const std::optional<Value> keys = exchange(*peer, browser.changePublicKeys());
+        EXPECT_TRUE(keys && browser.acceptKeys(*keys));
+        prompter.autoAssociate = AssociationDecision{accept, "Desktop", false};
+        Value inner = Value::object();
+        inner.insert("key", envelope::toBase64(browser.keys.publicKey));
+        const std::optional<Value> reply = exchange(*peer, browser.request(actions::Associate, inner));
+        EXPECT_TRUE(reply);
+        return reply ? errorCode(*reply) : -1;
+    };
+    EXPECT_EQ(pair(false), int(Error::ActionCancelledOrDenied));
+    EXPECT_EQ(prompter.associations.size(), 1u);
+    EXPECT_EQ(timers.fire(policy.quietAfterDismiss), 1u);
+    runUntil(loop, [this] { return server->connectionCount() == 0; }, std::chrono::seconds(2));
+    EXPECT_EQ(pair(true), int(Error::ActionCancelledOrDenied));
+    EXPECT_EQ(prompter.associations.size(), 1u);
+    EXPECT_EQ(timers.fire(policy.connectionQuietAfterDismiss), 1u);
+    EXPECT_EQ(pair(true), 0);
+    EXPECT_EQ(prompter.associations.size(), 2u);
+}
+
+TEST_F(ServerTest, ThePairingQuestionSaysWhetherTheHostRelayAsks)
+{
+    for (const std::string executable : {"/opt/relay/host", "/home/user/program"}) {
+        server.reset();
+        startServer([&executable](ServerOptions& options) {
+            options.hostRelayPath = "/opt/relay/host";
+            options.identifyPeer = [&executable](int) { return PeerProcess{::geteuid(), 7, executable, "browser"}; };
+        });
+        std::unique_ptr<Peer> peer = connect();
+        TestClient browser("pairing");
+        const std::optional<Value> keys = exchange(*peer, browser.changePublicKeys());
+        ASSERT_TRUE(keys && browser.acceptKeys(*keys));
+        prompter.autoAssociate = AssociationDecision{false, "", false};
+        Value inner = Value::object();
+        inner.insert("key", envelope::toBase64(browser.keys.publicKey));
+        ASSERT_TRUE(exchange(*peer, browser.request(actions::Associate, inner)));
+        const AssociationRequest& asked = prompter.associations.back();
+        EXPECT_EQ(asked.program, executable);
+        EXPECT_EQ(asked.parentName, "browser");
+        EXPECT_EQ(asked.isHostRelay, executable == "/opt/relay/host");
+    }
 }
 
 TEST_F(ServerTest, DropsAPeerThatDoesNotRead)
