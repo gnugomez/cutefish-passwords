@@ -69,6 +69,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.cutefish.Passwords.service DESTINA
 
 cutefish_add_translations(${PROJECT_NAME} SOURCES src DESKTOP_FILES cutefish-passwords.desktop)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-passwords.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES cutefish-passwords.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

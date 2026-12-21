@@ -76,7 +76,7 @@ static ShellOptions shellOptions(int& exits, const BrowserOptions& browser, cons
                                 const std::string& backups)
 {
     ShellOptions options;
-    options.iconSource = "system-lock-screen";
+    options.iconSource = "cutefish-passwords";
     options.exit = [&exits] { ++exits; };
     options.browser = browser;
     options.keyring = keyring;
