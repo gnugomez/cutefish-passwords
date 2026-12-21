@@ -246,6 +246,47 @@ TEST_F(ShellTest, QuitFromTheMenuGoesThroughTheSession)
     EXPECT_EQ(exits, 1);
 }
 
+TEST_F(ShellTest, LockingClosesTheFileDialogInProgress)
+{
+    writeSampleDatabase(databasePath);
+    app::test::OtherProgram other(databasePath, kPassword);
+    ASSERT_TRUE(other.change([](model::Database& database) {
+        model::Attachment attachment;
+        attachment.name = "recovery.txt";
+        attachment.data = std::make_shared<const std::string>("recovery codes");
+        database.root.entries.front().attachments.push_back(attachment);
+    }));
+    preferences->setDatabasePath(databasePath);
+    start();
+    unlockWith(kPassword);
+    selectTitle("Chat");
+    EXPECT_TRUE(clickInRow("detail:attachment:recovery.txt", "detail:save:recovery.txt"));
+    ASSERT_TRUE(files.pending);
+    shell->lock();
+    EXPECT_EQ(files.cancels, 1);
+    EXPECT_FALSE(files.pending);
+
+    // A dialog asked for while locked, the key file's, stays open through
+    // a failed unlock.
+    driver().click("unlock:moreOptions");
+    driver().layout();
+    ASSERT_TRUE(driver().click("unlock:keyFile"));
+    ASSERT_TRUE(files.pending);
+    EXPECT_EQ(files.requests.back().purpose, FileDialogs::Purpose::KeyFile);
+    unlockWith("not the password");
+    EXPECT_EQ(files.cancels, 1);
+}
+
+TEST_F(ShellTest, ClosingTheWindowOrQuittingClosesTheFileDialog)
+{
+    keepRunningForBrowsers();
+    startUnlocked();
+    shell->closeWindow();
+    EXPECT_EQ(files.cancels, 1);
+    shell->quit();
+    EXPECT_GE(files.cancels, 2);
+}
+
 TEST_F(ShellTest, AFailedSaveOffersToRetry)
 {
     startUnlocked();

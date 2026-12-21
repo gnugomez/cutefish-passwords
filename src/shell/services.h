@@ -58,8 +58,13 @@ public:
     virtual ~FileDialogs() = default;
 
     // Calls `done` once, with the chosen path, or nullopt when the user
-    // cancelled. The caller makes sure it may still be called by then.
+    // cancelled or the dialog failed; never when a newer request or
+    // cancel() ended it first. The caller makes sure it may still be called
+    // by then.
     virtual void choose(const Request& request, std::function<void(std::optional<std::string> path)> done) = 0;
+    // Closes the dialog in progress, if any: the database locked, the
+    // window closed or the application quits.
+    virtual void cancel() {}
 };
 
 // Opens a web address in the user's browser.

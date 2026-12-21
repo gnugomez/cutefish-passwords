@@ -35,7 +35,8 @@ Each layer is a static library in `src/<layer>` with tests in
 | `secrets` | `passwords-secrets` | app, Botan, toolkit base | The desktop keyring's D-Bus API and the portal's secret backend over a group of the database, and the import from the keyring in use |
 | `browser` | `passwords-browser` | app, Botan | The browser extension's protocol over the session, its socket server, and the native messaging host it starts |
 | `ui` | `passwords-ui` | app, toolkit | Views and windows |
-| `shell` | `passwords-shell` | ui, secrets, browser | The running application: controllers between the views, the session, the keyring and the browser server |
+| `filedialog` | `passwords-filedialog` | toolkit base | The file dialog helper: its arguments and answer (`passwords-filedialog-protocol`, the standard library alone) and its portal call |
+| `shell` | `passwords-shell` | ui, secrets, browser, filedialog's protocol | The running application: controllers between the views, the session, the keyring and the browser server |
 
 `passwords-browser-fields` is a small part of `browser` that only needs
 `model`: which fields hold further websites and passkeys. `ui` uses it to
@@ -45,38 +46,93 @@ show and hide them without depending on the protocol.
 nothing below `ui` knows a view.
 
 The top-level `CMakeLists.txt` finds every dependency once, adds the
-layers as a plain list of subdirectories, and builds and installs the two
+layers as a plain list of subdirectories, and builds and installs the three
 executables (`cutefish-passwords` in the binary directory, the browser
-host in the libexec directory), the desktop file and the D-Bus service
+host and the file dialog helper in the libexec directory), the desktop
+file and the D-Bus service
 file (`org.cutefish.Passwords.service.in`, started with `--background`).
 `tests/` is added with `BUILD_TESTING`; the vault benchmark only with
 `-DPASSWORDS_BENCHMARKS=ON`. `PASSWORDS_HARDWARE_KEYS` (on) builds the
 libusb backend. An old `-DPASSWORDS_COMPONENTS=…` is ignored with a note.
 
-Both executables start by setting the core file limit to zero
-(`src/hardening.h`). The kernel itself then writes no core file, but it
-ignores the limit when the system pipes cores to a collector (`core(5)`):
-the common collector honours the limit, another may not. The browser host
-also makes itself non-dumpable (`PR_SET_DUMPABLE` 0), which stops every
-core in the kernel and keeps other processes of the user from attaching
-to it or reading its memory through `/proc`, once the application's first
-answer comes: until then the application must be able to read its
-executable to name it in the pairing prompt, and the host holds only the
-browser's first messages, a public key or sealed ones. The application
-does not: its
-file dialogs go through the desktop portal (`FileChooser`'s `OpenFile` and
-`SaveFile`, from the toolkit's `ui::FileChooser`), which opens
-`/proc/<pid>/root` of the caller to place it and refuses a process whose
-entries it cannot open. Opening links (the toolkit's application runtime,
-or a started handler) and showing a file (the file manager's bus service)
-do not use the portal. The application relies on the system's ptrace
-policy (Yama) instead; where `kernel.yama.ptrace_scope` is 0, or there is
-no Yama, `main.cpp` says so to Settings, which shows one line under the
-Locking card: other programs of the user can read the application's
-memory there. Making it non-dumpable would take the file dialogs into a
-small helper process started for each dialog (it needs no secret: it
-shows the portal's dialog for a parent window handle and prints the path),
-with the session's cancel closing it.
+The application's first line makes it non-dumpable (`PR_SET_DUMPABLE` 0,
+`hardening::refuseTracing()` in `src/hardening.h`): no other process of
+the user may attach to it or read its memory through `/proc`, whatever
+the system's ptrace policy (Yama's `ptrace_scope`), and the kernel neither
+writes a core file of it nor pipes one to a crash collector. Only a
+process with `CAP_SYS_PTRACE` (root) still can. Its `/proc` entries become
+root's except the world-readable ones: `stat`, `status`, `cmdline` and
+`cgroup` stay readable by anyone, the directory itself stays the user's,
+and `exe`, `root`, `environ`, `maps`, `mem` and `fd` are refused to every
+other process of the user. What reads them:
+
+- The process itself (its start time and its own pidfds' `fdinfo` for the
+  authorization subject and the callers it identifies, its executable for
+  the toolkit, the kernel keyring of the kept key): unaffected, a process
+  may always read its own entries.
+- The system authorization service (Quick Unlock's subject): it turns the
+  pidfd into a pid through its own `fdinfo`, reads the uid from `status`,
+  the start time from `stat`, the session from `cgroup`, and `cmdline` for
+  its log only; all of them world-readable.
+- The desktop's application runtime (quit by pid) checks the owner of
+  `/proc/<pid>` and reads `stat`; the dock reads `cmdline` and `stat`:
+  readable. The compositor reads `exe` only of clients in its allowlists
+  (clipboard managers, capture, system dialogs), status items and the
+  computer control's agents, none of which this application is.
+- The bus daemon takes the peer's credentials from the socket, not from
+  `/proc`; the portal's secret backend is called by the portal, which
+  identifies its own callers, not its backends.
+- The desktop portal identifies every caller by opening `/proc/<pid>/root`
+  and refuses one whose entries it cannot open. The application's file
+  dialogs, its only portal use, therefore run in a helper (below). Opening
+  links (the toolkit's application runtime, or a started handler) and
+  showing a file (the file manager's bus service) do not use the portal.
+
+A program the application starts (a sync command, the file dialog helper,
+a link's handler) is dumpable again once it has called `exec`.
+
+Each file dialog is one run of `cutefish-passwords-file-dialog`
+(`src/filedialog/helper_main.cpp`, in the libexec directory beside the
+browser host), started by `shell::HelperFileDialogs` with `posix_spawn`,
+no shell, in a process group of its own, with standard input from
+`/dev/null`, its output on a pipe, the error stream shared and every other
+descriptor closed. Its path is compiled in (`PASSWORDS_FILE_DIALOG_PATH`)
+and handed over by `main.cpp`; tests give a fake. The request travels in
+its arguments (`filedialog/protocol.h`: the mode, title, accept label,
+filters, the suggested name, a starting folder, the window handle and the
+application's pid). Arguments are visible to other processes of the user,
+and nothing in them is secret: a title, a file name like "Passwords
+backup.kdbx" or an attachment's name, a folder. The helper calls the
+portal's `FileChooser.OpenFile` or `SaveFile` on the session bus itself
+(the toolkit's `ui::FileChooser` takes only a window of the calling
+process, not another process's handle) and listens for the `Request`
+object's `Response`. It writes the answer as NUL-terminated fields, the
+kind (`chosen`, `cancelled`, `failed`) then each path or the error, and
+exits; paths may hold any byte but NUL. The application reads the pipe on
+its loop as it comes (at most 4 MiB, more ends the helper as broken),
+collects the helper through a pidfd, and takes the output only from a
+helper that exited with status 0; a failure is logged and answers as a
+cancel. The dialog is parented to the window that asked for it: the
+application exports the window through xdg-foreign
+(`ui::Window::exportHandle`, "wayland:<handle>", the toolkit keeping the
+export for the window's life) and passes the handle, so the portal shows
+it over that window and modal to it. The helper ends on its answer, on
+SIGTERM (closing the portal request first), and with the application:
+it sets `PR_SET_PDEATHSIG` and then checks that its parent is still the
+pid it was given. One dialog runs at a time; a new one, the database
+locking (from unlocked), the window closing and quitting end the one in
+progress (SIGTERM, then SIGKILL after two seconds), which then answers
+nothing. A dialog costs one process start and a bus round trip, nothing
+on the loop while it is open.
+
+The browser host sets the core file limit to zero at its start
+(`hardening::disableCoreDumps()`); the kernel then writes no core file
+itself, but it ignores the limit when cores are piped to a collector
+(`core(5)`), which decides for itself. It makes itself non-dumpable once
+the application's first answer comes: until then the application must be
+able to read its executable to name it in the pairing prompt, and the
+host holds only the browser's first messages, a public key or sealed
+ones.
 
 Nothing is locked into memory by the application. Botan's `secure_vector`
 draws from Botan's own locked pool while it has room, which covers the
@@ -492,14 +548,13 @@ hibernate, a plain suspend also costs the kept key.
 What it gives away: a locked database opens for anyone who knows the
 system password and sits at the session, and its key stays in the
 process. Without it a locked database holds no key, so a reader of the
-process's memory must wait for the next unlock; with it, a program running
-as the same user that may trace this one (`ptrace`, which Yama's scope 0
-allows any of them), root, or a cold-boot or DMA attacker can at any time
-while it is locked take the sealed bytes and run `KEYCTL_READ` inside the
-process. That gives the SHA-256 of the password and of the key file:
+process's memory must wait for the next unlock; with it, root (the
+process is not dumpable, so no other program of the user may trace it),
+or a cold-boot or DMA attacker can at any time while it is locked take
+the sealed bytes and run `KEYCTL_READ` inside the process. That gives the SHA-256 of the password and of the key file:
 enough to open this file and every backup until the password changes,
-and an unsalted fast hash to guess the password from. The process stays
-dumpable as before. The keyring only keeps the key out of core files,
+and an unsalted fast hash to guess the password from. The keyring only
+keeps the key out of core files,
 swap and stray memory reads (not out of a hibernation image, see above),
 and ties it to this process's lifetime. Settings' description of the
 switch says this in one line. The hardware key is asked again
@@ -592,9 +647,7 @@ title.
   Locking holds Unlock with System Password and how long its key is kept,
   disabled with the reason when the keyring or the authorization service
   is missing or when the system's rules would ask nobody; its description
-  says the key stays in memory while locked. Under the card, one line
-  warns where other programs of the user may read the application's
-  memory (no Yama restriction). Files
+  says the key stays in memory while locked. Files
   (how saves are written, backups, what synced folders do), Browsers (the
   switch, its status and one row per browser found) and Keyring follow,
   the last two only where available.
@@ -1193,6 +1246,14 @@ private one that owns no keyring or desktop name, and a
 `<binary>-refuses-another-bus` test checks that it does. Scratch
 directories come from `tests/common/scratch_dir.h`, which aborts when it
 cannot make one.
+
+The file dialog helper is tested three ways: its protocol alone; its portal
+call and the helper binary against a fake portal on the private bus,
+including a parent that is not dumpable; and the application's side over a
+fake helper (`tests/shell/fake_file_dialog.cpp`) whose request's title
+picks its behavior. `passwords-app-binary-tests` starts the application
+with `--help` into a full pipe and checks from outside that it is not
+dumpable before it has opened anything.
 
 Timers and clocks are injected: the secrets server, the browser server and
 the session take a timer factory, so tests fire quiet times, waits and

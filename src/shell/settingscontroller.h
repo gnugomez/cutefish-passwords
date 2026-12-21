@@ -52,8 +52,6 @@ struct SettingsSources
     Keyring* keyring = nullptr;
     // Null: no Sync section.
     app::Syncer* sync = nullptr;
-    // See ShellOptions::memoryReadableByOthers.
-    bool memoryReadableByOthers = false;
 };
 
 // The two Settings windows. The application's shows the preferences, and

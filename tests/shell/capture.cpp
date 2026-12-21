@@ -396,12 +396,9 @@ int main(int argc, char** argv)
                 locking(data, "settings-quick-unlock-unavailable");
                 data.quickUnlockProblem = ui::QuickUnlockProblem::NoKeyring;
                 locking(data, "settings-quick-unlock-no-keyring");
-                // The system's rules would ask nobody, on a system where
-                // other programs may read the application's memory.
+                // The system's rules would ask nobody.
                 data.quickUnlockProblem = ui::QuickUnlockProblem::AsksNobody;
-                data.memoryReadableByOthers = true;
                 locking(data, "settings-quick-unlock-asks-nobody");
-                data.memoryReadableByOthers = false;
                 settingsWindow.setData(shown);
             }
             // The Appearance card, scrolled to, with the compact list on.

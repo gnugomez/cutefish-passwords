@@ -34,3 +34,12 @@ passwords_add_test(passwords-app-tests logic
 passwords_add_test(passwords-app-bus-tests logic BUS
     SOURCES bus_authorizer_test.cpp service_test.cpp system_events_test.cpp
     LIBRARIES passwords-app-test-support)
+
+# The application itself, started as the desktop starts it, looked at from
+# outside before it opens anything.
+passwords_add_test(passwords-app-binary-tests logic
+    SOURCES app_binary_test.cpp
+    LIBRARIES passwords-test-common)
+target_compile_definitions(passwords-app-binary-tests PRIVATE
+    PASSWORDS_TEST_APP_BINARY="$<TARGET_FILE:cutefish-passwords>")
+add_dependencies(passwords-app-binary-tests cutefish-passwords)

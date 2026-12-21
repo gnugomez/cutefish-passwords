@@ -68,9 +68,6 @@ struct ShellOptions
     BrowserOptions browser;
     KeyringOptions keyring;
     SyncOptions sync;
-    // Other programs of the user may read the application's memory on this
-    // system (no tracing restriction), which Settings warns of.
-    bool memoryReadableByOthers = false;
     // Ends the process's loop, once the session has written everything.
     std::function<void()> exit;
 };
@@ -163,6 +160,8 @@ private:
     std::unique_ptr<app::Syncer> m_syncer;
     // The database path last taken from the preferences.
     std::string m_appliedPath;
+    // The session's state before its last change.
+    app::State m_lastState = app::State::NoDatabase;
     bool m_quitting = false;
     std::unique_ptr<app::Timer> m_backgroundGrace;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

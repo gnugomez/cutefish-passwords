@@ -47,10 +47,17 @@ public:
         answers.pop_front();
         done(std::move(answer));
     }
+    // A waiting request then never answers.
+    void cancel() override
+    {
+        ++cancels;
+        pending = nullptr;
+    }
 
     std::deque<std::optional<std::string>> answers;
     std::vector<Request> requests;
     std::function<void(std::optional<std::string>)> pending;
+    int cancels = 0;
 };
 
 class FakeUrlOpener final : public UrlOpener
@@ -159,8 +166,6 @@ protected:
     KeyringOptions keyringOptions;
     // And for syncing: none, so no Sync section.
     SyncOptions syncOptions;
-    // What start() tells the shell of other programs reading its memory.
-    bool memoryReadableByOthers = false;
     std::unique_ptr<app::ClipboardGuard> guard;
     std::unique_ptr<app::Preferences> preferences;
     std::unique_ptr<app::Session> session;

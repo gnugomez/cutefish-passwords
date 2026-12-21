@@ -170,9 +170,6 @@ GeneralPage::GeneralPage(SettingsContext& context)
         data().quickUnlockMinutes = quickUnlockChoices()[size_t(index)];
         m_context.commit();
     };
-    m_memoryNote = add<Footnote>();
-    m_memoryNote->setName("preferences:memoryNote");
-    m_memoryNote->setVisible(false);
 
     m_clipboardLabel = add<SectionLabel>();
     auto* clipboardCard = add<Card>();
@@ -268,7 +265,6 @@ void GeneralPage::update()
         m_quickUnlockRow->setDetail(tr("This system’s rules would unlock without asking for your password."));
         break;
     }
-    m_memoryNote->setVisible(data.memoryReadableByOthers);
     m_quickUnlockAfter->setCurrentIndex(int(quickUnlockIndex(data.quickUnlockMinutes)));
     m_quickUnlockAfter->setEnabled(quickUnlockAvailable && data.quickUnlock);
     m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), data.clearClipboardSeconds)));
@@ -294,8 +290,6 @@ void GeneralPage::retranslate()
     m_lockWithScreenRow->label()->setText(tr("Lock When the Screen Locks"));
     m_lockWithScreenRow->setDetail(tr("Also when the computer goes to sleep."));
     m_quickUnlockRow->label()->setText(tr("Unlock with System Password"));
-    m_memoryNote->setText(tr("On this system, other programs you run can read this app’s memory, and with it an "
-                             "unlocked database."));
     m_quickUnlockAfterRow->label()->setText(tr("Ask for the Database Password Again After"));
     std::vector<std::string> lifetimes;
     for (const int minutes : quickUnlockChoices())

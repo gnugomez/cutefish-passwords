@@ -63,7 +63,6 @@ private:
     SettingRow* m_quickUnlockRow;
     cutefish::ui::Switch* m_quickUnlock;
     SettingRow* m_quickUnlockAfterRow;
-    Footnote* m_memoryNote;
     cutefish::ui::RowComboBox* m_quickUnlockAfter;
     SectionLabel* m_clipboardLabel;
     SettingRow* m_clearClipboardRow;

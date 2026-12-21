@@ -82,11 +82,13 @@ add_subdirectory(src/app)
 add_subdirectory(src/secrets)
 add_subdirectory(src/browser)
 add_subdirectory(src/ui)
+add_subdirectory(src/filedialog)
 add_subdirectory(src/shell)
 
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_compile_definitions(${PROJECT_NAME} PRIVATE PASSWORDS_VERSION="${PROJECT_VERSION}"
-    PASSWORDS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/${PROJECT_NAME}")
+    PASSWORDS_EXECUTABLE_PATH="${CMAKE_INSTALL_FULL_BINDIR}/${PROJECT_NAME}"
+    PASSWORDS_FILE_DIALOG_PATH="${CMAKE_INSTALL_FULL_LIBEXECDIR}/cutefish-passwords-file-dialog")
 target_link_libraries(${PROJECT_NAME} PRIVATE passwords-shell passwords-app-clipboard)
 target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra)
 
@@ -95,8 +97,15 @@ add_executable(cutefish-passwords-browser-host src/browser/host_main.cpp)
 target_link_libraries(cutefish-passwords-browser-host PRIVATE passwords-browser-host Cutefish::ToolkitBase)
 target_compile_options(cutefish-passwords-browser-host PRIVATE -Wall -Wextra)
 
+# The application's file dialogs, each in a process of its own that the
+# desktop portal accepts as a caller.
+add_executable(cutefish-passwords-file-dialog src/filedialog/helper_main.cpp)
+target_link_libraries(cutefish-passwords-file-dialog PRIVATE passwords-filedialog)
+target_compile_options(cutefish-passwords-file-dialog PRIVATE -Wall -Wextra)
+
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(TARGETS cutefish-passwords-browser-host RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
+install(TARGETS cutefish-passwords-browser-host cutefish-passwords-file-dialog
+        RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
 # A second launch, the browser host and the keyring's activation start the
 # application through the bus by this name.

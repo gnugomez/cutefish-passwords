@@ -6,45 +6,30 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 
-#include <fstream>
-#include <string>
-
 // What the programs do first, before anything holds a secret.
 namespace passwords::hardening {
 
-// No core file of this process written by the kernel itself, so a crash
-// writes no decrypted database to disk that way. The kernel ignores the
-// limit when the system pipes cores to a collector (core(5)): the
-// collector then decides; the common one honors the limit, others may
-// not. Only refuseTracing() stops the kernel handing out the core at all.
-// True when set.
-inline bool disableCoreDumps()
-{
-    const rlimit none{0, 0};
-    return ::setrlimit(RLIMIT_CORE, &none) == 0;
-}
-
-// No core file either way, and no other process of the user may attach to
-// this one or read its memory. The application itself does not do this:
-// the desktop portal refuses every request of a process whose /proc
-// entries it cannot open, and the application's file dialogs go through
-// it (links and the file manager do not).
+// No other process of the user may attach to this one or read its memory
+// (only one with CAP_SYS_PTRACE may), and the kernel neither writes a core
+// file of it nor pipes one to a crash collector. Its /proc entries other
+// than the world-readable ones (stat, status, cmdline, cgroup) become
+// root's, which the desktop portal refuses in a caller: the application's
+// file dialogs run in a helper process that stays dumpable. A program
+// started afterwards is dumpable again once it has called exec. True when
+// set.
 inline bool refuseTracing()
 {
     return ::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0;
 }
 
-// Whether any process of the same user may attach to a dumpable process
-// and read its memory: the Yama module's ptrace_scope (at `scopePath`,
-// /proc/sys/kernel/yama/ptrace_scope) is 0, or there is no such module.
-// Above 0 only a parent, root or a process the target allowed may.
-inline bool othersMayTrace(const std::string& scopePath)
+// For a process that stays dumpable for a while, as the browser relay does
+// until the application's first answer: the kernel itself writes no core
+// file. It ignores the limit when cores are piped to a collector
+// (core(5)), which then decides for itself. True when set.
+inline bool disableCoreDumps()
 {
-    std::ifstream scope(scopePath);
-    int value = 0;
-    if (!(scope >> value))
-        return true;
-    return value == 0;
+    const rlimit none{0, 0};
+    return ::setrlimit(RLIMIT_CORE, &none) == 0;
 }
 
 } // namespace passwords::hardening

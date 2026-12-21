@@ -11,6 +11,7 @@ add_library(passwords-shell STATIC
     databasesettings.cpp
     desktopservices.cpp
     editingcontroller.cpp
+    filedialogs.cpp
     importcontroller.cpp
     keyring.cpp
     keyringprompter.cpp
@@ -26,5 +27,6 @@ add_library(passwords-shell STATIC
     unlockprompt.cpp
     windowcontroller.cpp
 )
-target_link_libraries(passwords-shell PUBLIC passwords-ui passwords-app passwords-secrets passwords-browser Cutefish::Toolkit)
+target_link_libraries(passwords-shell PUBLIC passwords-ui passwords-app passwords-secrets passwords-browser passwords-filedialog-protocol
+    Cutefish::Toolkit)
 target_compile_options(passwords-shell PRIVATE -Wall -Wextra)
