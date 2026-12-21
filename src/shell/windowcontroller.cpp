@@ -81,7 +81,7 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
         m_quickAttempt = false;
         ui::UnlockView& view = m_window.unlockView();
         view.showPasswordForm();
-        view.showError(tr("The database’s password or key file was changed. Enter the new one to unlock."));
+        view.showError(tr("The password or key file was changed."), tr("Enter the database’s new one to unlock."));
     }));
     m_subscriptions.push_back(session.keyChangedElsewhere.connect([this] {
         m_window.unlockView().showError(
@@ -213,11 +213,12 @@ void WindowController::quickUnlockFinished(app::QuickUnlockResult result)
         break;
     case app::QuickUnlockResult::Denied:
         view.showPasswordForm();
-        view.showError(tr("Your system password wasn’t accepted. Enter the database’s password instead."));
+        view.showError(tr("Your system password wasn’t accepted."), tr("Enter the database’s password instead."));
         break;
     case app::QuickUnlockResult::Unavailable:
         view.showPasswordForm();
-        view.showNotice(tr("Your system password can’t be asked for now. Enter the database’s password instead."));
+        view.showNotice(tr("Your system password can’t be asked for now."),
+                        tr("Enter the database’s password instead."));
         break;
     }
 }

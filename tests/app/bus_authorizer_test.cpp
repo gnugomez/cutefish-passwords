@@ -57,6 +57,11 @@ protected:
             this->cancellation = cancellation;
             // The descriptor arrives as a new one in this process.
             if (const auto pidfd = std::get<1>(subject).find("pidfd"); pidfd != std::get<1>(subject).end()) {
+                const auto uid = std::get<1>(subject).find("uid");
+                if (uid == std::get<1>(subject).end() || !uid->second.get<int32_t>()) {
+                    call.replyError("org.freedesktop.PolicyKit1.Error.Failed", "'pidfd' specified without 'uid'");
+                    return;
+                }
                 if (const std::optional<dbus::UnixFd> fd = pidfd->second.get<dbus::UnixFd>())
                     subjectPid = pidOf(fd->fd());
             }
@@ -148,6 +153,7 @@ TEST_F(BusAuthorizerTest, ItAsksForThisProcessAndLetsTheAgentAsk)
     EXPECT_EQ(kind, "unix-process");
     EXPECT_EQ(details.at("pid").get<uint32_t>(), uint32_t(::getpid()));
     EXPECT_GT(details.at("start-time").value<uint64_t>(), 0u);
+    EXPECT_EQ(details.at("uid").get<int32_t>(), int32_t(::getuid()));
     EXPECT_EQ(subjectPid, ::getpid());
     EXPECT_FALSE(authorizer->isAsking());
 }
