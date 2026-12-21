@@ -120,6 +120,9 @@ private:
     // The Sync section's, in syncsettings.cpp.
     void connectSync();
     void syncCommandEdited(ui::SyncCommand command, const std::string& text);
+    void syncCommandTyped(ui::SyncCommand command, const std::string& text);
+    void commitTypedCommands();
+    bool commandIsReady(ui::SyncCommand command) const;
     void syncAutomaticToggled(bool on);
     void syncTimeoutChosen(int seconds);
     void syncNow();
@@ -149,6 +152,14 @@ private:
         std::string problem;
     };
     std::optional<RejectedCommand> m_rejected[2];
+    // A sync command still being typed: what Sync and Upload go by, and
+    // commit, before its editing ends.
+    struct TypedCommand
+    {
+        std::string path;
+        std::string text;
+    };
+    std::optional<TypedCommand> m_typed[2];
     std::shared_ptr<char> m_alive = std::make_shared<char>();
     std::vector<cutefish::base::Subscription> m_subscriptions;
 };

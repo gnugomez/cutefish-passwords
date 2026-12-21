@@ -34,6 +34,8 @@ void SettingsController::connectSync()
     ui::SettingsContext& context = m_databaseSettings->context();
     m_subscriptions.push_back(context.syncCommandEdited.connect(
         [this](ui::SyncCommand command, std::string text) { syncCommandEdited(command, text); }));
+    m_subscriptions.push_back(context.syncCommandTyped.connect(
+        [this](ui::SyncCommand command, std::string text) { syncCommandTyped(command, text); }));
     m_subscriptions.push_back(context.syncAutomaticToggled.connect([this](bool on) { syncAutomaticToggled(on); }));
     m_subscriptions.push_back(context.syncTimeoutChosen.connect([this](int seconds) { syncTimeoutChosen(seconds); }));
     m_subscriptions.push_back(context.syncNowRequested.connect([this] { syncNow(); }));
@@ -58,6 +60,7 @@ void SettingsController::syncCommandEdited(ui::SyncCommand command, const std::s
     if (!sync || m_services.session.state() != app::State::Unlocked)
         return;
     const std::string path = m_services.session.databasePath();
+    m_typed[size_t(command)].reset();
     std::optional<RejectedCommand>& rejected = m_rejected[size_t(command)];
     const app::CommandProblem problem = app::checkCommand(text);
     if (problem != app::CommandProblem::None && problem != app::CommandProblem::Empty) {
@@ -73,6 +76,34 @@ void SettingsController::syncCommandEdited(ui::SyncCommand command, const std::s
         settings.automatic = false;
     m_services.preferences.setSyncSettings(path, settings);
     refresh();
+}
+
+void SettingsController::syncCommandTyped(ui::SyncCommand command, const std::string& text)
+{
+    if (!m_sources.sync || m_services.session.state() != app::State::Unlocked)
+        return;
+    m_typed[size_t(command)] = TypedCommand{m_services.session.databasePath(), text};
+    refresh();
+}
+
+void SettingsController::commitTypedCommands()
+{
+    for (const ui::SyncCommand command : {ui::SyncCommand::Download, ui::SyncCommand::Upload}) {
+        const std::optional<TypedCommand> typed = m_typed[size_t(command)];
+        if (typed && typed->path == m_services.session.databasePath())
+            syncCommandEdited(command, typed->text);
+    }
+}
+
+bool SettingsController::commandIsReady(ui::SyncCommand command) const
+{
+    const std::optional<TypedCommand>& typed = m_typed[size_t(command)];
+    if (typed && typed->path == m_services.session.databasePath())
+        return app::checkCommand(typed->text) == app::CommandProblem::None;
+    const app::SyncSettings settings = m_sources.sync->settings();
+    const std::string& stored = command == ui::SyncCommand::Download ? settings.downloadCommand
+                                                                     : settings.uploadCommand;
+    return app::checkCommand(stored) == app::CommandProblem::None;
 }
 
 void SettingsController::syncAutomaticToggled(bool on)
@@ -98,6 +129,7 @@ void SettingsController::syncTimeoutChosen(int seconds)
 
 void SettingsController::syncNow()
 {
+    commitTypedCommands();
     if (m_sources.sync && !m_sources.sync->syncNow())
         m_window.toast().show(tr("A sync can’t start now."));
     refresh();
@@ -105,6 +137,7 @@ void SettingsController::syncNow()
 
 void SettingsController::uploadDatabase()
 {
+    commitTypedCommands();
     if (!m_sources.sync || !m_sources.sync->canUpload())
         return;
     auto confirmation = ui::replaceRemoteCopyConfirmation(databaseDialogParent());
@@ -137,8 +170,8 @@ ui::SyncData SettingsController::syncData() const
     }
     data.automatic = settings.automatic;
     data.timeoutSeconds = settings.timeoutSeconds;
-    data.canSync = sync->isSetUp();
-    data.canUpload = sync->canUpload();
+    data.canSync = commandIsReady(ui::SyncCommand::Download) && commandIsReady(ui::SyncCommand::Upload);
+    data.canUpload = commandIsReady(ui::SyncCommand::Upload);
     if (const std::optional<app::SyncRecord> last = sync->lastSync())
         data.lastSynced = last->time;
     if (sync->isRunning()) {

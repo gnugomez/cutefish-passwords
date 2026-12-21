@@ -242,6 +242,30 @@ TEST_F(SyncShellTest, CommandsAreCheckedAndKeptPerDatabase)
     EXPECT_EQ(preferences->syncSettings(scratch.file("other.kdbx")), app::SyncSettings());
 }
 
+TEST_F(SyncShellTest, CommandsStillBeingTypedAllowAndStartASync)
+{
+    startUnlocked();
+    std::unique_ptr<TestDriver> page = syncPage();
+    ASSERT_NE(page, nullptr);
+    enter(*page, "preferences:downloadCommand", kDownload);
+    EXPECT_FALSE(page->find("preferences:syncNow")->isEnabled());
+
+    ASSERT_TRUE(page->focus("preferences:uploadCommand"));
+    page->typeText("transfer-tool put");
+    page->layout();
+    EXPECT_FALSE(page->find("preferences:syncNow")->isEnabled());
+    EXPECT_FALSE(page->find("preferences:uploadDatabase")->isEnabled());
+    page->typeText(std::string(kUpload).substr(std::string("transfer-tool put").size()));
+    page->layout();
+    EXPECT_EQ(preferences->syncSettings(databasePath).uploadCommand, "");
+    EXPECT_TRUE(page->find("preferences:syncNow")->isEnabled());
+    EXPECT_TRUE(page->find("preferences:uploadDatabase")->isEnabled());
+
+    ASSERT_TRUE(clickOn(*page, "preferences:syncNow"));
+    EXPECT_EQ(preferences->syncSettings(databasePath).uploadCommand, kUpload);
+    EXPECT_TRUE(shell->syncer()->isRunning());
+}
+
 TEST_F(SyncShellTest, SyncNowShowsWhereItIsAndHowItWent)
 {
     writeSampleDatabase(databasePath);
