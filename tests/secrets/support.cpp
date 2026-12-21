@@ -157,14 +157,11 @@ bool MemoryStore::setEntryCustomData(const model::Uuid& uuid, const std::string&
     return false;
 }
 
-bool MemoryStore::setCollectionLabel(const std::string& label)
+void MemoryStore::renameExternally(const std::string& label)
 {
-    if (!m_unlocked || label.empty())
-        return false;
     m_collection.label = label;
     m_collection.modified = now;
-    written();
-    return true;
+    changed.emit();
 }
 
 void MemoryStore::setUnlocked(bool unlocked)

@@ -4,6 +4,7 @@
 #include "shell/keyringprompter.h"
 
 #include "shell/keyringsetup.h"
+#include "shell/keyringtext.h"
 #include "shell/services.h"
 #include "shell/unlockprompt.h"
 
@@ -22,6 +23,24 @@ using cutefish::i18n::trn;
 
 namespace passwords::shell {
 
+namespace {
+
+// How much of a name or a path a card shows.
+constexpr size_t kNameLength = 64;
+constexpr size_t kPathLength = 160;
+
+std::string shownPath(const std::string& path)
+{
+    return shownText(path, kPathLength);
+}
+
+std::string shownName(const std::string& name)
+{
+    return shownText(name, kNameLength);
+}
+
+} // namespace
+
 struct KeyringPrompter::Access
 {
     std::unique_ptr<ui::PromptDialog> dialog;
@@ -33,31 +52,35 @@ ProgramName programName(const secrets::Program& program)
 {
     using Kind = secrets::Program::Kind;
     ProgramName shown;
-    const std::string helper = baseName(program.helper);
+    const std::string helper = shownName(baseName(program.helper));
     switch (program.kind) {
     case Kind::Unknown:
         shown.name = tr("An app");
         if (!helper.empty())
-            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", program.helper}}));
+            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", shownPath(program.helper)}}));
         break;
     case Kind::Executable:
     case Kind::Script:
-        shown.name = baseName(program.path);
-        shown.notes.push_back(program.path);
+        shown.name = shownName(baseName(program.path));
+        shown.notes.push_back(shownPath(program.path));
         if (!helper.empty())
-            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", program.helper}}));
+            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", shownPath(program.helper)}}));
         break;
     case Kind::Terminal:
         shown.name = format(tr("{helper} (run from {terminal})"),
-                            {{"helper", helper}, {"terminal", baseName(program.path)}});
-        shown.notes.push_back(program.helper);
+                            {{"helper", helper}, {"terminal", shownName(baseName(program.path))}});
+        shown.notes.push_back(shownPath(program.helper));
         break;
     case Kind::Service:
-        shown.name = format(tr("{helper} (run by {unit})"), {{"helper", helper}, {"unit", program.path}});
-        shown.notes.push_back(program.helper);
+        shown.name = format(tr("{helper} (run by {unit})"), {{"helper", helper}, {"unit", shownName(program.path)}});
+        shown.notes.push_back(shownPath(program.helper));
         break;
     case Kind::App:
-        shown.name = program.path;
+        shown.name = shownName(program.path);
+        break;
+    case Kind::Sandboxed:
+        shown.name = format(tr("{app} (unverified)"), {{"app", shownName(program.path)}});
+        shown.notes.push_back(tr("Sandboxed; the name is not checked"));
         break;
     }
     return shown;
@@ -67,10 +90,11 @@ ui::PromptContent accessPromptContent(const secrets::AccessRequest& request)
 {
     using Purpose = secrets::AccessRequest::Purpose;
     const ProgramName program = programName(request.caller.program);
-    const bool known = request.caller.program.kind != secrets::Program::Kind::Unknown;
+    // Only a program that can be remembered is offered Always Allow.
+    const bool known = !secrets::programKey(request.caller.program).empty();
     ui::PromptContent content;
     content.kind = ui::PromptContent::Kind::AppAccess;
-    const std::string item = request.items.empty() ? std::string() : request.items.front().label;
+    const std::string item = request.items.empty() ? std::string() : shownName(request.items.front().label);
     if (request.items.size() == 1) {
         const std::string name = item.empty() ? std::string(tr("Untitled")) : item;
         const char* pattern = request.purpose == Purpose::Change   ? tr("{app} wants to change “{item}”")
@@ -85,21 +109,25 @@ ui::PromptContent accessPromptContent(const secrets::AccessRequest& request)
                                                  : trn("{app} wants to use {n} item", "{app} wants to use {n} items", count);
         content.title = format(pattern, {{"app", program.name}});
         for (const secrets::AccessRequest::Item& entry : request.items)
-            content.items.push_back(entry.label);
+            content.items.push_back(shownName(entry.label));
     }
     content.notes = program.notes;
+    // Always Allow keeps what was asked: reading, or reading, changing and
+    // deleting (secrets/access.h).
     if (!known)
         content.message = tr("This app cannot be told apart from others, so it is asked each time.");
     else if (request.items.size() > 1)
         content.message = request.purpose == Purpose::Read
-                              ? tr("Other apps stored these. Always Allow lets this app use them from now on.")
-                              : tr("Other apps stored these. Always Allow lets this app use and change them from now "
-                                   "on.");
+                              ? tr("Other apps stored these. Always Allow lets this app read them from now on, not "
+                                   "change or delete them. This keeps apps apart; it can’t stop harmful software.")
+                              : tr("Other apps stored these. Always Allow lets this app read, change and delete them "
+                                   "from now on. This keeps apps apart; it can’t stop harmful software.");
     else
         content.message = request.purpose == Purpose::Read
-                              ? tr("Another app stored this. Always Allow lets this app use it from now on.")
-                              : tr("Another app stored this. Always Allow lets this app use and change it from now "
-                                   "on.");
+                              ? tr("Another app stored this. Always Allow lets this app read it from now on, not "
+                                   "change or delete it. This keeps apps apart; it can’t stop harmful software.")
+                              : tr("Another app stored this. Always Allow lets this app read, change and delete it "
+                                   "from now on. This keeps apps apart; it can’t stop harmful software.");
     content.cancelText = tr("Deny");
     content.confirmText = tr("Allow Once");
     if (known)
@@ -110,8 +138,10 @@ ui::PromptContent accessPromptContent(const secrets::AccessRequest& request)
 std::string askerName(const secrets::UnlockRequest& request)
 {
     if (!request.appId.empty())
-        return request.appId;
-    return baseName(request.caller.executable);
+        return shownName(request.appId);
+    if (request.caller.program.kind == secrets::Program::Kind::Sandboxed)
+        return programName(request.caller.program).name;
+    return shownName(baseName(request.caller.executable));
 }
 
 KeyringPrompter::KeyringPrompter(Services& services, UnlockPrompt& card, std::string iconName)
@@ -218,7 +248,9 @@ secrets::PromptHandle KeyringPrompter::unlock(const secrets::UnlockRequest& requ
     if (!windowAsks) {
         if (!m_card.isOpen())
             pending->ownsCard = true;
-        const std::string path = request.appId.empty() ? request.caller.executable : std::string();
+        const bool sandboxed = !request.appId.empty()
+                            || request.caller.program.kind == secrets::Program::Kind::Sandboxed;
+        const std::string path = sandboxed ? std::string() : shownPath(request.caller.executable);
         if (!m_card.show(UnlockReason{UnlockReason::Asker::App, name, path})) {
             answer(false);
             return {};

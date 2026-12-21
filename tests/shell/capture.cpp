@@ -725,6 +725,8 @@ int main(int argc, char** argv)
             captureAccess("prompt-app-access-terminal", request);
             request.caller.program = {};
             captureAccess("prompt-app-access-unknown", request);
+            request.caller.program = {secrets::Program::Kind::Sandboxed, "org.example.Notes", ""};
+            captureAccess("prompt-app-access-sandbox", request);
         }
 
         // Another device's copy beside the database: the window offers it.

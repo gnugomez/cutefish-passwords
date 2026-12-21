@@ -777,6 +777,17 @@ the bus), the application watches the name and takes it as soon as it is
 free, and the Hand Over page shows the steps. Nothing is stopped by the
 application itself.
 
+The keyring serves whichever database is open, and the file chooses the
+group: the group named by the file's `FDO_SECRETS_EXPOSED_GROUP` setting
+when there is one (so that another program serving the same file serves
+the same group), else the group `Keyring` directly under the root. A file
+someone else made or shares can so name any of its groups, and every
+program on the bus then reads that group's titles, user names, URLs and
+notes. The root, the recycle bin and anything in it are never served,
+whatever the setting says. The collection's label is the group's name:
+any client may read it, none may set it (a set answers InvalidArgs, as an
+item's refused setters do).
+
 On, it also writes
 `<data directory>/dbus-1/services/org.freedesktop.secrets.service`, which
 starts the installed application with `--background` for the name, and
@@ -798,7 +809,14 @@ that name keeps working unchanged. A sandboxed app's secret is an item with
 its `app_id` attribute, 64 random bytes made on first use and handed out
 only once saved; one imported from the previous keyring is handed out as
 it is. A dismissed unlock or a request the portal closes is answered
-canceled.
+canceled. The secret is written to the descriptor the app passed through
+the portal (the specification says only that it is writable), never
+waiting on it: a socket with a non-blocking send, a pipe through a
+non-blocking description of our own, anything else with the descriptor
+made non-blocking for the write. A full pipe or socket, or a reader that
+went, fails that request (2) and nothing else; the application ignores
+`SIGPIPE` for good measure. A regular file ignores the non-blocking flag;
+a sandboxed app cannot normally mount a file system that would hang.
 
 Only the desktop portal may ask for an app's secret: `RetrieveSecret` is
 answered only when its sender is the current owner of
@@ -813,7 +831,10 @@ A locked database is asked for once for all waiting apps:
 (`shell::UnlockPrompt`, one `ui::PromptDialog`) naming the app that asked
 (its executable's name, or the sandboxed app's id), with the hardware key's
 states and a wrong password in the prompt. Cancel, a close by the
-compositor, a withdrawn request and quitting answer locked; an unlock in
+compositor, a withdrawn request and quitting answer locked. When every
+program waiting for it has disconnected (or the portal closed its
+request), the prompt is taken down with no quiet time after it; an
+unlock in
 the main window answers everyone waiting. While the main window is in
 front no prompt opens: the unlock form is there, a toast says which app
 waits, and the app waits for the unlock (so does a browser's request for a
@@ -841,12 +862,28 @@ through CreateItem are. A program not on the list gets one card
 (`shell::KeyringPrompter`, the same `ui::PromptDialog`): "<app> wants to
 use “<item>”", its path and what it ran through in small lines, and Deny,
 Allow Once and Always Allow. Always Allow writes the program into the
-list; Allow Once covers that call and the same connection for 30 seconds;
+list for what was asked: from a card about reading, reading only, and a
+later change or deletion asks again; from a card about changing or
+deleting, reading, changing and deleting. The card says which, and says
+that this keeps apps apart and cannot stop harmful software. Allow Once
+covers that call and the same connection for 30 seconds, for what was
+asked (a change allows reading too);
 Deny fails the call and keeps the card away for that program and item for
 a minute. Nothing is ever denied for good without a card. A batch
 (GetSecrets, or a search that unlocks several items) is one card listing
 the items. Cards come one at a time, after the unlock card, and the same
-program's requests join the card already queued.
+program's requests join the card already queued. At most four cards wait
+for one program, and eight for all unknown programs together (each of
+their connections is a program of its own); a request past that fails at
+once, as a denial does.
+
+What a client stores is bounded: a secret of 1 MiB, a label of 64 KiB,
+64 attributes per call, names of 1 KiB and values of 64 KiB. A client may
+not write the password, one-time-code fields, protected fields, passkey
+fields or the access list through attributes. It may write `URL` and
+`UserName`, which the other programs that serve the same file map to the
+same fields; such entries stay in the served group, which marks them as
+the keyring's.
 
 How the bus waits: a client that searches first, as the reference library
 does, finds the items it may not use in the "locked" list (Item.Locked is
@@ -860,25 +897,69 @@ cannot wait (a property's setter has no reply to hold) and is refused for a
 program not on the list.
 
 Who the program is (`secrets/program.h`): the executable of the process
-that owns the bus connection, pinned by the bus's process descriptor. For
+that owns the bus connection, pinned by the bus's process descriptor. It
+is found off the event loop (`secrets::CallerIdentifier`, at most two
+threads of its own at a time), because it reads files the process names
+(its executable's path, its script, its sandbox's information file), and
+a file system that does not answer would otherwise freeze the
+application; a caller not found within 5 seconds is unknown for that
+connection. The threads are not joined, so one stuck for good does not
+keep the application from quitting. For
 a shell, an interpreter or a launcher that only runs another program (a
 short list of file names in `secrets/compat.h`, and `/etc/shells`), it is
 the first ancestor that is none of these, each parent pinned in turn and
 the parent link checked again after pinning; the helper is kept beside it,
 so "mail client through the command-line client" and the command-line
 client run by something else are different programs. An interpreter
-running a script file is that script. A chain that ends at an interactive
-shell is "<helper> (run from <terminal>)"; one that ends at the service
-manager is "<helper> (run by <unit>)" when it was started as a service of
-its own. A parent that went away, a process that was moved to another
-parent, or anything unreadable makes the program unknown: it is always
-asked and never remembered. A sandboxed app is its app id, and the
-portal's per-app secret is its own from the start.
+whose first argument is a script file is that script; an interpreter
+given any other option first is unknown, as an option can make it run
+other code. A runtime that runs whichever app started it (a language
+runtime, an application shell, a compatibility layer, the sandbox's own
+helpers; the list is in `secrets/compat.h`) is unknown. A chain that ends
+at an interactive shell is "<helper> (run from <terminal>)"; one that
+ends at the service manager is "<helper> (run by <unit>)" when it was
+started as a service of its own. The unit is read from the process's
+control group, which the user's own processes choose, so it is shown and
+never remembered: such a program is asked each time. A parent that went
+away, a process that was moved to another parent, or anything unreadable
+makes the program unknown: it is always asked, never remembered, and
+never put on the list of an item it creates.
+
+An executable is only taken when it is the file its path names here: the
+process must be in the application's mount namespace, and the device and
+inode of its executable must be those of the file at that path (a program
+replaced by an update keeps its path). Otherwise it is unknown.
+
+A process in a sandbox (the sandbox's information file in the root of
+the process, read through `/proc/<pid>/root`, or a sandbox's control
+group) is that sandbox's app: the app id the file names, shown as
+"<app id> (unverified)" and remembered as such, never as any other app.
+The bus proxy a sandboxed app talks through has the same file, so an app
+that calls the Secret Service directly is its own app, not the proxy.
+Without an app id it is unknown. The id is the sandbox's word: any
+program that can make a user namespace can write such a file of its own,
+which is why it is shown as unverified and never counts as the portal's
+app. The portal's per-app secret belongs to the app the portal names,
+from the start.
+
+The program is found at the connection's first call and checked again,
+from `/proc` alone, at each call that decides something: a process that
+started another program since (its executable changed) or exited is an
+unknown program for the rest of the connection. What stays possible: a
+process that connects, hands the connection to a child and then starts an
+allowed program before the first call is that program, as the bus names
+the connection's owner and not the code that uses it; so is a process that
+starts the same executable again with other arguments.
 
 The list is kept in the entry's custom data under
 `org.cutefish.Passwords.KeyringAccess`: a version line, then one program
-per line (`exe`, `script`, `terminal`, `service` or `app`, a tab, the path
-or id, and a tab and the helper when there is one), sorted. Changing it
+per line (`exe`, `script`, `terminal`, `app` or `sandbox`, a tab, the
+path or id, and a tab and the helper when there is one), sorted; a
+program that may only read has the helper's field even when empty, then
+a tab and `read`. A line without it allows reading, changing and
+deleting, as every line written before did; a reader that does not know
+the `read` form leaves the line out, so it allows less, never more. A
+`service` line written before is read as nothing. Changing it
 saves the database but makes no history item. Programs are named by path,
 so an update installed at the same path stays allowed, and a different
 program put at that path is allowed too. When two copies of the database
@@ -892,8 +973,13 @@ What this protects and what it does not: it keeps ordinary apps from
 reading each other's secrets without the user noticing. It cannot stop
 harmful software that runs as the same user: such a program can read the
 memory of Passwords or of the program it imitates, put its own executable
-at an allowed path, or run an allowed program with its own arguments. It
-names programs, not what they do with a secret once they have it.
+at an allowed path, run an allowed program with its own arguments, hand
+its connection to an allowed program as above, or write a sandbox's
+information file of its own. It names programs, not what they do with a
+secret once they have it.
+
+Sessions' keys (the encrypted transfer's) are scrubbed when the session is
+closed, when its client disconnects and when the provider stops.
 
 "Import from the Current Keyring…" copies every item of the keyring that
 has the name now into the group, before taking over, keeping each item's

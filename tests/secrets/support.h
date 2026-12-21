@@ -76,7 +76,8 @@ public:
     bool updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified) override;
     bool removeEntry(const model::Uuid& uuid) override;
     bool setEntryCustomData(const model::Uuid& uuid, const std::string& key, std::optional<std::string> value) override;
-    bool setCollectionLabel(const std::string& label) override;
+    // The group renamed by the user.
+    void renameExternally(const std::string& label);
     void lock() override { setUnlocked(false); }
     WriteState writeState() const override { return m_writeState; }
     void retryWrite() override { ++retries; }

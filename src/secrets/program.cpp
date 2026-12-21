@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -29,10 +30,15 @@ struct KindName
     std::string_view name;
 };
 
+// A service's line, written before units were for showing only, reads as
+// unknown.
 constexpr KindName kKindNames[] = {
-    {Program::Kind::Executable, "exe"}, {Program::Kind::Script, "script"},   {Program::Kind::Terminal, "terminal"},
-    {Program::Kind::Service, "service"}, {Program::Kind::App, "app"},
+    {Program::Kind::Executable, "exe"}, {Program::Kind::Script, "script"},     {Program::Kind::Terminal, "terminal"},
+    {Program::Kind::App, "app"},        {Program::Kind::Sandboxed, "sandbox"},
 };
+
+// Larger than any sandbox's information file.
+constexpr size_t kMaxInfoSize = 64 * 1024;
 
 std::string escapeField(std::string_view text)
 {
@@ -112,7 +118,7 @@ bool contains(const std::vector<std::string>& names, const std::string& name)
     return std::find(names.begin(), names.end(), name) != names.end();
 }
 
-std::string readLink(const std::string& path)
+std::string readLink(const std::string& path, bool* deleted = nullptr)
 {
     char buffer[4096];
     const ssize_t length = ::readlink(path.c_str(), buffer, sizeof(buffer) - 1);
@@ -120,8 +126,11 @@ std::string readLink(const std::string& path)
         return {};
     std::string target(buffer, size_t(length));
     // A program replaced by an update while it runs: still the same path.
-    if (target.ends_with(kDeleted))
+    const bool replaced = target.ends_with(kDeleted);
+    if (replaced)
         target.resize(target.size() - kDeleted.size());
+    if (deleted)
+        *deleted = replaced;
     return target;
 }
 
@@ -138,6 +147,7 @@ struct Stat
     uint32_t parent = 0;
     uint32_t sessionId = 0;
     bool hasTerminal = false;
+    uint64_t startTime = 0;
 };
 
 std::optional<Stat> readStat(uint32_t pid)
@@ -155,7 +165,16 @@ std::optional<Stat> readStat(uint32_t pid)
     long terminal = 0;
     if (!(rest >> state >> parent >> group >> session >> terminal))
         return std::nullopt;
-    return Stat{uint32_t(std::max(0L, parent)), uint32_t(std::max(0L, session)), terminal != 0};
+    // Fields 8 to 21 of proc(5), then the start time.
+    std::string skipped;
+    for (int field = 8; field <= 21; ++field) {
+        if (!(rest >> skipped))
+            return std::nullopt;
+    }
+    uint64_t startTime = 0;
+    if (!(rest >> startTime))
+        return std::nullopt;
+    return Stat{uint32_t(std::max(0L, parent)), uint32_t(std::max(0L, session)), terminal != 0, startTime};
 }
 
 // The process a process descriptor refers to; -1 once it exited, nullopt
@@ -194,30 +213,135 @@ private:
     int m_fd;
 };
 
-// The script an interpreter was given: its first argument that is not an
-// option, when that is a file. Code given inline or a module is none.
-std::string scriptOf(const ProcessInfo& process)
+struct Script
 {
-    for (size_t i = 1; i < process.arguments.size(); ++i) {
-        const std::string& argument = process.arguments[i];
-        if (argument == "-c" || argument == "-e" || argument == "-E" || argument == "-m" || argument == "--eval"
-            || argument == "-")
+    enum class Kind {
+        // No script: code given inline, a module, or nothing that is a
+        // file. The interpreter runs for its parent.
+        None,
+        // `path` is the script.
+        File,
+        // An option came before anything else: it may make the
+        // interpreter run other code than a file named after it.
+        Refused,
+    };
+
+    Kind kind = Kind::None;
+    std::string path;
+};
+
+// The script an interpreter was given: its first argument, when that is a
+// file. Code given inline or a module is none; any other option first is
+// refused.
+Script scriptOf(const ProcessInfo& process)
+{
+    if (process.arguments.size() < 2)
+        return {};
+    const std::string& argument = process.arguments[1];
+    if (argument == "-c" || argument == "-e" || argument == "-E" || argument == "-m" || argument == "--eval"
+        || argument == "-")
+        return {};
+    if (argument.starts_with("-"))
+        return Script{Script::Kind::Refused, {}};
+    std::filesystem::path path(argument);
+    if (path.is_relative()) {
+        if (process.workingDirectory.empty())
             return {};
-        if (argument.starts_with("-"))
+        path = std::filesystem::path(process.workingDirectory) / path;
+    }
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error))
+        return {};
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, error);
+    return Script{Script::Kind::File, error ? path.lexically_normal().string() : canonical.string()};
+}
+
+bool isAppId(std::string_view id)
+{
+    if (id.empty() || id.size() > 255 || id.front() == '.' || id.find('.') == std::string_view::npos)
+        return false;
+    return std::all_of(id.begin(), id.end(), [](char c) {
+        return std::isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-';
+    });
+}
+
+// The app id in a sandbox's information file: "name" in its group
+// "Application"; "" when there is none.
+std::string appIdOf(std::string_view info)
+{
+    const std::string group = "[" + std::string(compat::SandboxInfoGroup) + "]";
+    bool inGroup = false;
+    size_t start = 0;
+    while (start < info.size()) {
+        size_t end = info.find('\n', start);
+        if (end == std::string_view::npos)
+            end = info.size();
+        std::string_view line = info.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && std::isspace((unsigned char)line.back()))
+            line.remove_suffix(1);
+        if (line.starts_with("[")) {
+            inGroup = line == group;
             continue;
-        std::filesystem::path path(argument);
-        if (path.is_relative()) {
-            if (process.workingDirectory.empty())
-                return {};
-            path = std::filesystem::path(process.workingDirectory) / path;
         }
-        std::error_code error;
-        if (!std::filesystem::is_regular_file(path, error))
-            return {};
-        const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, error);
-        return error ? path.lexically_normal().string() : canonical.string();
+        if (!inGroup)
+            continue;
+        const size_t equals = line.find('=');
+        if (equals == std::string_view::npos)
+            continue;
+        std::string_view key = line.substr(0, equals);
+        while (!key.empty() && std::isspace((unsigned char)key.back()))
+            key.remove_suffix(1);
+        if (key != compat::SandboxInfoKey)
+            continue;
+        std::string_view value = line.substr(equals + 1);
+        while (!value.empty() && std::isspace((unsigned char)value.front()))
+            value.remove_prefix(1);
+        return isAppId(value) ? std::string(value) : std::string();
     }
     return {};
+}
+
+// The sandbox's information file in the process's root, through the
+// process's own view of its file system; nullopt when there is none.
+std::optional<std::string> readSandboxInfo(const std::string& base)
+{
+    const std::string path = base + "/root/" + std::string(compat::SandboxInfoFile);
+    // Not a pipe or a device to wait on.
+    const Descriptor file(::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_NOCTTY | O_CLOEXEC));
+    if (file.get() < 0)
+        return std::nullopt;
+    struct stat status{};
+    if (::fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) || status.st_size > off_t(kMaxInfoSize))
+        return std::string();
+    std::string content(size_t(status.st_size), '\0');
+    size_t done = 0;
+    while (done < content.size()) {
+        const ssize_t count = ::read(file.get(), content.data() + done, content.size() - done);
+        if (count <= 0)
+            break;
+        done += size_t(count);
+    }
+    content.resize(done);
+    return content;
+}
+
+// Whether the executable the process runs is the file its path names in
+// this process's mount namespace.
+bool isVerified(const std::string& base, const std::string& executable, bool replaced)
+{
+    const std::string ours = readLink("/proc/self/ns/mnt");
+    if (ours.empty() || readLink(base + "/ns/mnt") != ours)
+        return false;
+    // A program replaced by an update is no longer at its path; the path
+    // stays its name (see readLink).
+    if (replaced)
+        return true;
+    struct stat running{};
+    struct stat named{};
+    if (::stat((base + "/exe").c_str(), &running) != 0 || ::stat(executable.c_str(), &named) != 0)
+        return false;
+    return running.st_dev == named.st_dev && running.st_ino == named.st_ino;
 }
 
 enum class Role {
@@ -225,6 +349,7 @@ enum class Role {
     Shell,
     Interpreter,
     Helper,
+    Runtime,
     Manager,
 };
 
@@ -254,6 +379,8 @@ public:
             return Role::Manager;
         if (contains(m_rules.helpers, name))
             return Role::Helper;
+        if (contains(m_rules.runtimes, name) || contains(m_rules.runtimes, withoutVersion(name)))
+            return Role::Runtime;
         if (contains(m_shells, name) || contains(m_shells, withoutVersion(name)))
             return Role::Shell;
         if (contains(m_rules.interpreters, name) || contains(m_rules.interpreters, withoutVersion(name)))
@@ -275,7 +402,7 @@ bool isInteractiveShell(const ProcessInfo& process, Role role)
 
 std::string programKey(const Program& program)
 {
-    if (program.kind == Program::Kind::Unknown || program.path.empty())
+    if (program.kind == Program::Kind::Unknown || program.kind == Program::Kind::Service || program.path.empty())
         return {};
     std::string_view name;
     for (const KindName& entry : kKindNames) {
@@ -324,7 +451,9 @@ std::optional<ProcessInfo> readProcess(uint32_t pid, int processFd)
     process.parent = stat->parent;
     process.sessionId = stat->sessionId;
     process.hasTerminal = stat->hasTerminal;
-    process.executable = readLink(base + "/exe");
+    process.startTime = stat->startTime;
+    bool replaced = false;
+    process.executable = readLink(base + "/exe", &replaced);
     process.workingDirectory = readLink(base + "/cwd");
     const std::string commandLine = readFile(base + "/cmdline");
     size_t start = 0;
@@ -341,6 +470,16 @@ std::optional<ProcessInfo> readProcess(uint32_t pid, int processFd)
         if (line.rfind("0::", 0) == 0)
             process.unit = baseNameOf(line.substr(3));
     }
+    if (const std::optional<std::string> info = readSandboxInfo(base)) {
+        process.sandboxed = true;
+        process.appId = appIdOf(*info);
+    }
+    for (const std::string_view prefix : compat::SandboxScopePrefixes) {
+        if (process.unit.starts_with(prefix))
+            process.sandboxed = true;
+    }
+    if (!process.sandboxed && !process.executable.empty())
+        process.verified = isVerified(base, process.executable, replaced);
     // Read before the check, so a process that exits in between is caught.
     if (processFd >= 0 && pidOfDescriptor(processFd) != long(pid))
         return std::nullopt;
@@ -366,6 +505,19 @@ ProcessReader systemProcesses()
     };
 }
 
+std::optional<uint64_t> processStartTime(uint32_t pid)
+{
+    const std::optional<Stat> stat = readStat(pid);
+    if (!stat)
+        return std::nullopt;
+    return stat->startTime;
+}
+
+std::string executableLink(uint32_t pid)
+{
+    return readLink("/proc/" + std::to_string(pid) + "/exe");
+}
+
 ProgramRules ProgramRules::standard()
 {
     ProgramRules rules;
@@ -373,6 +525,7 @@ ProgramRules ProgramRules::standard()
     rules.shells.assign(compat::Shells.begin(), compat::Shells.end());
     rules.interpreters.assign(compat::Interpreters.begin(), compat::Interpreters.end());
     rules.helpers.assign(compat::Helpers.begin(), compat::Helpers.end());
+    rules.runtimes.assign(compat::Runtimes.begin(), compat::Runtimes.end());
     rules.managers.assign(compat::ServiceManagers.begin(), compat::ServiceManagers.end());
     return rules;
 }
@@ -381,17 +534,27 @@ Program identifyProgram(const ProcessInfo& caller, const ProcessReader& processe
 {
     if (caller.executable.empty())
         return {};
+    if (caller.sandboxed) {
+        if (caller.appId.empty())
+            return Program{Program::Kind::Unknown, {}, caller.executable};
+        return Program{Program::Kind::Sandboxed, caller.appId, {}};
+    }
     const Classifier classifier(rules);
     const Role role = classifier.roleOf(caller);
-    if (role == Role::Program)
-        return Program{Program::Kind::Executable, caller.executable, {}};
     const std::string helper = caller.executable;
     const Program unknown{Program::Kind::Unknown, {}, helper};
-    if (role == Role::Manager)
+    if (!caller.verified)
+        return role == Role::Program ? Program{} : unknown;
+    if (role == Role::Program)
+        return Program{Program::Kind::Executable, caller.executable, {}};
+    if (role == Role::Manager || role == Role::Runtime)
         return unknown;
     if (role == Role::Interpreter) {
-        if (std::string script = scriptOf(caller); !script.empty())
-            return Program{Program::Kind::Script, std::move(script), helper};
+        Script script = scriptOf(caller);
+        if (script.kind == Script::Kind::Refused)
+            return unknown;
+        if (script.kind == Script::Kind::File)
+            return Program{Program::Kind::Script, std::move(script.path), helper};
     }
 
     ProcessInfo child = caller;
@@ -402,11 +565,13 @@ Program identifyProgram(const ProcessInfo& caller, const ProcessReader& processe
         const std::optional<ProcessInfo> parent = processes ? processes(child.parent, &child) : std::nullopt;
         if (isInteractiveShell(child, childRole)) {
             // Typed by the user: the terminal the shell runs in.
-            if (parent && classifier.roleOf(*parent) != Role::Manager)
+            if (parent && parent->verified && !parent->sandboxed && classifier.roleOf(*parent) != Role::Manager)
                 return Program{Program::Kind::Terminal, parent->executable, helper};
+            if (!child.verified)
+                return unknown;
             return Program{Program::Kind::Terminal, child.executable, helper};
         }
-        if (!parent)
+        if (!parent || !parent->verified || parent->sandboxed)
             return unknown;
         const Role parentRole = classifier.roleOf(*parent);
         const bool leader = child.pid == child.sessionId;
@@ -420,9 +585,14 @@ Program identifyProgram(const ProcessInfo& caller, const ProcessReader& processe
             return unknown;
         if (parentRole == Role::Program)
             return Program{Program::Kind::Executable, parent->executable, helper};
+        if (parentRole == Role::Runtime)
+            return unknown;
         if (parentRole == Role::Interpreter) {
-            if (std::string script = scriptOf(*parent); !script.empty())
-                return Program{Program::Kind::Script, std::move(script), helper};
+            Script script = scriptOf(*parent);
+            if (script.kind == Script::Kind::Refused)
+                return unknown;
+            if (script.kind == Script::Kind::File)
+                return Program{Program::Kind::Script, std::move(script.path), helper};
         }
         child = *parent;
         childRole = parentRole;

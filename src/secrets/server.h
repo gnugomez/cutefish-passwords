@@ -39,7 +39,8 @@ class EventLoop;
 // "default" and "login" name the collection; "session" (a keyring kept in
 // memory until logout) is not served, so ReadAlias answers "/" for it.
 // CreateCollection answers the collection for those aliases and is not
-// supported otherwise; the collection cannot be deleted from the bus.
+// supported otherwise; the collection cannot be deleted from the bus, nor
+// its Label (the group's name) set: a set answers InvalidArgs.
 //
 // Locked. A locked database holds nothing decrypted, so the provider does
 // not know which items exist: the collection reports Locked and no items,
@@ -59,6 +60,8 @@ class EventLoop;
 //     `quietAfterDismiss`: requests meanwhile fail at once with IsLocked or
 //     a dismissed prompt, so no program can bring the card back in a loop.
 //     Unlocking by any other way (the main window) answers every waiter.
+//     When every waiter's client disconnected (or the portal closed its
+//     request), the card is withdrawn, with no quiet time after it.
 //
 // Writes. A change goes through the store's normal save. With
 // `waitForSave` its reply waits until the file is written; a failed save,
@@ -88,13 +91,22 @@ class EventLoop;
 //     stays, and its answer counts for the next call.
 //   - Setting Label or Attributes is refused without asking: a property
 //     has no reply to hold.
-// Allow Once lets that connection use the items for `allowOnceGrace`, so
+// What is allowed is what was asked: Always Allow from a card about
+// reading lets the program read, and a change or deletion asks again;
+// from a card about changing or deleting it may do all three
+// (secrets/access.h). Allow Once lets that connection use the items for
+// `allowOnceGrace`, the same way, so
 // the secret read that follows a prompt, and an immediate second read, do
 // not ask again; another process of the same program still asks. Deny
 // keeps the program from asking about those items for `quietAfterDeny`;
 // its calls fail at once meanwhile. A program that cannot be told
-// (Program::Kind::Unknown) always asks and is never remembered. Locking
-// withdraws the card and forgets every Allow Once.
+// (Program::Kind::Unknown, and a service) always asks and is never
+// remembered. Cards waiting are bounded per program and for all unknown
+// programs together; a request past that fails as a denial does. Locking
+// withdraws the card and forgets every Allow Once. The caller is found
+// off the loop (secrets/caller.h), once per connection, and checked again
+// from /proc at each call: a process that started another program since
+// is unknown from then on.
 //
 // None of this stops a program that means harm: any process of the same
 // user can ptrace another, preload code into it, run its executable with
@@ -106,7 +118,8 @@ class EventLoop;
 // org.freedesktop.impl.portal.Secret at /org/freedesktop/portal/desktop,
 // where the desktop portal looks for it on the provider's name: its
 // RetrieveSecret gives a sandboxed app its own master secret, written raw
-// to the descriptor the portal passes. The secret is an ordinary item with
+// to the descriptor the portal passes, without ever waiting on it: a full
+// pipe or socket, or one nobody reads any more, fails the request. The secret is an ordinary item with
 // the attribute app_id=<the app's id> (and xdg:schema
 // org.freedesktop.portal.Secret when made here), as the reference provider
 // stores it, so an imported one keeps opening the app's data; a missing one
@@ -121,8 +134,10 @@ class EventLoop;
 // sees the sandbox that tells one app from another; the owner is followed
 // with a name watch, calls that come before the bus said who it is wait for
 // that answer, and any other caller gets AccessDenied before anything is
-// asked or made. The access lists never take an app id from a bus caller:
-// Program::Kind::App comes only from the portal's request.
+// asked or made. The access lists never take an app id from a bus caller
+// as the portal's: Program::Kind::App comes only from the portal's
+// request, and a sandboxed bus caller is Program::Kind::Sandboxed, by the
+// app id its sandbox claims, unverified.
 namespace passwords::secrets {
 
 class Store;
@@ -149,17 +164,26 @@ struct ServerOptions
     // What the access lists' Allow Once and Deny expire by.
     std::function<std::chrono::steady_clock::time_point()> clock = [] { return std::chrono::steady_clock::now(); };
     // Describes a caller for the Prompter; null: from the bus's credentials
-    // and /proc (secrets/caller.h).
+    // and /proc, off the loop (secrets/caller.h). `done` may still come
+    // after the returned call is dropped.
     std::function<cutefish::base::dbus::PendingCall(const std::string& busName, std::function<void(Caller)> done)>
         identify;
     // How the default `identify` tells the program behind a helper.
     ProgramRules programRules = ProgramRules::standard();
+    // A caller not described by then is an unknown program for that
+    // connection.
+    std::chrono::milliseconds identifyWait{5000};
     // Per-item access lists, as above. Off: every program may use every
     // item.
     bool askBeforeAccess = false;
     std::chrono::milliseconds accessWait{20000};
     std::chrono::milliseconds allowOnceGrace{30000};
     std::chrono::milliseconds quietAfterDeny{60000};
+    // Access cards waiting, the one shown included: per program, and for
+    // all unknown programs together (each connection of one is a program
+    // of its own). A request past these is refused at once.
+    size_t maxCardsPerProgram = 4;
+    size_t maxUnknownCards = 8;
 };
 
 class Server

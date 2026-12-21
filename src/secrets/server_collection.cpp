@@ -34,9 +34,10 @@ bool Server::Impl::publishCollection()
         object->addMethod("CreateItem", "a{sv}(oayays)b", "oo", [this](dbus::MethodCall& call) { createItem(call); },
                           dbus::ArgumentNames{{"properties", "secret", "replace"}, {"item", "prompt"}});
         object->addProperty("Items", [this] { return itemPaths(); });
+        // The group's name is the user's: every client may read it, none
+        // may change it (an item's setters refuse the same way).
         object->addProperty(
-            "Label", [this] { return store.collection().label; },
-            [this](const std::string& label) { return store.isUnlocked() && store.setCollectionLabel(label); });
+            "Label", [this] { return store.collection().label; }, [](const std::string&) { return false; });
         object->addProperty("Locked", [this] { return !store.isUnlocked(); });
         object->addProperty("Created", [this] { return uint64_t(std::max<model::Time>(0, store.collection().created)); });
         object->addProperty("Modified",
@@ -120,7 +121,8 @@ std::optional<model::Uuid> Server::Impl::replaceTarget(const std::optional<proto
 
 bool Server::Impl::storeItem(const std::optional<std::string>& label,
                              const std::optional<protocol::Attributes>& attributes, const SecretValue& secret,
-                             bool replace, const std::string& owner, std::string& path, std::string& error)
+                             bool replace, const std::string& owner, std::string& path, std::string& error,
+                             const std::optional<model::Uuid>& approved)
 {
     if (!store.isUnlocked()) {
         error = "The database is locked";
@@ -131,7 +133,12 @@ bool Server::Impl::storeItem(const std::optional<std::string>& label,
     change.attributes = attributes;
     change.secret = secret;
 
-    if (const std::optional<model::Uuid> target = replaceTarget(attributes, replace)) {
+    const std::optional<model::Uuid> target = replaceTarget(attributes, replace);
+    if (approved && target != approved) {
+        error = "The item to replace changed while the user was asked";
+        return false;
+    }
+    if (target) {
         const std::optional<StoredEntry> stored = store.entry(*target);
         model::Entry edited = *stored->entry;
         if (std::optional<std::string> refused = applyChange(edited, change)) {
@@ -170,7 +177,7 @@ bool Server::Impl::storeItem(const std::optional<std::string>& label,
         return false;
     }
     if (!owner.empty() && (!creator || programKey(creator->program).empty()))
-        grants[{owner, *created}] = options.clock() + options.allowOnceGrace;
+        grants[{owner, *created}] = Grant{options.clock() + options.allowOnceGrace, Purpose::Change};
     path = itemPathFor(*created);
     return true;
 }
@@ -180,12 +187,14 @@ void Server::Impl::createNow(const std::string& owner, const std::optional<std::
                              bool replace, std::shared_ptr<dbus::MethodCall> held,
                              std::function<void(const std::string&, const std::string&, const std::string&)> finish)
 {
-    auto run = [this, owner, label, attributes, value, replace, finish] {
+    auto run = [this, owner, label, attributes, value, replace, finish](std::optional<model::Uuid> approved) {
         std::string path;
         std::string error;
-        const bool stored = storeItem(label, attributes, *value, replace, owner, path, error);
+        const bool stored = storeItem(label, attributes, *value, replace, owner, path, error, approved);
         app::wipe(value->value);
-        if (!stored)
+        if (!stored && approved && store.isUnlocked())
+            finish({}, protocol::errors::AccessDenied, error);
+        else if (!stored)
             finish({}, store.isUnlocked() ? protocol::errors::InvalidArgs : protocol::errors::IsLocked, error);
         else
             finish(path, {}, {});
@@ -200,14 +209,16 @@ void Server::Impl::createNow(const std::string& owner, const std::optional<std::
             return;
         }
         const std::optional<model::Uuid> target = replaceTarget(attributes, replace);
-        if (!target || mayUse(owner, *target)) {
-            run();
+        if (!target || mayUse(owner, *target, Purpose::Change)) {
+            run(std::nullopt);
             return;
         }
         const model::Uuid uuid = *target;
+        // What the user allowed is replacing that item: if another would be
+        // replaced now, nothing is.
         auto decided = [this, owner, uuid, run, refuse] {
-            if (store.isUnlocked() && mayUse(owner, uuid))
-                run();
+            if (store.isUnlocked() && mayUse(owner, uuid, Purpose::Change))
+                run(uuid);
             else
                 refuse("The user did not allow this program to replace the item");
         };
@@ -318,14 +329,14 @@ std::unique_ptr<dbus::Object> Server::Impl::makeItemObject(const model::Uuid& uu
         }
         auto held = std::make_shared<dbus::MethodCall>(call);
         withCaller(sender, [this, uuid, sender, purpose, held, work](const Caller&) {
-            if (mayUse(sender, uuid)) {
+            if (mayUse(sender, uuid, purpose)) {
                 work(*held);
                 return;
             }
             holdForAccess(
                 *held, purpose, {uuid},
-                [this, uuid, sender, work](dbus::MethodCall& answered) {
-                    if (mayUse(sender, uuid) || !store.entry(uuid))
+                [this, uuid, sender, purpose, work](dbus::MethodCall& answered) {
+                    if (mayUse(sender, uuid, purpose) || !store.entry(uuid))
                         work(answered);
                     else
                         answered.replyError(protocol::errors::AccessDenied,
@@ -452,7 +463,8 @@ std::unique_ptr<dbus::Object> Server::Impl::makeItemObject(const model::Uuid& uu
             return false;
         if (!knownCaller(sender))
             withCaller(sender, [](const Caller&) {});
-        return mayUse(sender, uuid);
+        recheck(sender);
+        return mayUse(sender, uuid, Purpose::Change);
     };
     auto setter = [this, uuid, permitted](ItemChange change) {
         const std::optional<StoredEntry> stored = store.entry(uuid);

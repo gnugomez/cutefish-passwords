@@ -7,6 +7,7 @@
 #include "app/service.h"
 #include "shell/keyringprompter.h"
 #include "shell/keyringsetup.h"
+#include "shell/keyringtext.h"
 #include "shell/privatefile.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
@@ -249,6 +250,29 @@ TEST(ShellLogic, ProgramsAreNamedByWhatTheUserKnows)
     EXPECT_EQ(programName({Kind::App, "org.example.Notes", ""}).name, "org.example.Notes");
     const ProgramName unknown = programName({Kind::Unknown, "", "/usr/bin/lookup-tool"});
     EXPECT_EQ(unknown.notes, (std::vector<std::string>{"Through /usr/bin/lookup-tool"}));
+    // A sandbox's word for its app is shown as such.
+    const ProgramName sandboxed = programName({Kind::Sandboxed, "org.example.Notes", ""});
+    EXPECT_EQ(sandboxed.name, "org.example.Notes (unverified)");
+    EXPECT_EQ(sandboxed.notes.size(), 1u);
+    // What a program chose for its own name cannot reshape the card.
+    const ProgramName odd = programName({Kind::Executable, "/tmp/mail\nreader\u202e", ""});
+    EXPECT_EQ(odd.name, "mail reader");
+    EXPECT_EQ(odd.notes, (std::vector<std::string>{"/tmp/mail reader"}));
+}
+
+TEST(ShellLogic, ShownTextIsOneLineOfPlainCharacters)
+{
+    EXPECT_EQ(shownText("mail-reader"), "mail-reader");
+    EXPECT_EQ(shownText("two\nlines\r\tand\x7f\u0085more"), "two lines  and  more");
+    // Characters that reorder text go: U+202A-U+202E, U+2066-U+2069,
+    // U+200E, U+200F, U+061C.
+    EXPECT_EQ(shownText("a\u202ab\u202ec\u2066d\u2069e\u200ef\u200fg\u061ch"), "abcdefgh");
+    EXPECT_EQ(shownText("line\u2028break"), "line break");
+    EXPECT_EQ(shownText("bad\xff\xc3" "byte"), "bad\ufffd\ufffd" "byte");
+    EXPECT_EQ(shownText("caf\u00e9 \U0001F511"), "caf\u00e9 \U0001F511");
+    EXPECT_EQ(shownText("abcdefghij", 5), "abcd\u2026");
+    EXPECT_EQ(shownText("abcde", 5), "abcde");
+    EXPECT_EQ(shownText(std::string(1000, 'x')).size(), 79u + 3u);
 }
 
 TEST(ShellLogic, TheAccessCardSaysWhoWantsWhat)
@@ -277,4 +301,30 @@ TEST(ShellLogic, TheAccessCardSaysWhoWantsWhat)
     content = accessPromptContent(request);
     EXPECT_EQ(content.title, "An app wants to change 2 items");
     EXPECT_TRUE(content.alternativeText.empty());
+    // Nor can a unit, which any program can name itself after.
+    request.caller.program = {secrets::Program::Kind::Service, "backup.service", "/usr/bin/lookup-tool"};
+    EXPECT_TRUE(accessPromptContent(request).alternativeText.empty());
+    // A sandboxed app can, by its app id, unverified.
+    request.caller.program = {secrets::Program::Kind::Sandboxed, "org.example.Notes", ""};
+    content = accessPromptContent(request);
+    EXPECT_EQ(content.title, "org.example.Notes (unverified) wants to change 2 items");
+    EXPECT_EQ(content.alternativeText, "Always Allow");
+}
+
+TEST(ShellLogic, TheAccessCardSaysWhatAlwaysAllowAllows)
+{
+    secrets::AccessRequest request;
+    request.caller.program = {secrets::Program::Kind::Executable, "/usr/bin/mail-reader", ""};
+    request.items = {{{}, "Mail\n\u202eevil"}};
+    ui::PromptContent content = accessPromptContent(request);
+    EXPECT_EQ(content.title, "mail-reader wants to use “Mail evil”");
+    EXPECT_NE(content.message.find("read it from now on, not change or delete it"), std::string::npos);
+    EXPECT_NE(content.message.find("can’t stop harmful software"), std::string::npos);
+    request.purpose = secrets::AccessRequest::Purpose::Change;
+    EXPECT_NE(accessPromptContent(request).message.find("read, change and delete it"), std::string::npos);
+    request.purpose = secrets::AccessRequest::Purpose::Delete;
+    request.items.push_back({{}, "Chat"});
+    content = accessPromptContent(request);
+    EXPECT_NE(content.message.find("read, change and delete them"), std::string::npos);
+    EXPECT_EQ(content.items, (std::vector<std::string>{"Mail evil", "Chat"}));
 }

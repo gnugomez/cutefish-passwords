@@ -107,7 +107,8 @@ refused; a click on the extension's field icon shows an unlock prompt.
 ### Keyring
 
 Turn on Settings > Keyring to serve other programs' secrets from the
-database's `Keyring` group, and the portal's secret backend for sandboxed
+database's `Keyring` group (or the group the file names for its keyring),
+and the portal's secret backend for sandboxed
 apps. Passwords takes the name `org.freedesktop.secrets` only when no
 other program holds it; the setting shows which program does and how to
 stop it. "Import from the Current Keyring…" copies the other keyring's

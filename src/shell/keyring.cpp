@@ -196,7 +196,10 @@ void Keyring::ownerChanged(const std::string& owner)
 void Keyring::identify(const std::string& owner)
 {
     std::weak_ptr<bool> alive = m_alive;
-    m_identifying = secrets::identifyCaller(m_options.bus, owner, [this, alive, owner](secrets::Caller caller) {
+    // Off the loop, as the other program may run from a file system that
+    // does not answer.
+    m_identifying = std::make_unique<secrets::CallerIdentifier>(m_options.bus);
+    m_identifying->identify(owner, [this, alive, owner](secrets::Caller caller) {
         if (alive.expired() || owner != m_owner)
             return;
         KeyringStatus status = m_status;

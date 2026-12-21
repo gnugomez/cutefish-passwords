@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <csignal>
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 using namespace passwords;
@@ -72,6 +74,21 @@ protected:
             answer.bytes.append(buffer, size_t(count));
         ::close(readEnd);
         return answer;
+    }
+
+    // Hands `fd` (taken) to RetrieveSecret; the response, 99 without one.
+    uint32_t retrieveInto(Client& client, const std::string& appId, int fd)
+    {
+        pending = client.start(reply, protocol::PortalPath, protocol::PortalSecretInterface, "RetrieveSecret",
+                               dbus::ObjectPath{kRequest}, appId, dbus::UnixFd::adopt(fd), dbus::VariantMap{});
+        EXPECT_TRUE(runUntil(loop, [this] { return reply.has_value(); }));
+        uint32_t response = 99;
+        dbus::VariantMap results;
+        if (reply)
+            reply->read(response, results);
+        reply.reset();
+        pending.reset();
+        return response;
     }
 
     Answer retrieve(Client& client, const std::string& appId)
@@ -245,3 +262,57 @@ TEST_F(PortalTest, OnlyThePortalsCurrentOwnerIsAnswered)
 }
 
 } // namespace
+
+TEST_F(PortalTest, ADescriptorWhoseReaderWentFailsThatRequestOnly)
+{
+    // The test runner ignores the signal a write to such a descriptor
+    // raises; the provider must not depend on that.
+    struct DefaultBrokenPipe
+    {
+        DefaultBrokenPipe() { previous = std::signal(SIGPIPE, SIG_DFL); }
+        ~DefaultBrokenPipe() { std::signal(SIGPIPE, previous); }
+        void (*previous)(int) = nullptr;
+    } brokenPipe;
+    Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
+    // A pipe whose read end the app closed: no signal ends the provider.
+    int ends[2];
+    ASSERT_EQ(::pipe2(ends, O_CLOEXEC), 0);
+    ::close(ends[0]);
+    EXPECT_EQ(retrieveInto(portal, "org.example.Notes", ends[1]), 2u);
+    // The same with a socket, for a secret that exists already.
+    int pair[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), 0);
+    ::close(pair[0]);
+    EXPECT_EQ(retrieveInto(portal, "org.example.Notes", pair[1]), 2u);
+
+    const Answer answer = retrieve(portal, "org.example.Notes");
+    EXPECT_EQ(answer.response, 0u);
+    EXPECT_EQ(answer.bytes.size(), 64u);
+}
+
+TEST_F(PortalTest, AFullDescriptorFailsWithoutWaiting)
+{
+    Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
+    EXPECT_EQ(retrieve(portal, "org.example.Notes").response, 0u);
+
+    // A pipe the app filled and never reads, handed over blocking.
+    int ends[2];
+    ASSERT_EQ(::pipe2(ends, O_CLOEXEC | O_NONBLOCK), 0);
+    const std::string chunk(4096, 'f');
+    while (::write(ends[1], chunk.data(), chunk.size()) > 0) {
+    }
+    ASSERT_EQ(::fcntl(ends[1], F_SETFL, 0), 0);
+    EXPECT_EQ(retrieveInto(portal, "org.example.Notes", ends[1]), 2u);
+    ::close(ends[0]);
+
+    int pair[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), 0);
+    while (::send(pair[1], chunk.data(), chunk.size(), MSG_DONTWAIT) > 0) {
+    }
+    EXPECT_EQ(retrieveInto(portal, "org.example.Notes", pair[1]), 2u);
+    ::close(pair[0]);
+
+    EXPECT_EQ(retrieve(portal, "org.example.Notes").response, 0u);
+}

@@ -77,7 +77,6 @@ public:
     // history item (the access lists, secrets/access.h).
     virtual bool setEntryCustomData(const model::Uuid& uuid, const std::string& key,
                                     std::optional<std::string> value) = 0;
-    virtual bool setCollectionLabel(const std::string& label) = 0;
 
     virtual void lock() = 0;
 

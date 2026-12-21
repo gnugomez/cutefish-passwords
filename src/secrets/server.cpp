@@ -32,9 +32,11 @@ Server::Impl::Impl(Store& store, Prompter& prompter, dbus::Connection* bus, Serv
     , knownUnlocked(store.isUnlocked())
 {
     if (!this->options.identify) {
-        this->options.identify = [bus, rules = this->options.programRules](const std::string& name,
-                                                                          std::function<void(Caller)> done) {
-            return identifyCaller(bus, name, std::move(done), rules);
+        identifier = std::make_unique<CallerIdentifier>(bus, this->options.programRules, this->loop);
+        this->options.identify = [identifier = identifier.get()](const std::string& name,
+                                                                 std::function<void(Caller)> done) {
+            identifier->identify(name, std::move(done));
+            return dbus::PendingCall{};
         };
     }
     subscriptions.push_back(store.lockStateChanged.connect([this](bool unlocked) { lockStateChanged(unlocked); }));
@@ -50,9 +52,9 @@ Server::Impl::~Impl()
     *alive = false;
     subscriptions.clear();
     unlockPrompt.reset();
-    identifying.reset();
     accessPrompt.reset();
     accessAsks.clear();
+    identifier.reset();
     identities.clear();
     std::vector<AccessWait> accessCalls = std::move(accessWaits);
     accessWaits.clear();
@@ -139,6 +141,10 @@ void Server::Impl::clientGone(const std::string& name)
     std::erase_if(waiters, [&name](const Waiter& waiter) { return waiter.owner == name; });
     dropPortalRequests(name);
     forgetConnection(name);
+    withdrawUnlockIfUnwanted();
+    // The card was waiting to name the program that went: the next one.
+    if (asking && shownRound != unlockRound)
+        showUnlock();
 }
 
 size_t Server::Impl::countOwned(const std::string& owner) const
@@ -177,21 +183,33 @@ void Server::Impl::showUnlock()
     if (waiters.empty())
         return;
     asking = true;
+    const uint64_t round = ++unlockRound;
     const std::string first = waiters.front().owner;
     const std::string appId = waiters.front().appId;
-    identifying = options.identify(first, [this, appId](Caller caller) {
-        if (!asking || store.isUnlocked())
+    withCaller(first, [this, appId, round](const Caller& caller) {
+        if (round != unlockRound || !asking || store.isUnlocked())
             return;
+        shownRound = round;
         std::weak_ptr<bool> token = alive;
-        PromptHandle handle = prompter.unlock(UnlockRequest{std::move(caller), appId}, [this, token](bool unlocked) {
+        PromptHandle handle = prompter.unlock(UnlockRequest{caller, appId}, [this, token](bool unlocked) {
             if (token.expired())
                 return;
             // Answered from within unlock() itself when it returns at once.
             post([this, unlocked] { unlockAnswered(unlocked); });
         });
-        if (asking)
+        if (asking && round == unlockRound)
             unlockPrompt = std::move(handle);
     });
+}
+
+void Server::Impl::withdrawUnlockIfUnwanted()
+{
+    if (!asking || !waiters.empty())
+        return;
+    // Nobody to answer: no quiet time, as the user dismissed nothing.
+    asking = false;
+    ++unlockRound;
+    unlockPrompt.reset();
 }
 
 void Server::Impl::unlockAnswered(bool unlocked)
@@ -199,8 +217,8 @@ void Server::Impl::unlockAnswered(bool unlocked)
     if (!asking)
         return;
     asking = false;
+    ++unlockRound;
     unlockPrompt.reset();
-    identifying.reset();
     if (unlocked && store.isUnlocked()) {
         resolveWaiters(true);
         return;
@@ -243,8 +261,8 @@ void Server::Impl::lockStateChanged(bool unlocked)
         quietTimer.reset();
         if (asking) {
             asking = false;
+            ++unlockRound;
             unlockPrompt.reset();
-            identifying.reset();
         }
         resolveWaiters(true);
     }

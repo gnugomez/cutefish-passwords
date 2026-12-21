@@ -4,6 +4,7 @@
 #include "secrets/server_impl.h"
 
 #include "secrets/access.h"
+#include "secrets/caller.h"
 
 #include <algorithm>
 #include <set>
@@ -11,10 +12,20 @@
 
 namespace passwords::secrets {
 
+namespace {
+
+AccessKind kindOf(AccessRequest::Purpose purpose)
+{
+    return purpose == AccessRequest::Purpose::Read ? AccessKind::Read : AccessKind::Change;
+}
+
+} // namespace
+
 void Server::Impl::withCaller(const std::string& owner, std::function<void(const Caller&)> then)
 {
     if (const auto found = identities.find(owner); found != identities.end()) {
         if (found->second.ready) {
+            recheck(owner);
             then(found->second.caller);
             return;
         }
@@ -25,24 +36,49 @@ void Server::Impl::withCaller(const std::string& owner, std::function<void(const
     Identity& identity = identities[owner];
     identity.waiting.push_back(std::move(then));
     std::weak_ptr<bool> token = alive;
-    dbus::PendingCall call = options.identify(owner, [this, token, owner](Caller caller) {
+    auto settle = [this, owner](Caller caller) {
+        const auto found = identities.find(owner);
+        if (found == identities.end() || found->second.ready)
+            return;
+        found->second.ready = true;
+        found->second.caller = caller;
+        found->second.timer.reset();
+        std::vector<std::function<void(const Caller&)>> waiting = std::move(found->second.waiting);
+        found->second.waiting.clear();
+        for (const auto& then : waiting)
+            then(caller);
+    };
+    // A description stuck on a hung file system: an unknown program.
+    identity.timer = options.timers();
+    identity.timer->onTimeout = [this, owner, settle] {
+        Caller unknown;
+        unknown.busName = owner;
+        post([settle, unknown] { settle(unknown); });
+    };
+    identity.timer->start(options.identifyWait);
+    dbus::PendingCall call = options.identify(owner, [this, token, settle](Caller caller) {
         if (token.expired())
             return;
         // identify() may answer before it returns: the rest on the next turn.
-        post([this, owner, caller = std::move(caller)] {
-            const auto found = identities.find(owner);
-            if (found == identities.end() || found->second.ready)
-                return;
-            found->second.ready = true;
-            found->second.caller = caller;
-            std::vector<std::function<void(const Caller&)>> waiting = std::move(found->second.waiting);
-            found->second.waiting.clear();
-            for (const auto& then : waiting)
-                then(caller);
-        });
+        post([settle, caller = std::move(caller)] { settle(caller); });
     });
     if (const auto found = identities.find(owner); found != identities.end() && !found->second.ready)
         found->second.call = std::move(call);
+}
+
+void Server::Impl::recheck(const std::string& owner)
+{
+    const auto found = identities.find(owner);
+    if (found == identities.end() || !found->second.ready)
+        return;
+    Caller& caller = found->second.caller;
+    if (stillRuns(caller))
+        return;
+    // Started another program, or exited: nothing it asks counts as the
+    // program it was, for the rest of the connection.
+    caller.program = Program{};
+    caller.pinned = false;
+    caller.processFd = {};
 }
 
 const Caller* Server::Impl::knownCaller(const std::string& owner) const
@@ -66,24 +102,28 @@ std::string Server::Impl::whoIs(const std::string& owner, const Caller& caller) 
     return key.empty() ? "connection " + owner : key;
 }
 
-bool Server::Impl::mayUse(const std::string& owner, const model::Uuid& uuid) const
+bool Server::Impl::mayUse(const std::string& owner, const model::Uuid& uuid, Purpose purpose) const
 {
     const std::optional<StoredEntry> stored = store.entry(uuid);
     if (!stored)
         return false;
     if (!options.askBeforeAccess)
         return true;
-    if (const auto grant = grants.find({owner, uuid}); grant != grants.end() && grant->second > options.clock())
+    if (const auto grant = grants.find({owner, uuid});
+        grant != grants.end() && grant->second.until > options.clock()
+        && kindOf(grant->second.purpose) >= kindOf(purpose))
         return true;
     const Caller* caller = knownCaller(owner);
-    return caller && isAllowed(*stored->entry, caller->program);
+    return caller && isAllowed(*stored->entry, caller->program, kindOf(purpose));
 }
 
-std::vector<model::Uuid> Server::Impl::lacking(const std::string& owner, const std::vector<model::Uuid>& uuids) const
+std::vector<model::Uuid> Server::Impl::lacking(const std::string& owner, const std::vector<model::Uuid>& uuids,
+                                               Purpose purpose) const
 {
     std::vector<model::Uuid> result;
     for (const model::Uuid& uuid : uuids) {
-        if (store.entry(uuid) && !mayUse(owner, uuid) && std::find(result.begin(), result.end(), uuid) == result.end())
+        if (store.entry(uuid) && !mayUse(owner, uuid, purpose)
+            && std::find(result.begin(), result.end(), uuid) == result.end())
             result.push_back(uuid);
     }
     return result;
@@ -99,7 +139,7 @@ void Server::Impl::requestAccess(const std::string& owner, Purpose purpose, cons
                                  std::function<void()> done)
 {
     const Caller* caller = knownCaller(owner);
-    std::vector<model::Uuid> wanted = lacking(owner, uuids);
+    std::vector<model::Uuid> wanted = lacking(owner, uuids, purpose);
     if (caller) {
         const std::string who = whoIs(owner, *caller);
         std::erase_if(wanted, [this, &who](const model::Uuid& uuid) { return recentlyDenied(who, uuid); });
@@ -125,6 +165,19 @@ void Server::Impl::requestAccess(const std::string& owner, Purpose purpose, cons
         ask.done.push_back(std::move(done));
         return;
     }
+    // A program that keeps asking about other items, or a crowd of unknown
+    // ones, cannot pile up cards for the user to work through.
+    const bool unknown = programKey(caller->program).empty();
+    size_t ofProgram = 0;
+    size_t ofUnknown = 0;
+    for (const AccessAsk& ask : accessAsks) {
+        ofProgram += ask.who == who;
+        ofUnknown += programKey(ask.caller.program).empty();
+    }
+    if (ofProgram >= options.maxCardsPerProgram || (unknown && ofUnknown >= options.maxUnknownCards)) {
+        done();
+        return;
+    }
     AccessAsk ask;
     ask.id = nextAccessAsk++;
     ask.who = who;
@@ -146,8 +199,8 @@ void Server::Impl::showNextAccess()
         // Others may have answered meanwhile: ask only about what is left.
         std::vector<model::Uuid> left;
         for (const model::Uuid& uuid : ask.items) {
-            const bool needed = std::any_of(ask.owners.begin(), ask.owners.end(), [this, &uuid](const std::string& owner) {
-                return store.entry(uuid) && !mayUse(owner, uuid);
+            const bool needed = std::any_of(ask.owners.begin(), ask.owners.end(), [this, &uuid, &ask](const std::string& owner) {
+                return store.entry(uuid) && !mayUse(owner, uuid, ask.purpose);
             });
             if (needed && !recentlyDenied(ask.who, uuid))
                 left.push_back(uuid);
@@ -190,7 +243,10 @@ void Server::Impl::accessAnswered(uint64_t id, AccessDecision decision)
     accessAsks.pop_front();
     accessPrompt.reset();
     const Clock::time_point now = options.clock();
-    const bool known = !programKey(ask.caller.program).empty();
+    // The program is what it was when it asked: one that started another
+    // program since is not remembered.
+    const bool known = !programKey(ask.caller.program).empty() && stillRuns(ask.caller);
+    const AccessKind kind = kindOf(ask.purpose);
     // Kept in the list: no grace besides, so taking it out of the list
     // takes effect at once.
     std::set<model::Uuid> listed;
@@ -199,9 +255,9 @@ void Server::Impl::accessAnswered(uint64_t id, AccessDecision decision)
             const std::optional<StoredEntry> stored = store.entry(uuid);
             if (!stored)
                 continue;
-            const auto change = accessWith(*stored->entry, ask.caller.program);
+            const auto change = accessWith(*stored->entry, ask.caller.program, kind);
             if (change ? store.setEntryCustomData(uuid, AccessKey, *change)
-                       : isAllowed(*stored->entry, ask.caller.program))
+                       : isAllowed(*stored->entry, ask.caller.program, kind))
                 listed.insert(uuid);
         }
     }
@@ -209,15 +265,20 @@ void Server::Impl::accessAnswered(uint64_t id, AccessDecision decision)
         // What an unreadable list or an unknown program cannot keep.
         for (const std::string& owner : ask.owners) {
             for (const model::Uuid& uuid : ask.items) {
-                if (!listed.contains(uuid))
-                    grants[{owner, uuid}] = now + options.allowOnceGrace;
+                if (listed.contains(uuid))
+                    continue;
+                Grant& grant = grants[{owner, uuid}];
+                // A change allowed a moment ago still allows it.
+                if (grant.until <= now || kindOf(grant.purpose) < kind)
+                    grant.purpose = ask.purpose;
+                grant.until = now + options.allowOnceGrace;
             }
         }
     } else {
         for (const model::Uuid& uuid : ask.items)
             denials[{ask.who, uuid}] = now + options.quietAfterDeny;
     }
-    std::erase_if(grants, [now](const auto& grant) { return grant.second <= now; });
+    std::erase_if(grants, [now](const auto& grant) { return grant.second.until <= now; });
     std::erase_if(denials, [now](const auto& denial) { return denial.second <= now; });
     for (const auto& callback : ask.done)
         callback();

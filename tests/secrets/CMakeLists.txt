@@ -4,6 +4,7 @@
 passwords_add_test(passwords-secrets-tests logic
     SOURCES
         access_test.cpp
+        caller_test.cpp
         crypto_test.cpp
         mapping_test.cpp
         program_test.cpp

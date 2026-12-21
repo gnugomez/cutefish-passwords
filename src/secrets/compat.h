@@ -32,6 +32,10 @@ inline constexpr std::string_view TotpAttribute = "TOTP";
 // through it there.
 inline constexpr std::string_view ReferencePrefix = "{REF:";
 
+// Fields of a passkey kept in an entry by that program and its browser
+// companion start with one of these; a client never writes them.
+inline constexpr std::array<std::string_view, 2> PasskeyFieldPrefixes = {"KPEX_PASSKEY", "KPXC_PASSKEY"};
+
 } // namespace passwords::secrets::compat
 
 // File names (without trailing version digits) of programs that run
@@ -49,5 +53,29 @@ inline constexpr std::array<std::string_view, 14> Interpreters = {
 inline constexpr std::array<std::string_view, 12> Helpers = {
     "secret-tool", "env", "nohup", "setsid", "timeout", "nice", "ionice", "stdbuf", "chrt", "taskset", "xargs", "flock"};
 inline constexpr std::array<std::string_view, 2> ServiceManagers = {"systemd", "init"};
+// Programs that run the code of whichever app started them, with no
+// script to tell the apps apart: language runtimes, application shells,
+// compatibility layers and emulators, and the sandbox's own helpers (its
+// launcher and the bus proxy that connects for a sandboxed app). A caller
+// that is one of these, outside a sandbox that names its app, is unknown.
+inline constexpr std::array<std::string_view, 21> Runtimes = {
+    "java",           "electron",       "dotnet",      "mono",          "mono-sgen",      "wine",
+    "wine64",         "wine-preloader", "wine64-preloader", "deno",     "bun",            "box64",
+    "box86",          "FEXInterpreter", "qemu-x86_64", "qemu-aarch64",  "qemu-i386",      "bwrap",
+    "xdg-dbus-proxy", "flatpak-spawn",  "snap"};
+
+} // namespace passwords::secrets::compat
+
+// How the sandbox apps come in tells its processes apart (see program.h).
+namespace passwords::secrets::compat {
+
+// In the root of every process of a sandboxed app, the bus proxy started
+// for it included: a key file whose group "Application" has the app's id
+// as "name".
+inline constexpr std::string_view SandboxInfoFile = ".flatpak-info";
+inline constexpr std::string_view SandboxInfoGroup = "Application";
+inline constexpr std::string_view SandboxInfoKey = "name";
+// Control groups whose name starts with one of these hold sandboxed apps.
+inline constexpr std::array<std::string_view, 2> SandboxScopePrefixes = {"app-flatpak-", "snap."};
 
 } // namespace passwords::secrets::compat
