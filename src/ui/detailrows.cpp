@@ -441,7 +441,7 @@ void AttachmentRow::hoverChanged()
     m_save->setVisible(isHovered());
 }
 
-AppAccessRow::AppAccessRow(size_t index, std::string name, std::string detail)
+AppAccessRow::AppAccessRow(size_t index, std::string name, std::string detail, bool readOnly)
 {
     const std::string id = "detail:app:" + std::to_string(index);
     setName(id);
@@ -452,6 +452,10 @@ AppAccessRow::AppAccessRow(size_t index, std::string name, std::string detail)
     m_detail->setElide(Label::Elide::Middle);
     m_detail->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
     m_detail->setVisible(!m_detail->text().empty());
+    m_readOnly = addChild<Label>(tr("Read only"));
+    m_readOnly->setName(id + ":readOnly");
+    m_readOnly->setElide(Label::Elide::None);
+    m_readOnly->setVisible(readOnly);
     m_remove = addChild<GlyphButton>("remove");
     m_remove->setName(id + ":remove");
     m_remove->setColor(ColorId::DestructiveAction);
@@ -474,14 +478,24 @@ void AppAccessRow::layout()
     const double height = geometry().height;
     const double removeStart = placeTrailing({m_remove}, width, height, scale);
     const double x = metrics::cardHorizontalPadding;
-    const double textWidth = std::max(0.0, removeStart - metrics::rowSpacing - x);
+    double textEnd = removeStart - metrics::rowSpacing;
     const double nameHeight = std::ceil(m_name->sizeHint().height);
     const double detailHeight = m_detail->isVisible() ? std::ceil(m_detail->sizeHint().height) : 0;
     const double top = snap((height - nameHeight - detailHeight) / 2, scale);
+    if (m_readOnly->isVisible()) {
+        const SizeF size = m_readOnly->sizeHint();
+        const double readOnlyWidth = std::ceil(size.width);
+        textEnd -= readOnlyWidth;
+        const double baseline = top + m_name->baselineOffset();
+        m_readOnly->setGeometry({textEnd, baseline - m_readOnly->baselineOffset(), readOnlyWidth, size.height});
+        textEnd -= metrics::rowSpacing;
+    }
+    const double textWidth = std::max(0.0, textEnd - x);
     m_name->setColor(ColorId::Text);
     m_detail->setColor(ColorId::DisabledText);
+    m_readOnly->setColor(ColorId::DisabledText);
     m_name->setGeometry({x, top, textWidth, nameHeight});
-    m_detail->setGeometry({x, top + nameHeight, textWidth, detailHeight});
+    m_detail->setGeometry({x, top + nameHeight, std::max(0.0, removeStart - metrics::rowSpacing - x), detailHeight});
 }
 
 NotesCard::NotesCard(std::string notes)

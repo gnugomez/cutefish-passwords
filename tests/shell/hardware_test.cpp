@@ -180,6 +180,7 @@ TEST_F(HardwareShellTest, SettingsAddsAndRemovesTheKey)
     ASSERT_NE(dialog, nullptr);
     EXPECT_EQ(dialog->text("preferences:hardwareKey"), "None");
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
+    ASSERT_TRUE(giveCurrentPassword());
     chooseFirstKey(settings.hardwareKeyDialog());
 
     // What losing the key means comes before anything changes.
@@ -196,6 +197,7 @@ TEST_F(HardwareShellTest, SettingsAddsAndRemovesTheKey)
     EXPECT_EQ(dialog->text("preferences:hardwareKey"), "Key 7654321, slot 2");
 
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
+    ASSERT_TRUE(giveCurrentPassword());
     ui::HardwareKeyDialog* keys = settings.hardwareKeyDialog();
     ASSERT_NE(keys, nullptr);
     std::unique_ptr<TestDriver> keyDriver = driverFor(keys->window());
@@ -226,6 +228,7 @@ TEST_F(HardwareShellTest, DeletingTheOlderBackupsIsOfferedOnceAfterTheChange)
     SettingsController& settings = *shell->settings();
     std::unique_ptr<TestDriver> dialog = openDatabaseSettings(ui::SettingsSection::DatabaseSecurity);
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
+    ASSERT_TRUE(giveCurrentPassword());
     chooseFirstKey(settings.hardwareKeyDialog());
     cutefish::ui::ConfirmDialog* protect = settings.confirmation();
     ASSERT_NE(protect, nullptr);
@@ -257,6 +260,7 @@ TEST_F(HardwareShellTest, DeletingTheOlderBackupsIsOfferedOnceAfterTheChange)
 
     // Taking the key off offers again; deleting leaves the database alone.
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
+    ASSERT_TRUE(giveCurrentPassword());
     std::unique_ptr<TestDriver> keyDriver = driverFor(settings.hardwareKeyDialog()->window());
     ASSERT_TRUE(keyDriver->click("hardwareKey:remove"));
     EXPECT_TRUE(driverFor(settings.confirmation()->window())->clickText("Remove Key"));

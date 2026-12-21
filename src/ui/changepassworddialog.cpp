@@ -34,17 +34,6 @@ static double smallFontSize()
     return std::max(1.0, Theme::current().fontSize() - 1);
 }
 
-static TextFormRow* passwordRow(FormCard* card, const std::string& name)
-{
-    auto* row = card->addChild<TextFormRow>(std::string());
-    row->field()->setName(name);
-    row->field()->setEchoMode(TextField::EchoMode::Password);
-    row->field()->setInputPurpose(TextPurpose::Password);
-    // Shown, a password still copies nowhere: no clipboard, no selection.
-    row->field()->setSecret(true);
-    return row;
-}
-
 // What the dialog asks, the three fields in one card, the strength and
 // what keeps the password from being changed, then the buttons.
 class ChangePasswordDialog::Content : public View
@@ -61,19 +50,19 @@ public:
         message->setName("changePassword:message");
         message->setWrap(true);
         fields = addChild<FormCard>();
-        current = passwordRow(fields, "changePassword:current");
+        current = addPasswordRow(fields, "changePassword:current");
         current->label()->setText(tr("Current"));
         current->setVisible(options.asksCurrent);
         current->field()->onTextChanged = [this] { update(); };
         current->field()->onAccepted = [this] { password->field()->setFocus(FocusReason::Keyboard); };
-        password = passwordRow(fields, "changePassword:password");
+        password = addPasswordRow(fields, "changePassword:password");
         password->label()->setText(tr("New"));
         password->field()->onTextChanged = [this] { update(); };
         password->field()->onAccepted = [this] { confirm->field()->setFocus(FocusReason::Keyboard); };
         reveal = password->addTrailing("reveal");
         reveal->setName("changePassword:reveal");
         reveal->onClicked = [this] { setRevealed(!m_revealed); };
-        confirm = passwordRow(fields, "changePassword:confirm");
+        confirm = addPasswordRow(fields, "changePassword:confirm");
         confirm->label()->setText(tr("Repeat"));
         confirm->setSeparatorVisible(false);
         confirm->field()->onTextChanged = [this] { update(); };

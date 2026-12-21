@@ -3,6 +3,8 @@
 
 #include "browser/peer_process.h"
 
+#include "app/process_descriptor.h"
+
 #include <fstream>
 #include <optional>
 #include <sys/socket.h>
@@ -32,28 +34,9 @@ private:
     int m_fd;
 };
 
-// The process a process descriptor refers to, from the kernel's fdinfo;
-// -1 once it exited, nullopt when that cannot be read. The same reading as
-// the keyring's caller identification (secrets/caller.cpp).
-std::optional<long> pidOfDescriptor(int fd)
-{
-    std::ifstream info("/proc/self/fdinfo/" + std::to_string(fd));
-    std::string line;
-    while (std::getline(info, line)) {
-        if (line.rfind("Pid:", 0) == 0) {
-            try {
-                return std::stol(line.substr(4));
-            } catch (...) {
-                return std::nullopt;
-            }
-        }
-    }
-    return std::nullopt;
-}
-
 bool holds(int processFd, uint32_t processId)
 {
-    return processFd >= 0 && pidOfDescriptor(processFd) == long(processId);
+    return processFd >= 0 && app::pidOfDescriptor(processFd) == long(processId);
 }
 
 int openProcess(uint32_t processId)

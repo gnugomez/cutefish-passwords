@@ -5,6 +5,7 @@
 
 #include "app/clipboard_guard.h"
 #include "shell/settingscontroller.h"
+#include "ui/currentpassworddialog.h"
 #include "ui/entrylist.h"
 #include "ui/settingswindow.h"
 #include "vault/editing.h"
@@ -16,6 +17,7 @@
 #include "ui/window.h"
 
 #include <filesystem>
+#include <fstream>
 
 #include <sys/stat.h>
 
@@ -48,6 +50,12 @@ ShellTest::ShellTest()
     environment.keptKeys = keptKeys;
     environment.authorizer = authorizer;
     environment.elapsed = elapsed.clock();
+    environment.writeOver = [failing = writesInPlaceFail](const std::string& target, std::string_view bytes) {
+        std::ofstream stream(target, std::ios::binary | std::ios::trunc);
+        stream << (*failing ? bytes.substr(0, bytes.size() / 2) : bytes);
+        stream.flush();
+        return !*failing && bool(stream);
+    };
     session = std::make_unique<app::Session>(std::move(environment));
     services = std::make_unique<Services>(
         Services{*session, *preferences, *guard, files, urls, [this] { return now; }, uiTimers.factory()});
@@ -194,6 +202,20 @@ std::unique_ptr<TestDriver> ShellTest::openDatabaseSettings(ui::SettingsSection 
     result->setActive(true);
     result->layout();
     return result;
+}
+
+bool ShellTest::giveCurrentPassword(const std::string& password)
+{
+    ui::CurrentPasswordDialog* dialog = shell->settings()->currentPasswordDialog();
+    if (!dialog || !dialog->window())
+        return false;
+    TestDriver form(*dialog->window(), reportFailure);
+    form.setKeyboardFocus(true);
+    form.setActive(true);
+    form.layout();
+    form.typeText(password);
+    form.typeKey(cutefish::ui::key::Return);
+    return true;
 }
 
 void ShellTest::answerAlert(const std::string& button)

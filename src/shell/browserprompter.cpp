@@ -3,7 +3,7 @@
 
 #include "shell/browserprompter.h"
 
-#include "browser/display_text.h"
+#include "app/display_text.h"
 #include "browser/peer_process.h"
 #include "browser/public_suffix.h"
 #include "browser/url_match.h"
@@ -25,7 +25,7 @@ struct BrowserPrompter::Pending
     cutefish::base::Subscription answered;
 };
 
-using browser::displayText;
+using app::displayText;
 
 static std::string hostOf(const std::string& url)
 {

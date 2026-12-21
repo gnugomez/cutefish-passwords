@@ -102,7 +102,7 @@ struct PromptAnswer
 //
 // An app's access to the keyring's items is the same card with three
 // buttons: the alternative, Cancel and the confirming one, in that order,
-// the confirming one Return's.
+// the confirming one Return's; the guard holds back the alternative too.
 //
 // Names: "prompt:icon", "prompt:title", "prompt:site", "prompt:host",
 // "prompt:client", "prompt:note:<n>", "prompt:warning", "prompt:message",

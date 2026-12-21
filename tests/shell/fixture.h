@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -115,6 +116,9 @@ protected:
     std::unique_ptr<cutefish::ui::TestDriver> openSettings(ui::SettingsSection section);
     // Null while the database is locked: the window is not offered then.
     std::unique_ptr<cutefish::ui::TestDriver> openDatabaseSettings(ui::SettingsSection section);
+    // Answers the dialog asking for the current password before a change
+    // of the key, typing `password` and Return; false when none is open.
+    bool giveCurrentPassword(const std::string& password = kPassword);
     // Scrolls the settings page named until the view named shows whole.
     static void scrollTo(cutefish::ui::TestDriver& settings, const std::string& page, const std::string& name);
     // Answers the open alert by its button's text.
@@ -153,6 +157,9 @@ protected:
     std::shared_ptr<app::test::FakeKeptKeyStore> keptKeys = std::make_shared<app::test::FakeKeptKeyStore>();
     std::shared_ptr<app::test::FakeAuthorizer> authorizer = std::make_shared<app::test::FakeAuthorizer>();
     app::test::FakeElapsed elapsed;
+    // While set, a write over the file in place stops halfway, the restore
+    // of what it held too.
+    std::shared_ptr<std::atomic<bool>> writesInPlaceFail = std::make_shared<std::atomic<bool>>(false);
     app::SystemEvents systemEvents;
     model::Time now = 1'800'000'000;
     FakeClipboard clipboard;

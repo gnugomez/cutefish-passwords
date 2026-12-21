@@ -7,6 +7,7 @@
 #include "kdbx/kdbx.h"
 #include "shell/settingscontroller.h"
 #include "ui/changepassworddialog.h"
+#include "ui/currentpassworddialog.h"
 #include "ui/settingswindow.h"
 #include "ui/unlockview.h"
 
@@ -217,6 +218,7 @@ TEST_F(DatabaseSettingsTest, AKeyFileIsCreatedAddedAndTakenOff)
     files.answers.push_back(keyFile);
     ASSERT_TRUE(dialog->click("preferences:changeKeyFile"));
     ASSERT_TRUE(dialog->choosePopupItem("Create a New Key File…"));
+    ASSERT_TRUE(giveCurrentPassword());
     EXPECT_EQ(files.requests.back().purpose, FileDialogs::Purpose::CreateKeyFile);
     EXPECT_EQ(files.requests.back().suggestedName, std::filesystem::path(databasePath).stem().string() + ".keyx");
     ASSERT_TRUE(std::filesystem::exists(keyFile));
@@ -229,6 +231,7 @@ TEST_F(DatabaseSettingsTest, AKeyFileIsCreatedAddedAndTakenOff)
     files.answers.push_back(keyFile);
     ASSERT_TRUE(dialog->click("preferences:changeKeyFile"));
     ASSERT_TRUE(dialog->choosePopupItem("Create a New Key File…"));
+    ASSERT_TRUE(giveCurrentPassword());
     confirm("Use Key File");
     waitForTheChange();
     EXPECT_TRUE(session->hasKeyFile());
@@ -244,6 +247,7 @@ TEST_F(DatabaseSettingsTest, AKeyFileIsCreatedAddedAndTakenOff)
     files.answers.push_back(keyFile);
     ASSERT_TRUE(dialog->click("preferences:changeKeyFile"));
     ASSERT_TRUE(dialog->choosePopupItem("Create a New Key File…"));
+    ASSERT_TRUE(giveCurrentPassword());
     EXPECT_EQ(app::test::contents(keyFile), before);
     EXPECT_EQ(shell->settings()->confirmation(), asked);
 
@@ -253,6 +257,7 @@ TEST_F(DatabaseSettingsTest, AKeyFileIsCreatedAddedAndTakenOff)
     dialog = openDatabaseSettings(ui::SettingsSection::DatabaseSecurity);
     ASSERT_TRUE(dialog->click("preferences:changeKeyFile"));
     ASSERT_TRUE(dialog->choosePopupItem("Remove the Key File…"));
+    ASSERT_TRUE(giveCurrentPassword());
     confirm("Remove Key File");
     waitForTheChange();
     EXPECT_FALSE(session->hasKeyFile());
@@ -270,6 +275,7 @@ TEST_F(DatabaseSettingsTest, AnExistingKeyFileCanBeChosen)
     files.answers.push_back(keyFile);
     ASSERT_TRUE(dialog->click("preferences:changeKeyFile"));
     ASSERT_TRUE(dialog->choosePopupItem("Choose a Key File…"));
+    ASSERT_TRUE(giveCurrentPassword());
     EXPECT_EQ(files.requests.back().purpose, FileDialogs::Purpose::KeyFile);
     confirm("Use Key File");
     waitForTheChange();
@@ -291,6 +297,75 @@ TEST_F(DatabaseSettingsTest, AnExistingKeyFileCanBeChosen)
     ASSERT_TRUE(alone.setKeyFile(app::test::contents(keyFile)));
     EXPECT_TRUE(kdbx::read(app::test::contents(databasePath), alone));
     EXPECT_TRUE(unlocksWith(""));
+}
+
+// Every change of what protects the database asks for the password it
+// opens with now before anything else: a cancel or a wrong password leaves
+// it as it was, and no file chooser is shown.
+TEST_F(DatabaseSettingsTest, EveryKeyChangeAsksForTheCurrentPasswordFirst)
+{
+    startUnlocked();
+    SettingsController& settings = *shell->settings();
+    std::unique_ptr<TestDriver> dialog = openDatabaseSettings(ui::SettingsSection::DatabaseSecurity);
+    ASSERT_NE(dialog, nullptr);
+    const std::string before = app::test::contents(databasePath);
+    const auto cancelAsked = [&](const std::string& title) {
+        ui::CurrentPasswordDialog* asked = settings.currentPasswordDialog();
+        ASSERT_NE(asked, nullptr);
+        std::unique_ptr<TestDriver> form = driverFor(asked->window());
+        ASSERT_NE(form, nullptr);
+        EXPECT_TRUE(form->showsText(title));
+        EXPECT_FALSE(form->find("currentPassword:confirm")->isEnabled());
+        EXPECT_TRUE(form->click("currentPassword:cancel"));
+        EXPECT_EQ(settings.currentPasswordDialog(), nullptr);
+        // The dialog goes once the event loop runs.
+        EXPECT_TRUE(TestDriver::waitFor([&dialog] { return dialog->dialog() == nullptr; }));
+    };
+
+    ASSERT_TRUE(dialog->click("preferences:changeKeyFile"));
+    ASSERT_TRUE(dialog->choosePopupItem("Choose a Key File…"));
+    cancelAsked("Add a Key File");
+    ASSERT_TRUE(dialog->click("preferences:changeKeyFile"));
+    ASSERT_TRUE(dialog->choosePopupItem("Create a New Key File…"));
+    cancelAsked("Add a Key File");
+    ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
+    cancelAsked("Add a Hardware Key");
+    EXPECT_EQ(settings.hardwareKeyDialog(), nullptr);
+    ASSERT_TRUE(dialog->click("preferences:strengthenKdf"));
+    cancelAsked("Strengthen Key Derivation");
+    EXPECT_TRUE(files.requests.empty());
+    EXPECT_EQ(settings.confirmation(), nullptr);
+
+    // A wrong password is said in the dialog, which stays open; Escape
+    // then closes it.
+    ASSERT_TRUE(dialog->click("preferences:strengthenKdf"));
+    ui::CurrentPasswordDialog* asked = settings.currentPasswordDialog();
+    ASSERT_NE(asked, nullptr);
+    std::unique_ptr<TestDriver> form = driverFor(asked->window());
+    form->typeText("not it");
+    form->typeKey(key::Return);
+    form->layout();
+    EXPECT_EQ(form->text("currentPassword:problem"), "This is not the password the database opens with now.");
+    EXPECT_TRUE(form->hasFocus("currentPassword:password"));
+    EXPECT_EQ(settings.currentPasswordDialog(), asked);
+    EXPECT_FALSE(session->isChangingKey());
+    form->typeText("still not");
+    form->layout();
+    EXPECT_FALSE(form->shows("currentPassword:problem"));
+    form->typeKey(key::Escape);
+    EXPECT_EQ(settings.currentPasswordDialog(), nullptr);
+    EXPECT_TRUE(TestDriver::waitFor([&dialog] { return dialog->dialog() == nullptr; }));
+    EXPECT_FALSE(session->isChangingKey());
+    EXPECT_EQ(app::test::contents(databasePath), before);
+
+    // The right one strengthens.
+    const std::string seed = session->kdfParameters()->seed;
+    ASSERT_TRUE(dialog->click("preferences:strengthenKdf"));
+    ASSERT_TRUE(giveCurrentPassword());
+    EXPECT_EQ(settings.currentPasswordDialog(), nullptr);
+    waitForTheChange();
+    EXPECT_NE(session->kdfParameters()->seed, seed);
+    EXPECT_TRUE(readBack(kPassword));
 }
 
 TEST_F(DatabaseSettingsTest, APairingIsRemoved)

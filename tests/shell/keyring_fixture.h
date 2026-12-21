@@ -334,8 +334,12 @@ protected:
                      : std::string();
     }
 
-    // The access card, once it shows, with a driver.
-    ui::PromptDialog* waitForAccessCard()
+    // The prompts' guard time passes.
+    void passGuard() { uiTimers.fire(ui::PromptDialog::kInputGuard); }
+
+    // The access card, once it shows, with a driver; past its guard time
+    // unless `guarded`.
+    ui::PromptDialog* waitForAccessCard(bool guarded = false)
     {
         if (!TestDriver::waitFor([this] { return shell->keyringPrompter().accessPrompt() != nullptr; }))
             return nullptr;
@@ -345,6 +349,8 @@ protected:
         prompt = std::make_unique<TestDriver>(*dialog->window(), reportFailure);
         prompt->setKeyboardFocus(true);
         prompt->setActive(true);
+        if (!guarded)
+            passGuard();
         prompt->layout();
         return dialog;
     }

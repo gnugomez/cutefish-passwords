@@ -48,10 +48,10 @@ bool Session::mergeCopies(std::vector<std::string> paths,
     auto result = std::make_shared<std::function<void(std::vector<std::string>, std::vector<std::string>)>>(
         std::move(done));
     m_copiesJob = m_environment.pool->run(
-        [paths = std::move(paths), keys = std::move(keys), access = std::move(access)]() {
+        [paths = std::move(paths), keys = std::move(keys), access = std::move(access), limit = m_copyLimit]() {
             CopiesRead read;
             for (const std::string& path : paths) {
-                work::CopyRead copy = work::readCopy(path, keys, access ? &*access : nullptr);
+                work::CopyRead copy = work::readCopy(path, keys, access ? &*access : nullptr, limit);
                 if (copy.database) {
                     read.merged.push_back(path);
                     read.databases.push_back(std::move(*copy.database));
@@ -104,9 +104,11 @@ bool Session::changeCredentials(Credentials credentials)
     return true;
 }
 
-bool Session::changeHardwareKey(std::optional<hardware::KeySlot> key)
+bool Session::changeHardwareKey(std::optional<hardware::KeySlot> key, std::string_view currentPassword)
 {
     if (!isUnlocked() || m_keyChangeDone)
+        return false;
+    if (hasPassword() && !checkPassword(currentPassword))
         return false;
     CredentialChange change;
     change.hardwareKey = key;
@@ -127,6 +129,13 @@ bool Session::changeKey(KeyChange change, std::function<void(const KeyChangeResu
     const bool keyFile = change.replacesKeyFile ? !change.keyFilePath.empty() : hasKeyFile();
     if (!password && !keyFile && !m_key->hardware)
         return false;
+    if (hasPassword() && (!change.currentPassword || !checkPassword(*change.currentPassword))) {
+        KeyChangeResult refused;
+        refused.wrongPassword = true;
+        refused.previousKeyHolds = true;
+        done(refused);
+        return true;
+    }
     m_keyChangeDone = std::move(done);
     m_keyChangeGeneration = 0;
     CredentialChange pending;
@@ -181,11 +190,12 @@ void Session::finishKeyChange(KeyChangeResult result)
 
 void Session::startCredentials(CredentialChange change)
 {
-    kdbx::KdfParameters parameters = m_key->transformed.kdf;
+    // Calibrating new parameters takes a while: it is a step of the job.
+    std::function<kdbx::KdfParameters()> parameters;
     if (change.keyChange && change.keyChange->replacesKdf)
-        parameters = m_environment.newKdfParameters();
+        parameters = m_environment.newKdfParameters;
     else
-        parameters.seed = m_environment.newKdfParameters().seed;
+        parameters = [current = m_key->transformed.kdf] { return current.withNewSeed(); };
     m_jobKind = Job::Credentials;
     m_jobDevicesGeneration = m_devicesGeneration;
     m_credentialFailure.reset();
@@ -193,7 +203,7 @@ void Session::startCredentials(CredentialChange change)
     if (change.keyChange) {
         m_job = m_environment.pool->run(
             [current = *m_key, keyChange = std::move(*change.keyChange), parameters, access]() mutable {
-                work::KeyResult result = work::changeKey(current, keyChange, parameters, &access);
+                work::KeyResult result = work::changeKey(current, keyChange, parameters(), &access);
                 keyChange = KeyChange();
                 return result;
             },
@@ -203,7 +213,7 @@ void Session::startCredentials(CredentialChange change)
     if (change.credentials) {
         m_job = m_environment.pool->run(
             [credentials = std::move(*change.credentials), parameters, access]() mutable {
-                work::KeyResult result = work::deriveKey(credentials, parameters, &access);
+                work::KeyResult result = work::deriveKey(credentials, parameters(), &access);
                 credentials = Credentials();
                 return result;
             },
@@ -212,7 +222,7 @@ void Session::startCredentials(CredentialChange change)
     }
     m_job = m_environment.pool->run(
         [current = *m_key, key = change.hardwareKey, parameters, access]() {
-            return work::rekey(current, key, parameters, &access);
+            return work::rekey(current, key, parameters(), &access);
         },
         [this](work::KeyResult result) { credentialsDone(std::move(result)); });
 }
@@ -341,7 +351,7 @@ void Session::prepareDone(work::PreparedKeys prepared)
     setWaitingForTouch(false);
     if (!prepared.keys) {
         m_saveWanted = false;
-        m_saveFailure = SaveFailure{vault::StorageError::None, prepared.detail, prepared.failure, {}};
+        setSaveFailure(SaveFailure{vault::StorageError::None, prepared.detail, prepared.failure, {}});
         if (m_saveState == SaveState::Failed)
             saveStateChanged.emit(SaveState::Failed);
         setSaveState(SaveState::Failed);

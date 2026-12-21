@@ -83,6 +83,8 @@ Shell::Shell(Services& services, ShellOptions options)
 
     m_prompter = std::make_unique<BrowserPrompter>(m_options.iconSource, m_services.timers);
     m_browser = std::make_unique<BrowserIntegration>(m_services, *m_prompter, m_options.browser);
+    // Keyring clients may write a URL and a user name into their items.
+    m_browser->excludedGroup = [this] { return m_keyring ? m_keyring->servedGroup() : model::Uuid(); };
     m_prompter->setSuffixList(m_browser->suffixList());
     m_subscriptions.push_back(m_browser->unlockRequested.connect([this] { showUnlock(); }));
     m_subscriptions.push_back(m_unlock->declined.connect([this] {

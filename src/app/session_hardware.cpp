@@ -29,6 +29,7 @@ bool isHardwareKeyError(UnlockError error)
     case UnlockError::UnsupportedFormat:
     case UnlockError::OlderVersion:
     case UnlockError::Corrupted:
+    case UnlockError::HeavierCopy:
         break;
     }
     return false;

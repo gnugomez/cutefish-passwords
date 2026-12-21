@@ -3,9 +3,10 @@
 
 passwords_add_test(passwords-browser-tests logic
     SOURCES
+        client_keyring_test.cpp
         client_test.cpp
         client_veil_test.cpp
-        display_text_test.cpp
+        peer_process_test.cpp
         entry_access_test.cpp
         envelope_test.cpp
         manifest_test.cpp

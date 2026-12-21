@@ -4,7 +4,7 @@
 #include "shell/keyringprompter.h"
 
 #include "shell/keyringsetup.h"
-#include "shell/keyringtext.h"
+#include "app/display_text.h"
 #include "shell/services.h"
 #include "shell/unlockprompt.h"
 
@@ -31,12 +31,12 @@ constexpr size_t kPathLength = 160;
 
 std::string shownPath(const std::string& path)
 {
-    return shownText(path, kPathLength);
+    return app::displayText(path, kPathLength);
 }
 
 std::string shownName(const std::string& name)
 {
-    return shownText(name, kNameLength);
+    return app::displayText(name, kNameLength);
 }
 
 } // namespace
@@ -132,6 +132,7 @@ ui::PromptContent accessPromptContent(const secrets::AccessRequest& request)
     content.confirmText = tr("Allow Once");
     if (known)
         content.alternativeText = tr("Always Allow");
+    content.guardsInput = true;
     return content;
 }
 
@@ -170,7 +171,7 @@ secrets::PromptHandle KeyringPrompter::access(const secrets::AccessRequest& requ
         return {};
     }
     auto access = std::make_shared<Access>();
-    access->dialog = std::make_unique<ui::PromptDialog>(accessPromptContent(request), m_iconName);
+    access->dialog = std::make_unique<ui::PromptDialog>(accessPromptContent(request), m_iconName, m_services.timers);
     access->done = std::move(done);
     std::weak_ptr<Access> weak = access;
     access->answered = access->dialog->answered.connect([this, weak](const ui::PromptAnswer& answer) {

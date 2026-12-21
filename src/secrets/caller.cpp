@@ -3,6 +3,8 @@
 
 #include "secrets/caller.h"
 
+#include "app/process_descriptor.h"
+
 #include "base/event_loop.h"
 
 #include <algorithm>
@@ -21,24 +23,6 @@ namespace {
 
 constexpr std::string_view kDeleted = " (deleted)";
 
-// The process a process descriptor refers to, from the kernel's fdinfo;
-// -1 once it exited, nullopt when that cannot be read.
-std::optional<long> pidOfDescriptor(int fd)
-{
-    std::ifstream info("/proc/self/fdinfo/" + std::to_string(fd));
-    std::string line;
-    while (std::getline(info, line)) {
-        if (line.rfind("Pid:", 0) == 0) {
-            try {
-                return std::stol(line.substr(4));
-            } catch (...) {
-                return std::nullopt;
-            }
-        }
-    }
-    return std::nullopt;
-}
-
 std::string withoutDeleted(std::string path)
 {
     if (path.ends_with(kDeleted))
@@ -51,7 +35,7 @@ std::string withoutDeleted(std::string path)
 std::string executableOf(uint32_t processId, int processFd, bool& pinned)
 {
     pinned = false;
-    if (processFd >= 0 && pidOfDescriptor(processFd) != long(processId))
+    if (processFd >= 0 && app::pidOfDescriptor(processFd) != long(processId))
         return {};
     char buffer[4096];
     const std::string link = "/proc/" + std::to_string(processId) + "/exe";
@@ -61,7 +45,7 @@ std::string executableOf(uint32_t processId, int processFd, bool& pinned)
     std::string executable(buffer, size_t(length));
     // Read before the check, so a process that exits in between is caught.
     if (processFd >= 0) {
-        if (pidOfDescriptor(processFd) != long(processId))
+        if (app::pidOfDescriptor(processFd) != long(processId))
             return {};
         pinned = true;
     }
@@ -102,12 +86,12 @@ bool stillRuns(const Caller& caller)
         return true;
     const uint32_t pid = *caller.processId;
     const int fd = caller.processFd.fd();
-    if (pidOfDescriptor(fd) != long(pid))
+    if (app::pidOfDescriptor(fd) != long(pid))
         return false;
     const std::optional<uint64_t> startTime = processStartTime(pid);
     const std::string executable = executableLink(pid);
     // Read before the check, so a process that exits in between is caught.
-    if (pidOfDescriptor(fd) != long(pid))
+    if (app::pidOfDescriptor(fd) != long(pid))
         return false;
     return startTime && *startTime == caller.startTime && !executable.empty()
         && executable == withoutDeleted(caller.executable);

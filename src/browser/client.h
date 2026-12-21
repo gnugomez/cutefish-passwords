@@ -57,6 +57,10 @@ struct ClientPolicy
     size_t maxPendingPromptsPerPeer = 2;
     // The server's loop's timers when unset.
     app::TimerFactory timers;
+    // The group the browser never sees nor saves into
+    // (Visibility::excludedGroup), asked at each request; null, or a null
+    // UUID: none.
+    std::function<model::Uuid()> excludedGroup;
 };
 
 // The quiet times of one program connected to the server, which the
@@ -189,6 +193,8 @@ private:
     // database holds.
     std::vector<std::string> provenAssociations(const cutefish::base::json::Value& keys) const;
     Visibility visibility(std::vector<std::string> associations) const;
+    // ClientPolicy::excludedGroup now.
+    model::Uuid excludedGroup() const;
 
     // Asks the user, unless another question of this client is waiting or
     // too many are; false then, and nothing is asked.

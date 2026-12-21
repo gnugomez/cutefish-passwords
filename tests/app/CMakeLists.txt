@@ -14,6 +14,7 @@ passwords_add_test(passwords-app-tests logic
         clipboard_guard_test.cpp
         commands_test.cpp
         copies_test.cpp
+        display_text_test.cpp
         hardening_test.cpp
         kept_key_test.cpp
         preferences_test.cpp

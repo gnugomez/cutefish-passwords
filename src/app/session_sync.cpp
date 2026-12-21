@@ -22,8 +22,8 @@ bool Session::mergeCopy(const std::string& path, std::function<void(const CopyMe
         access = keyAccess(true);
     auto result = std::make_shared<std::function<void(const CopyMerge&)>>(std::move(done));
     m_copyJob = m_environment.pool->run(
-        [path, keys = std::move(keys), access = std::move(access)]() {
-            return work::readCopy(path, keys, access ? &*access : nullptr);
+        [path, keys = std::move(keys), access = std::move(access), limit = m_copyLimit]() {
+            return work::readCopy(path, keys, access ? &*access : nullptr, limit);
         },
         [this, result](work::CopyRead read) {
             setWaitingForTouch(false);
@@ -32,6 +32,8 @@ bool Session::mergeCopy(const std::string& path, std::function<void(const CopyMe
             CopyMerge merge;
             if (!read.database) {
                 merge.error = read.error.value_or(UnlockError::UnreadableFile);
+                if (merge.error == UnlockError::HeavierCopy)
+                    m_heavierCopyRefused = true;
                 (*result)(merge);
                 return;
             }

@@ -48,6 +48,12 @@ KeyChange& KeyChange::operator=(KeyChange&& other) noexcept
 {
     if (this == &other)
         return *this;
+    if (currentPassword)
+        wipe(*currentPassword);
+    currentPassword = std::move(other.currentPassword);
+    if (other.currentPassword)
+        wipe(*other.currentPassword);
+    other.currentPassword.reset();
     if (password)
         wipe(*password);
     replacesPassword = other.replacesPassword;
@@ -63,6 +69,8 @@ KeyChange& KeyChange::operator=(KeyChange&& other) noexcept
 
 KeyChange::~KeyChange()
 {
+    if (currentPassword)
+        wipe(*currentPassword);
     if (password)
         wipe(*password);
 }
@@ -110,18 +118,24 @@ bool copyKdfAllowed(const kdbx::KdfParameters& copy, const kdbx::KdfParameters& 
         && copy.memoryBytes * copy.iterations <= 8 * open.memoryBytes * open.iterations;
 }
 
+static constexpr std::string_view kHeavierCopy =
+    "The copy asks for a key derivation far heavier than the open database's; lock and open it to take its settings";
+
+bool isHeavierCopy(const kdbx::Error& error)
+{
+    return error.code == kdbx::ErrorCode::UnsupportedKdf && error.detail == kHeavierCopy;
+}
+
 kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, const KeyAccess* access,
-                                      KeyFailure* failure)
+                                      KeyFailure* failure, CopyLimit limit)
 {
     const kdbx::Result<kdbx::KdfParameters> parameters = kdbx::readKdfParameters(file);
     if (!parameters)
         return {std::nullopt, parameters.error};
     if (sameKdf(*parameters.value, keys.transformed.kdf) || !keys.composite)
         return kdbx::read(file, keys.transformed);
-    if (!copyKdfAllowed(*parameters.value, keys.transformed.kdf))
-        return {std::nullopt,
-                {kdbx::ErrorCode::UnsupportedKdf, "The copy asks for a key derivation far heavier than the open "
-                                                  "database's; lock and open it to take its settings"}};
+    if (limit == CopyLimit::Relative && !copyKdfAllowed(*parameters.value, keys.transformed.kdf))
+        return {std::nullopt, {kdbx::ErrorCode::UnsupportedKdf, std::string(kHeavierCopy)}};
     KeyFailure keyFailure;
     kdbx::Result<kdbx::TransformedKey> derived = deriveFor(keys, *parameters.value, access, keyFailure);
     if (keyFailure) {
@@ -171,7 +185,7 @@ static UnlockError unlockErrorForCode(kdbx::ErrorCode code)
     return UnlockError::UnsupportedFormat;
 }
 
-CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const KeyAccess* access)
+CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const KeyAccess* access, CopyLimit limit)
 {
     CopyRead read;
     const vault::FileRead file = vault::readFile(path);
@@ -181,7 +195,7 @@ CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const 
     }
     for (const Keys& key : keys) {
         KeyFailure failure;
-        kdbx::Result<model::Database> database = decrypt(file.bytes, key, access, &failure);
+        kdbx::Result<model::Database> database = decrypt(file.bytes, key, access, &failure, limit);
         if (database) {
             read.database = std::move(*database.value);
             read.error.reset();
@@ -190,7 +204,9 @@ CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const 
         // A key that did not answer says more than another key's mismatch.
         if (failure)
             read.error = failure;
-        else if (!read.error || !isHardwareKeyError(*read.error))
+        else if (isHeavierCopy(database.error))
+            read.error = UnlockError::HeavierCopy;
+        else if (!read.error || (!isHardwareKeyError(*read.error) && *read.error != UnlockError::HeavierCopy))
             read.error = unlockErrorForCode(database.error.code);
     }
     if (!read.error)
@@ -486,6 +502,7 @@ SaveOutcome save(SaveRequest& request)
     options.backupDirectory = request.backupDirectory;
     options.backupsToKeep = request.backupsToKeep;
     options.writeInPlace = request.writeInPlace;
+    options.writeOver = request.writeOver;
     const KeyAccess* access = request.access ? &*request.access : nullptr;
     const Keys& onDisk = request.previousKeys ? *request.previousKeys
                                               : request.currentKeys ? *request.currentKeys : request.keys;
@@ -519,9 +536,10 @@ SaveOutcome save(SaveRequest& request)
         if (!file)
             return failed(request, file.error, file.detail);
         KeyFailure keyFailure;
-        kdbx::Result<model::Database> disk = decrypt(file.bytes, onDisk, access, &keyFailure);
+        kdbx::Result<model::Database> disk = decrypt(file.bytes, onDisk, access, &keyFailure, request.copyLimit);
         if (!disk && !keyFailure && disk.error.code == kdbx::ErrorCode::WrongKey && request.previousKeys)
-            disk = decrypt(file.bytes, request.currentKeys ? *request.currentKeys : request.keys, access, &keyFailure);
+            disk = decrypt(file.bytes, request.currentKeys ? *request.currentKeys : request.keys, access, &keyFailure,
+                           request.copyLimit);
         if (keyFailure) {
             SaveOutcome outcome = failed(request, vault::StorageError::None,
                                          "Another program's version needs the hardware key");
@@ -531,6 +549,11 @@ SaveOutcome save(SaveRequest& request)
         if (!disk) {
             if (disk.error.code == kdbx::ErrorCode::WrongKey)
                 return keyChanged(request);
+            if (isHeavierCopy(disk.error)) {
+                SaveOutcome outcome = failed(request, vault::StorageError::Io, disk.error.detail);
+                outcome.heavierCopy = true;
+                return outcome;
+            }
             if (looksUnfinished(disk.error)) {
                 SaveOutcome outcome = failed(request, vault::StorageError::Changed,
                                              "The file on disk is still being written: " + disk.error.detail);
@@ -567,7 +590,7 @@ SaveOutcome saveUnwritten(const std::string& path, const std::string& bytes, mod
 }
 
 ReloadOutcome reload(const std::string& path, const std::optional<vault::FileIdentity>& known,
-                     const Keys& keys, const KeyAccess* access)
+                     const Keys& keys, const KeyAccess* access, CopyLimit limit)
 {
     ReloadOutcome outcome;
     if (known && vault::statMatches(path, *known)) {
@@ -590,7 +613,7 @@ ReloadOutcome reload(const std::string& path, const std::optional<vault::FileIde
         return outcome;
     }
     KeyFailure keyFailure;
-    kdbx::Result<model::Database> database = decrypt(file.bytes, keys, access, &keyFailure);
+    kdbx::Result<model::Database> database = decrypt(file.bytes, keys, access, &keyFailure, limit);
     if (keyFailure) {
         outcome.kind = ReloadOutcome::Kind::KeyNeeded;
         outcome.keyFailure = keyFailure;
@@ -598,6 +621,7 @@ ReloadOutcome reload(const std::string& path, const std::optional<vault::FileIde
     }
     if (!database) {
         outcome.kind = database.error.code == kdbx::ErrorCode::WrongKey ? ReloadOutcome::Kind::KeyChanged
+                       : isHeavierCopy(database.error)                  ? ReloadOutcome::Kind::HeavierCopy
                        : looksUnfinished(database.error)                ? ReloadOutcome::Kind::NotReady
                                                                         : ReloadOutcome::Kind::Unreadable;
         outcome.detail = database.error.detail;

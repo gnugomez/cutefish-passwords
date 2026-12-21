@@ -265,6 +265,12 @@ protected:
     // The same for unlocking with the system's authentication.
     std::shared_ptr<KeptKeyStore> keptKeys;
     std::shared_ptr<SystemAuthorizer> authorizer;
+    // What makeSession() gives the session for new parameters; null:
+    // fastKdf().
+    std::function<kdbx::KdfParameters()> newKdfParameters;
+    // What makeSession() gives the session to write in place; null: the
+    // real write.
+    std::function<bool(const std::string& target, std::string_view bytes)> writeOver;
     ElapsedClock elapsed;
     FakeDirectoryWatches deviceWatches;
     FakeDirectoryWatches folderWatches;

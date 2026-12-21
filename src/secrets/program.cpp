@@ -3,6 +3,8 @@
 
 #include "secrets/program.h"
 
+#include "app/process_descriptor.h"
+
 #include "secrets/compat.h"
 
 #include <algorithm>
@@ -175,24 +177,6 @@ std::optional<Stat> readStat(uint32_t pid)
     if (!(rest >> startTime))
         return std::nullopt;
     return Stat{uint32_t(std::max(0L, parent)), uint32_t(std::max(0L, session)), terminal != 0, startTime};
-}
-
-// The process a process descriptor refers to; -1 once it exited, nullopt
-// when that cannot be read.
-std::optional<long> pidOfDescriptor(int fd)
-{
-    std::ifstream info("/proc/self/fdinfo/" + std::to_string(fd));
-    std::string line;
-    while (std::getline(info, line)) {
-        if (line.rfind("Pid:", 0) == 0) {
-            try {
-                return std::stol(line.substr(4));
-            } catch (...) {
-                return std::nullopt;
-            }
-        }
-    }
-    return std::nullopt;
 }
 
 class Descriptor
@@ -440,7 +424,7 @@ std::optional<ProcessInfo> readProcess(uint32_t pid, int processFd)
 {
     if (pid == 0)
         return std::nullopt;
-    if (processFd >= 0 && pidOfDescriptor(processFd) != long(pid))
+    if (processFd >= 0 && app::pidOfDescriptor(processFd) != long(pid))
         return std::nullopt;
     const std::string base = "/proc/" + std::to_string(pid);
     const std::optional<Stat> stat = readStat(pid);
@@ -481,7 +465,7 @@ std::optional<ProcessInfo> readProcess(uint32_t pid, int processFd)
     if (!process.sandboxed && !process.executable.empty())
         process.verified = isVerified(base, process.executable, replaced);
     // Read before the check, so a process that exits in between is caught.
-    if (processFd >= 0 && pidOfDescriptor(processFd) != long(pid))
+    if (processFd >= 0 && app::pidOfDescriptor(processFd) != long(pid))
         return std::nullopt;
     if (process.executable.empty())
         return std::nullopt;

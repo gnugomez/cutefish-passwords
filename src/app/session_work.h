@@ -46,14 +46,18 @@ struct Credentials
 };
 
 // A change of what opens the database, the hardware key aside: what it
-// does not replace stays as it is. The password is wiped when this goes.
+// does not replace stays as it is. The passwords are wiped when this goes.
 struct KeyChange
 {
     KeyChange() = default;
     KeyChange(KeyChange&&) = default;
-    // Wipes the password it held before taking the other's.
+    // Wipes the passwords it held before taking the other's.
     KeyChange& operator=(KeyChange&& other) noexcept;
     ~KeyChange();
+
+    // The password the database opens with now. While it has one, a change
+    // without it, or with another, is refused (Session::changeKey()).
+    std::optional<std::string> currentPassword;
 
     bool replacesPassword = false;
     // The new password; nullopt for none. An empty one counts as given.
@@ -98,6 +102,10 @@ enum class UnlockError {
     HardwareKeyUnsupported,
     // While unlocked: the key plugged in is not the database's.
     HardwareKeyOther,
+    // Another copy of the open database asks for a key derivation far
+    // heavier than the open database's (work::copyKdfAllowed()): locking
+    // and unlocking by hand lets such a copy be read.
+    HeavierCopy,
 };
 
 // True for the errors that say the hardware key, not the file or the
@@ -161,20 +169,31 @@ kdbx::Result<kdbx::TransformedKey> deriveFor(const Keys& keys, const kdbx::KdfPa
 // and 8 times its work (memory times passes, or AES-KDF rounds), and never
 // above kMaxCopyArgon2Memory, kMaxCopyArgon2Work or kMaxCopyAesKdfRounds.
 // Opening a file by hand keeps the reader's own, wider limits: the user
-// waits for that one and can stop it.
+// waits for that one and can stop it. CopyLimit::ReaderOnly keeps only
+// those for a copy too, once the user has unlocked by hand after such a
+// copy was refused.
 inline constexpr uint64_t kMaxCopyArgon2Memory = 1ull << 30;
 inline constexpr uint64_t kMaxCopyArgon2Work = 1ull << 35;
 inline constexpr uint64_t kMaxCopyAesKdfRounds = 1ull << 28;
 bool copyKdfAllowed(const kdbx::KdfParameters& copy, const kdbx::KdfParameters& open);
 
+enum class CopyLimit {
+    // copyKdfAllowed() against the open database's parameters.
+    Relative,
+    // Only the reader's own limits.
+    ReaderOnly,
+};
+
 // Decrypts with the transformed key while the file's KDF parameters are
 // those it was derived with; otherwise derives again from the composite
 // key first, which is slow and, with a hardware key, asks it for the new
-// seed's answer through `access`. Parameters copyKdfAllowed() refuses are
-// UnsupportedKdf, before any derivation. When the key does not answer, the
-// result has no value and `failure` says why.
+// seed's answer through `access`. With CopyLimit::Relative, parameters
+// copyKdfAllowed() refuses are UnsupportedKdf before any derivation, and
+// isHeavierCopy() tells them. When the key does not answer, the result has
+// no value and `failure` says why.
 kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, const KeyAccess* access = nullptr,
-                                      KeyFailure* failure = nullptr);
+                                      KeyFailure* failure = nullptr, CopyLimit limit = CopyLimit::Relative);
+bool isHeavierCopy(const kdbx::Error& error);
 
 // Another copy of the database, read with the first of the keys that opens
 // it; wiped when it goes.
@@ -193,8 +212,10 @@ struct CopyRead
 // Reads the file at `path` and decrypts it with each of `keys` in turn, as
 // decrypt() does: a copy saved with another seed is derived for again, and
 // with a hardware key that asks the key. A copy no key opens is WrongKey,
-// unless the hardware key did not answer.
-CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const KeyAccess* access = nullptr);
+// unless the hardware key did not answer; one refused for its key
+// derivation is HeavierCopy.
+CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const KeyAccess* access = nullptr,
+                  CopyLimit limit = CopyLimit::Relative);
 
 // New keys for a save with a seed never written before: the same
 // credentials, the hardware key's answer to the new seed. The key asked is
@@ -318,6 +339,9 @@ struct SaveRequest
     std::string backupDirectory;
     int backupsToKeep = 1;
     bool writeInPlace = false;
+    std::function<bool(const std::string& target, std::string_view bytes)> writeOver;
+    // For another program's version met on the way.
+    CopyLimit copyLimit = CopyLimit::Relative;
     // Nobody is left to merge or retry: if the file cannot take the
     // snapshot, it goes to a conflict copy, or failing that comes back
     // encrypted in `unwritten`.
@@ -353,6 +377,8 @@ struct SaveOutcome
     std::string conflictCopy;
     // vault::SaveResult::keptCopy of a write in place that could not be undone.
     std::string keptCopy;
+    // The version on disk was refused for its key derivation (isHeavierCopy()).
+    bool heavierCopy = false;
     // A final save that could write neither: the snapshot, encrypted and
     // verified, for a later attempt. Holds no plain text.
     std::string unwritten;
@@ -399,6 +425,8 @@ struct ReloadOutcome
         // Cut short or not a database yet: another program is still
         // writing it. Worth reading again a little later.
         NotReady,
+        // Refused for its key derivation (isHeavierCopy()).
+        HeavierCopy,
     };
 
     ReloadOutcome() = default;
@@ -414,7 +442,7 @@ struct ReloadOutcome
 };
 
 ReloadOutcome reload(const std::string& path, const std::optional<vault::FileIdentity>& known,
-                     const Keys& keys, const KeyAccess* access = nullptr);
+                     const Keys& keys, const KeyAccess* access = nullptr, CopyLimit limit = CopyLimit::Relative);
 
 } // namespace work
 

@@ -7,7 +7,9 @@
 
 #include <sys/stat.h>
 
+#include <atomic>
 #include <optional>
+#include <thread>
 
 using namespace passwords;
 using namespace passwords::app;
@@ -20,19 +22,31 @@ Credentials password(const std::string& text)
     return Credentials(text, {});
 }
 
-KeyChange newPassword(std::optional<std::string> password)
+// Each with the password the database opens with now, which a database
+// with one asks for every change.
+KeyChange newPassword(std::optional<std::string> password, std::string current = "password")
 {
     KeyChange change;
+    change.currentPassword = std::move(current);
     change.replacesPassword = true;
     change.password = std::move(password);
     return change;
 }
 
-KeyChange newKeyFile(std::string path)
+KeyChange newKeyFile(std::string path, std::string current = "password")
 {
     KeyChange change;
+    change.currentPassword = std::move(current);
     change.replacesKeyFile = true;
     change.keyFilePath = std::move(path);
+    return change;
+}
+
+KeyChange strongerKdf(std::string current = "password")
+{
+    KeyChange change;
+    change.currentPassword = std::move(current);
+    change.replacesKdf = true;
     return change;
 }
 
@@ -137,6 +151,55 @@ TEST_F(KeyChangeTest, AKeyFileIsAddedAndTakenOff)
     EXPECT_TRUE(unlocksWith(password("back to a password")));
 }
 
+// The rule is the session's, not only the dialog's: a change without the
+// password the database opens with now, or with another, changes nothing.
+TEST_F(KeyChangeTest, AWrongOrMissingCurrentPasswordChangesNothing)
+{
+    createUnlocked();
+    const std::string before = contents(path);
+    const std::string keyFile = writeKeyFile("db.keyx");
+    std::vector<KeyChange> changes;
+    changes.push_back(newPassword("new password", "wrong"));
+    changes.push_back(newKeyFile(keyFile, "wrong"));
+    changes.push_back(strongerKdf("Password"));
+    changes.push_back(newKeyFile(keyFile, ""));
+    KeyChange missing = newKeyFile(keyFile);
+    missing.currentPassword.reset();
+    changes.push_back(std::move(missing));
+    for (KeyChange& keyChange : changes) {
+        const std::optional<KeyChangeResult> outcome = change(std::move(keyChange));
+        ASSERT_TRUE(outcome);
+        EXPECT_TRUE(outcome->wrongPassword);
+        EXPECT_FALSE(outcome->saved);
+        EXPECT_TRUE(outcome->previousKeyHolds);
+        EXPECT_FALSE(session->isChangingKey());
+        EXPECT_FALSE(session->hasUnsavedCredentials());
+    }
+    EXPECT_FALSE(session->changeHardwareKey(std::nullopt, "wrong"));
+    EXPECT_TRUE(credentialResults.empty());
+    EXPECT_FALSE(session->hasKeyFile());
+    EXPECT_TRUE(session->checkPassword("password"));
+    EXPECT_EQ(contents(path), before);
+    EXPECT_TRUE(unlocksWith(password("password")));
+}
+
+// Without a password there is nothing to ask: a key file alone opens it,
+// and the change goes through as any other.
+TEST_F(KeyChangeTest, ADatabaseWithoutAPasswordAsksForNone)
+{
+    createUnlocked();
+    const std::string keyFile = writeKeyFile("db.keyx");
+    ASSERT_TRUE(change(newKeyFile(keyFile)));
+    ASSERT_TRUE(change(newPassword(std::nullopt)));
+    ASSERT_FALSE(session->hasPassword());
+    KeyChange stronger = strongerKdf();
+    stronger.currentPassword.reset();
+    const std::optional<KeyChangeResult> outcome = change(std::move(stronger));
+    ASSERT_TRUE(outcome);
+    EXPECT_TRUE(outcome->saved);
+    EXPECT_FALSE(outcome->wrongPassword);
+}
+
 TEST_F(KeyChangeTest, NothingLeftToOpenTheDatabaseWithIsRefused)
 {
     createUnlocked();
@@ -168,7 +231,7 @@ TEST_F(KeyChangeTest, OneChangeAtATime)
     ASSERT_TRUE(session->changeKey(newPassword("one"), [&first](const KeyChangeResult&) { first = true; }));
     EXPECT_TRUE(session->isChangingKey());
     EXPECT_FALSE(session->changeKey(newPassword("two"), [](const KeyChangeResult&) {}));
-    EXPECT_FALSE(session->changeHardwareKey(std::nullopt));
+    EXPECT_FALSE(session->changeHardwareKey(std::nullopt, "password"));
     ASSERT_TRUE(runUntil(loop, [&first] { return first; }));
     ASSERT_TRUE(waitUntilIdle());
     EXPECT_TRUE(unlocksWith(password("one")));
@@ -284,6 +347,35 @@ TEST_F(KeyChangeTest, ALockWhoseLastSaveFailsLeavesTheKeyUncertain)
     EXPECT_FALSE(outcome->previousKeyHolds);
 }
 
+// New parameters are calibrated, which takes a while: never on the thread
+// that asks, for a new database or for a strengthened one. A new password
+// keeps the parameters, with a new seed, and calibrates nothing.
+TEST_F(KeyChangeTest, NewParametersAreMadeOffTheCallingThread)
+{
+    const std::thread::id caller = std::this_thread::get_id();
+    auto made = std::make_shared<std::atomic<int>>(0);
+    auto madeHere = std::make_shared<std::atomic<int>>(0);
+    newKdfParameters = [caller, made, madeHere] {
+        ++*made;
+        if (std::this_thread::get_id() == caller)
+            ++*madeHere;
+        return fastKdf();
+    };
+    session.reset();
+    timers.clear();
+    session = makeSession();
+    createUnlocked();
+    EXPECT_EQ(*made, 1);
+
+    ASSERT_TRUE(change(newPassword("another")));
+    EXPECT_EQ(*made, 1);
+    const std::optional<KeyChangeResult> outcome = change(strongerKdf("another"));
+    ASSERT_TRUE(outcome);
+    EXPECT_TRUE(outcome->saved);
+    EXPECT_EQ(*made, 2);
+    EXPECT_EQ(*madeHere, 0);
+}
+
 // Strengthening takes the parameters a new database gets, with what opens
 // the database now.
 TEST_F(KeyChangeTest, TheKeyDerivationTakesTheNewDatabaseParameters)
@@ -293,9 +385,7 @@ TEST_F(KeyChangeTest, TheKeyDerivationTakesTheNewDatabaseParameters)
     // The test's parameters are far below the recommended figures.
     EXPECT_EQ(session->kdfStrength(), kdbx::KdfStrength::Weak);
     const std::string seedBefore = session->kdfParameters()->seed;
-    KeyChange stronger;
-    stronger.replacesKdf = true;
-    const std::optional<KeyChangeResult> outcome = change(std::move(stronger));
+    const std::optional<KeyChangeResult> outcome = change(strongerKdf());
     ASSERT_TRUE(outcome);
     EXPECT_TRUE(outcome->saved);
     const kdbx::Result<kdbx::KdfParameters> written = kdbx::readKdfParameters(contents(path));

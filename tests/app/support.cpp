@@ -87,13 +87,14 @@ std::unique_ptr<Session> SessionTest::makeSession()
     environment.timers = timers.factory();
     environment.watches = watches.factory();
     environment.systemEvents = &systemEvents;
-    environment.newKdfParameters = &fastKdf;
+    environment.newKdfParameters = newKdfParameters ? newKdfParameters : &fastKdf;
     environment.backupDirectory = backupDirectory;
     environment.hardwareKeys = hardwareKeys;
     environment.deviceWatches = deviceWatches.factory();
     environment.folderWatches = folderWatches.factory();
     environment.keptKeys = keptKeys;
     environment.authorizer = authorizer;
+    environment.writeOver = writeOver;
     if (elapsed)
         environment.elapsed = elapsed;
     auto created = std::make_unique<Session>(std::move(environment));

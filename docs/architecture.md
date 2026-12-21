@@ -173,7 +173,8 @@ parameters above that figure Heavy and those below the
 `kMinRecommended*` figures (8 MiB, 256 MiB of memory times passes, a
 million AES-KDF rounds) Weak; the Security page says so in one line, and
 Strengthen gives a weak database a new database's parameters with what
-opens it now (`KeyChange::replacesKdf`). Nothing else changes a
+opens it now (`KeyChange::replacesKdf`); the timing runs in the change's
+job on the thread pool, never on the event loop. Nothing else changes a
 database's parameters.
 
 The writer refuses what the reader would: XML nested deeper or with more
@@ -378,8 +379,21 @@ syncs only: unlocking and saving cost nothing more.
   parameters, unauthenticated until derived, may ask at most 4 times the
   open database's Argon2 memory and 8 times its work, and never more than
   1 GiB, 32 GiB of memory times passes or 2^28 AES-KDF rounds
-  (`work::copyKdfAllowed`); a copy beyond that is not read until the
-  database is locked and opened by hand, which keeps the reader's limits.
+  (`work::copyKdfAllowed`); a copy beyond that is not read
+  (`UnlockError::HeavierCopy`, `SaveFailure::heavierCopy`, the signal
+  `heavierCopyRefused`), and the messages say to lock and unlock. A
+  database then unlocked by hand, which keeps the reader's limits, reads
+  copies until the next lock with those limits alone
+  (`work::CopyLimit::ReaderOnly`), so the heavier file, conflict copy or
+  download is merged and the save or sync goes on; the merged result is
+  written with the open database's own parameters.
+- **Kept copy.** When writing in place fails and the previous version of
+  the file could not be put back, the save names where it is kept
+  (`SaveFailure::keptCopy`). The session keeps that path
+  (`Session::keptCopy`) through later failures, until a save succeeds,
+  another database is opened or created, or the user dismisses it
+  (`dismissKeptCopy`); the window shows it beside each save failure, with
+  Show in Files, which dismisses it.
 - **Lock** drops the database and the key. It happens on request, after
   inactivity, and when the session locks or the machine goes to sleep.
   For sleep, `app::BusSystemEvents` holds a delay inhibitor lock from the
@@ -404,13 +418,19 @@ syncs only: unlocking and saving cost nothing more.
   says whether the file is known to open as before; when it is not (that
   last save failed, or a restore did), the Database Settings window keeps a
   key file it made for the change and names it, rather than deleting what
-  the file may need. The password dialog checks the current password
-  against the SHA-256 the composite key keeps of it, in constant time
-  (`Session::checkPassword`); the session itself takes no current
-  password, and adding or removing a key file asks for none (a person at
-  an unlocked session can change what opens it). The session keeps no
-  password. A change that would leave nothing to open the database with is
-  refused.
+  the file may need. While the database has a password, every change
+  carries it (`KeyChange::currentPassword`, and the argument of
+  `changeHardwareKey`), and the session checks it itself against the
+  SHA-256 the composite key keeps of it, in constant time
+  (`Session::checkPassword`): a change without it, or with another, is
+  told `KeyChangeResult::wrongPassword` at once and changes nothing. A
+  database without a password asks for nothing: what opens it then is a
+  key file or a hardware key, which a person at the session cannot type
+  again, so there is nothing to check. The session keeps no password, and
+  the change wipes the ones it carries when it goes. A change that would
+  leave nothing to open the database with is refused. A change other than
+  Strengthen keeps the key derivation's parameters with a new seed and
+  times nothing.
 
 ### Hardware keys
 
@@ -661,8 +681,14 @@ title.
   the new one twice, its strength, and the problem in place of the
   strength), adds, replaces or removes the key file (an existing one, or a
   new XML 2.0 key file of 32 random bytes from the system's generator,
-  never written over another file), and the hardware key. Each asks
-  first, saying that a lost key file or key locks the database for good.
+  never written over another file), the hardware key, and strengthens the
+  key derivation. Every one of these asks first for the password the
+  database opens with now (`ui::CurrentPasswordDialog`, one field; the
+  password dialog has its own), before any file chooser or key list, and a
+  wrong one stays in the dialog with the problem under the field; a
+  database without a password asks nothing. The key file and hardware key
+  then ask again, saying that a lost key file or key locks the database
+  for good.
   Sync holds the two sync commands, Sync Automatically, the time limit,
   the last sync's status with any error and output, Sync Now and Upload
   This Database (see [Sync by commands](#sync-by-commands)). Browsers lists
@@ -776,23 +802,25 @@ question is confirmed only by a click on Connect, or Space once the user
 moved the focus to it, and the name field's Return does nothing. No login
 is ticked in "Allow Access", even when it is the only one: allowing takes
 a click on it. A question the browser withdraws closes its window. The
-unlock prompt needs the password typed and has no guard; the keyring's
-cards are not browser questions and keep Return without a guard.
+keyring's access card has the same guard, its Always Allow disabled with
+the confirming button, and so has the unlock card's Unlock… form for a
+kept key, which has no field to type into; the unlock prompt with the
+password field needs the password typed and has no guard.
 
 Every string a prompt shows that comes from a browser, a page or the
 database (titles, user names, passkey user names, group names, the
 pairing's name, hosts and relying party IDs) goes through
-`browser::displayText`: one line, control characters and line separators as
+`app::displayText`: one line, control characters and line separators as
 spaces, bidirectional controls removed, invalid UTF-8 replaced, at most
 120 characters with an ellipsis. Stored values are left as they are, except
-the pairing's name, which is cleaned the same way before it is stored.
+the pairing's name, which is cleaned the same way before it is stored. The
+keyring's prompts use the same function, with their own lengths.
 
 The pairing question names who asks. As a connection comes the server
 reads the peer process from `SO_PEERCRED`, holds it with a pidfd
 (`SO_PEERPIDFD`, else `pidfd_open`), and reads its executable in `/proc`,
 checking after the read that the descriptor still holds that process, as
-the keyring's caller identification does (`browser/peer_process.h`
-duplicates its few lines rather than reach into `secrets`). The parent's
+the keyring's caller identification does (`browser/peer_process.h`). The parent's
 executable name (its command name when that is hidden) is read the same
 way. When the executable is the host path the manifests name, the prompt
 says "Through the browser relay, started by" the parent, which is the
@@ -801,7 +829,9 @@ warning color that it is not the browser relay installed with Passwords.
 This is information, not verification: any process of the user can run
 the relay with input of its own, and the prompt never says the browser
 was verified. Reading it costs a few small `/proc` reads per connection,
-on the loop; they never block.
+on the loop; they never block. Which process a pidfd still holds is read
+from its `/proc/self/fdinfo` (`app::pidOfDescriptor`), shared with the
+keyring's caller identification.
 
 ### While locked
 
@@ -1008,6 +1038,15 @@ whatever the setting says. The collection's label is the group's name:
 any client may read it, none may set it (a set answers InvalidArgs, as an
 item's refused setters do).
 
+The browser never sees that group. While the Keyring setting is on and a
+group is chosen, the shell gives the browser integration its UUID
+(`Keyring::servedGroup`, through `BrowserIntegration::excludedGroup`), and
+`browser::Visibility` leaves out every entry in it, at any depth: no login
+or passkey is offered from it, a save never goes into it (not as the
+default group, not by UUID, not by a group path the extension asks to
+create), and the group list the extension reads leaves it out. With the
+setting off nothing is left out, since nothing serves the group then.
+
 On, it also writes
 `<data directory>/dbus-1/services/org.freedesktop.secrets.service`, which
 starts the installed application with `--background` for the name, and
@@ -1104,6 +1143,10 @@ fields or the access list through attributes. It may write `URL` and
 `UserName`, which the other programs that serve the same file map to the
 same fields; such entries stay in the served group, which marks them as
 the keyring's.
+
+Each item's entry shows its list under "Apps with Access", every program
+with its path and a remove button, and "Read only" beside a program that
+may read the item but not change or delete it.
 
 How the bus waits: a client that searches first, as the reference library
 does, finds the items it may not use in the "locked" list (Item.Locked is

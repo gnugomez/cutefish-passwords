@@ -7,7 +7,6 @@
 #include "app/service.h"
 #include "shell/keyringprompter.h"
 #include "shell/keyringsetup.h"
-#include "shell/keyringtext.h"
 #include "shell/privatefile.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
@@ -127,6 +126,23 @@ TEST(ShellLogic, Sentences)
                                    app::UnlockError::Corrupted, app::UnlockError::OlderVersion})
         EXPECT_FALSE(unlockErrorText(error).empty());
     EXPECT_NE(unlockErrorText(app::UnlockError::OlderVersion).find("version 4"), std::string::npos);
+}
+
+TEST(ShellLogic, AFarHeavierCopySaysToLockAndUnlock)
+{
+    const std::string lockAndUnlock = "Lock the database and unlock it";
+    EXPECT_NE(unlockErrorText(app::UnlockError::HeavierCopy).find(lockAndUnlock), std::string::npos);
+    app::SaveFailure failure{vault::StorageError::Io, "detail", std::nullopt, {}, true};
+    EXPECT_EQ(saveFailureText(failure), "Changes can’t be saved: the database file was saved elsewhere with much "
+                                        "stronger key settings. Lock the database and unlock it to read them.");
+    app::SyncError error;
+    error.kind = app::SyncError::Kind::Unreadable;
+    error.unlockError = app::UnlockError::HeavierCopy;
+    EXPECT_EQ(syncErrorText(error), "The downloaded copy was saved with much stronger key settings than this database. "
+                                    "Lock the database and unlock it, then sync again. Nothing was uploaded.");
+    error.kind = app::SyncError::Kind::NotSaved;
+    error.saveFailure = failure;
+    EXPECT_NE(syncErrorText(error).find(lockAndUnlock), std::string::npos);
 }
 
 TEST(ShellLogic, TheActivationFileIsOursAloneToChange)
@@ -258,21 +274,6 @@ TEST(ShellLogic, ProgramsAreNamedByWhatTheUserKnows)
     const ProgramName odd = programName({Kind::Executable, "/tmp/mail\nreader\u202e", ""});
     EXPECT_EQ(odd.name, "mail reader");
     EXPECT_EQ(odd.notes, (std::vector<std::string>{"/tmp/mail reader"}));
-}
-
-TEST(ShellLogic, ShownTextIsOneLineOfPlainCharacters)
-{
-    EXPECT_EQ(shownText("mail-reader"), "mail-reader");
-    EXPECT_EQ(shownText("two\nlines\r\tand\x7f\u0085more"), "two lines  and  more");
-    // Characters that reorder text go: U+202A-U+202E, U+2066-U+2069,
-    // U+200E, U+200F, U+061C.
-    EXPECT_EQ(shownText("a\u202ab\u202ec\u2066d\u2069e\u200ef\u200fg\u061ch"), "abcdefgh");
-    EXPECT_EQ(shownText("line\u2028break"), "line break");
-    EXPECT_EQ(shownText("bad\xff\xc3" "byte"), "bad\ufffd\ufffd" "byte");
-    EXPECT_EQ(shownText("caf\u00e9 \U0001F511"), "caf\u00e9 \U0001F511");
-    EXPECT_EQ(shownText("abcdefghij", 5), "abcd\u2026");
-    EXPECT_EQ(shownText("abcde", 5), "abcde");
-    EXPECT_EQ(shownText(std::string(1000, 'x')).size(), 79u + 3u);
 }
 
 TEST(ShellLogic, TheAccessCardSaysWhoWantsWhat)

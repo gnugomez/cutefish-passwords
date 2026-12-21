@@ -291,12 +291,15 @@ TEST(DetailScenario, AKeyringItemListsTheAppsWithAccess)
     EntryDetailData data = *scenario.detail().entry();
     data.appsWithAccess = std::vector<EntryDetailData::AppAccess>{
         {"exe\t/usr/bin/mail-reader", "mail-reader", "/usr/bin/mail-reader"},
-        {"app\torg.example.Notes", "org.example.Notes", ""}};
+        {"app\torg.example.Notes", "org.example.Notes", "", true}};
     scenario.detail().setEntry(data);
     scenario.driver.layout();
     EXPECT_TRUE(scenario.driver.showsText("Apps with Access"));
     EXPECT_EQ(scenario.driver.texts("detail:app:0"), (std::vector<std::string>{"mail-reader", "/usr/bin/mail-reader"}));
-    EXPECT_EQ(scenario.driver.texts("detail:app:1"), (std::vector<std::string>{"org.example.Notes"}));
+    EXPECT_FALSE(scenario.driver.shows("detail:app:0:readOnly"));
+    EXPECT_EQ(scenario.driver.texts("detail:app:1"), (std::vector<std::string>{"org.example.Notes", "Read only"}));
+    // Quietly beside the name, clear of the remove button.
+    EXPECT_LE(scenario.driver.frame("detail:app:1:readOnly").right(), scenario.driver.frame("detail:app:1:remove").x);
     EXPECT_LT(scenario.driver.frame("detail:app:1").height, scenario.driver.frame("detail:app:0").height);
     std::vector<std::string> removed;
     auto subscription = scenario.detail().removeAppAccessRequested.connect(

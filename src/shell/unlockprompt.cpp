@@ -117,8 +117,11 @@ void UnlockPrompt::showQuickCard(const UnlockReason& reason)
 {
     ui::PromptContent card = content(reason, true);
     card.confirmText = tr("Unlock…");
+    // Without a field to type into, Return alone would raise the system's
+    // dialog.
+    card.guardsInput = true;
     m_quickCard = true;
-    m_prompt = std::make_unique<ui::PromptDialog>(std::move(card), m_iconName);
+    m_prompt = std::make_unique<ui::PromptDialog>(std::move(card), m_iconName, m_services.timers);
     m_promptSubscriptions.push_back(m_prompt->answered.connect([this](const ui::PromptAnswer& answer) {
         // The card has closed itself.
         dropPrompt();

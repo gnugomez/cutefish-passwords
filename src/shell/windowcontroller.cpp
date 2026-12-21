@@ -94,6 +94,11 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
                                  "directly to the file. A copy is taken before each save."),
                               cutefish::ui::Toast::Long);
     }));
+    m_subscriptions.push_back(session.heavierCopyRefused.connect([this] {
+        m_window.toast().show(tr("The database file was changed elsewhere with much stronger key settings. Lock the "
+                                 "database and unlock it to read the changes."),
+                              cutefish::ui::Toast::Long, tr("Lock"), [this] { m_services.session.lock(); });
+    }));
     m_subscriptions.push_back(session.conflictCopySaved.connect([this](const std::string& path) {
         m_window.toast().show(format(tr("Some changes couldn’t be written into the database. They were saved to "
                                         "“{path}” for you to open and copy over."),
@@ -392,6 +397,16 @@ void WindowController::saveStateChanged(app::SaveState state)
         return;
     m_window.toast().show(saveFailureText(session.saveFailure()), cutefish::ui::Toast::Long, tr("Retry"),
                           [&session] { session.retrySave(); });
+    // A copy kept by an earlier failure stays named until the user has
+    // looked at it or a save succeeds.
+    const std::string kept = session.keptCopy();
+    if (!kept.empty() && session.saveFailure().error != vault::StorageError::NotRestored)
+        m_window.toast().show(format(tr("The database file’s previous version is still kept at {path}."),
+                                     {{"path", kept}}),
+                              cutefish::ui::Toast::Long, tr("Show in Files"), [this, &session, kept] {
+                                  m_services.urls.revealFile(kept);
+                                  session.dismissKeptCopy();
+                              });
 }
 
 } // namespace passwords::shell

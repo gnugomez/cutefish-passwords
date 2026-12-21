@@ -7,16 +7,17 @@
 #include <string>
 #include <string_view>
 
-namespace passwords::browser {
+namespace passwords::app {
 
 // Characters of a client's or a page's text a prompt shows, by default.
 inline constexpr size_t kDisplayTextLength = 120;
 
-// Text from a browser, a page or the database as one line of a prompt:
-// control characters, line and paragraph separators become spaces,
-// bidirectional controls go, invalid UTF-8 becomes U+FFFD, the ends are
-// trimmed, and past `maxCharacters` it is cut with an ellipsis. Only for
+// Text another program chose (a browser, a page, a keyring client, an
+// item's label) as one line of a card or prompt: control characters, line
+// and paragraph separators become spaces, bidirectional controls go,
+// invalid UTF-8 becomes U+FFFD, the ends are trimmed, and past
+// `maxCharacters` (0: no limit) it is cut with an ellipsis. Only for
 // showing; stored values keep what they hold.
 std::string displayText(std::string_view text, size_t maxCharacters = kDisplayTextLength);
 
-} // namespace passwords::browser
+} // namespace passwords::app

@@ -40,7 +40,8 @@ struct SessionEnvironment
     WatchFactory watches = inotifyWatches();
     // Null: the session does not lock with the screen or before sleep.
     SystemEvents* systemEvents = nullptr;
-    // For a new database and for new credentials; a test passes cheap ones.
+    // For a new database and a strengthened key derivation, called on the
+    // pool, as calibrating takes a while; a test passes cheap ones.
     std::function<kdbx::KdfParameters()> newKdfParameters = &kdbx::KdfParameters::createCalibrated;
     // How long edits are gathered before a save starts.
     std::chrono::milliseconds saveDelay{500};
@@ -67,6 +68,9 @@ struct SessionEnvironment
     std::shared_ptr<KeptKeyStore> keptKeys;
     // Asks the system to let the user unlock; null: no quickUnlock().
     std::shared_ptr<SystemAuthorizer> authorizer;
+    // Writes over the file in place (vault::SaveOptions::writeOver); null:
+    // the real write. A test makes it fail.
+    std::function<bool(const std::string& target, std::string_view bytes)> writeOver;
 };
 
 // How long after the last unlock with the password a lock keeps the key for
@@ -130,6 +134,10 @@ struct SaveFailure
     // vault::StorageError::NotRestored: the file may be damaged, and this is
     // a whole copy of what it held before; empty when none could be kept.
     std::string keptCopy;
+    // The file was rewritten elsewhere with a key derivation far heavier
+    // than the open database's (UnlockError::HeavierCopy): locking and
+    // unlocking reads it.
+    bool heavierCopy = false;
 };
 
 // What waits for the hardware key to be plugged in, or to answer.
@@ -171,6 +179,9 @@ struct KeyChangeResult
     // and decrypts what it wrote). False when that is not known: a key file
     // made for the change may be what the file needs now.
     bool previousKeyHolds = false;
+    // Not made: the database has a password, and the change did not carry
+    // it (KeyChange::currentPassword). Nothing changed.
+    bool wrongPassword = false;
 };
 
 struct DatabaseChange
@@ -342,8 +353,9 @@ public:
     bool changeCredentials(Credentials credentials);
     // The same password and key file with another hardware key, or none:
     // a key on the database now must answer first, and the new one must be
-    // plugged in. Then as changeCredentials().
-    bool changeHardwareKey(std::optional<hardware::KeySlot> key);
+    // plugged in. Then as changeCredentials(). While the database has a
+    // password, false with nothing done unless `currentPassword` is it.
+    bool changeHardwareKey(std::optional<hardware::KeySlot> key, std::string_view currentPassword);
     // A new password or key file, or neither, keeping the hardware key,
     // which must answer first: derived on the pool, then saved through the
     // usual save. Until that save gets through, the file opens only with
@@ -353,8 +365,12 @@ public:
     // the key from before back and writes the database under it; `done` is
     // told once that last save is over (KeyChangeResult::locked).
     // KeyChange::replacesKdf alone changes only the key derivation's
-    // parameters, with what opens the database now. False, with nothing
-    // done, when not unlocked,
+    // parameters, with what opens the database now. While the database has
+    // a password, every change must carry it (KeyChange::currentPassword):
+    // without it, or with another, `done` is told at once
+    // (KeyChangeResult::wrongPassword) and nothing changes. A database
+    // without one asks for nothing: a key file or hardware key is not
+    // something to check again. False, with nothing done, when not unlocked,
     // while another change of credentials is under way or not saved, or
     // when nothing would be left to open the database with.
     bool changeKey(KeyChange change, std::function<void(const KeyChangeResult&)> done);
@@ -436,7 +452,14 @@ public:
     const FileOptions& fileOptions() const { return m_fileOptions; }
 
     SaveState saveState() const { return m_saveState; }
+    // Its keptCopy names the copy until a save succeeds or the user
+    // dismisses it, also when a later failure has another cause.
     const SaveFailure& saveFailure() const { return m_saveFailure; }
+    // The whole copy a write in place that could not be undone kept
+    // (SaveFailure::keptCopy), until a save succeeds, another database is
+    // opened or created, or dismissKeptCopy(); empty otherwise.
+    const std::string& keptCopy() const { return m_keptCopy; }
+    void dismissKeptCopy();
     // After a failure: tries the save again now. When a last save at lock
     // could not write anywhere, tries its conflict copy again.
     void retrySave();
@@ -491,6 +514,10 @@ public:
     // A save wrote over the file because its folder refused a new file in
     // its place; once per database opened.
     cutefish::base::Signal<> replacementRefused;
+    // The file changed on disk with a key derivation far heavier than the
+    // open database's, and was not read (UnlockError::HeavierCopy); once
+    // per change. Locking and unlocking by hand reads it.
+    cutefish::base::Signal<> heavierCopyRefused;
     // True when work starts waiting for a touch of the hardware key, false
     // when it no longer does.
     cutefish::base::Signal<bool> touchChanged;
@@ -527,6 +554,8 @@ private:
 
     void setState(State state);
     void setSaveState(SaveState state);
+    // Sets saveFailure() for a failure, carrying the kept copy along.
+    void setSaveFailure(SaveFailure failure);
     void becomeUnlocked(work::Opened& opened);
     void dropDatabase();
     void lockForKeyChange();
@@ -671,6 +700,7 @@ private:
 
     SaveState m_saveState = SaveState::Idle;
     SaveFailure m_saveFailure;
+    std::string m_keptCopy;
 
     int m_autoLockMinutes = 5;
     bool m_lockOnSystemEvents = true;
@@ -686,6 +716,10 @@ private:
     std::unique_ptr<Watch> m_folderWatch;
     FileOptions m_fileOptions;
     bool m_toldReplacementRefused = false;
+    // A copy was refused for its key derivation since the last unlock by
+    // hand; the next one lifts the copies' relative limit until the lock.
+    bool m_heavierCopyRefused = false;
+    work::CopyLimit m_copyLimit = work::CopyLimit::Relative;
     std::unique_ptr<Watch> m_deviceWatch;
     cutefish::base::Job m_listJob;
     // Of the job that may talk to the hardware key.

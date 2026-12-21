@@ -276,7 +276,7 @@ void ClientSession::setLogin(const Request& request)
     std::vector<const model::Group*> path;
     const model::Group* group = findPath(database.root, *uuid, path);
     const vault::ConstEntryLocation location = vault::findEntry(database, *uuid);
-    if (!location || !group || vault::isInRecycleBin(database, *uuid)) {
+    if (!location || !group || vault::isInRecycleBin(database, *uuid) || isExcluded(database, *uuid, excludedGroup())) {
         saveNewLogin(request);
         return;
     }
@@ -326,8 +326,9 @@ void ClientSession::setLogin(const Request& request)
         replyError(request, Error::ActionCancelledOrDenied);
 }
 
-// The group new logins go to by default, wherever it is outside the bin.
-static const model::Group* defaultLoginGroup(const model::Database& database)
+// The group new logins go to by default, wherever it is outside the bin and
+// the excluded group.
+static const model::Group* defaultLoginGroup(const model::Database& database, const model::Uuid& excluded)
 {
     const model::Group* found = nullptr;
     std::vector<const model::Group*> stack{&database.root};
@@ -335,6 +336,8 @@ static const model::Group* defaultLoginGroup(const model::Database& database)
         const model::Group* group = stack.back();
         stack.pop_back();
         if (group->uuid == database.meta.recycleBinUuid && !group->uuid.isNull())
+            continue;
+        if (group->uuid == excluded && !excluded.isNull())
             continue;
         if (group->name == kLoginGroupName && group != &database.root)
             found = group;
@@ -349,7 +352,8 @@ void ClientSession::saveNewLogin(const Request& request)
     const model::Database& database = *m_context.store.database();
     const std::string url = protocol::stringMember(request.body, "url");
     std::optional<model::Uuid> groupUuid = uuidFromHex(protocol::stringMember(request.body, "groupUuid"));
-    if (groupUuid && (!vault::findGroup(database, *groupUuid) || vault::isInRecycleBin(database, *groupUuid)))
+    if (groupUuid && (!vault::findGroup(database, *groupUuid) || vault::isInRecycleBin(database, *groupUuid)
+                      || isExcluded(database, *groupUuid, excludedGroup())))
         groupUuid.reset();
 
     SaveRequest question;
@@ -377,11 +381,13 @@ void ClientSession::saveNewLogin(const Request& request)
                     return;
                 }
                 const model::Database& current = *m_context.store.database();
+                const model::Uuid excluded = excludedGroup();
                 std::optional<model::Uuid> group = groupUuid;
-                if (group && (!vault::findGroup(current, *group) || vault::isInRecycleBin(current, *group)))
+                if (group && (!vault::findGroup(current, *group) || vault::isInRecycleBin(current, *group)
+                              || isExcluded(current, *group, excluded)))
                     group.reset();
                 if (!group) {
-                    if (const model::Group* existing = defaultLoginGroup(current)) {
+                    if (const model::Group* existing = defaultLoginGroup(current, excluded)) {
                         group = existing->uuid;
                     } else {
                         model::Group draft;
@@ -405,13 +411,13 @@ void ClientSession::saveNewLogin(const Request& request)
         replyError(request, Error::ActionCancelledOrDenied);
 }
 
-static Value groupJson(const model::Group& group, const model::Uuid& bin)
+static Value groupJson(const model::Group& group, const model::Uuid& bin, const model::Uuid& excluded)
 {
     Value::Array children;
     for (const model::Group& child : group.groups) {
-        if (!bin.isNull() && child.uuid == bin)
+        if ((!bin.isNull() && child.uuid == bin) || (!excluded.isNull() && child.uuid == excluded))
             continue;
-        children.push_back(groupJson(child, bin));
+        children.push_back(groupJson(child, bin, excluded));
     }
     Value json = Value::object();
     json.insert("name", group.name);
@@ -428,7 +434,7 @@ void ClientSession::getDatabaseGroups(const Request& request)
     }
     const model::Database& database = *m_context.store.database();
     Value::Array groups;
-    groups.push_back(groupJson(database.root, database.meta.recycleBinUuid));
+    groups.push_back(groupJson(database.root, database.meta.recycleBinUuid, excludedGroup()));
     Value params = Value::object();
     params.insert("groups", Value(std::move(groups)));
     respond(request, std::move(params));
@@ -456,9 +462,11 @@ static std::optional<std::vector<std::string>> groupPath(std::string_view text)
 }
 
 // The deepest existing group along the path from the root, and how many
-// of the path's parts it covers.
+// of the path's parts it covers; null when the path goes into the excluded
+// group.
 static std::pair<const model::Group*, size_t> existingPath(const model::Database& database,
-                                                          const std::vector<std::string>& parts)
+                                                          const std::vector<std::string>& parts,
+                                                          const model::Uuid& excluded)
 {
     const model::Group* group = &database.root;
     size_t depth = 0;
@@ -471,6 +479,8 @@ static std::pair<const model::Group*, size_t> existingPath(const model::Database
                 break;
             }
         }
+        if (next && !excluded.isNull() && next->uuid == excluded)
+            return {nullptr, depth};
         if (!next)
             break;
         group = next;
@@ -491,7 +501,11 @@ void ClientSession::createNewGroup(const Request& request)
         replyError(request, Error::CannotCreateNewGroup);
         return;
     }
-    const auto [existing, depth] = existingPath(*m_context.store.database(), *parts);
+    const auto [existing, depth] = existingPath(*m_context.store.database(), *parts, excludedGroup());
+    if (!existing) {
+        replyError(request, Error::CannotCreateNewGroup);
+        return;
+    }
     if (depth == parts->size()) {
         Value params = Value::object();
         params.insert("name", existing->name);
@@ -518,7 +532,11 @@ void ClientSession::createNewGroup(const Request& request)
                     replyError(request, Error::AssociationFailed);
                     return;
                 }
-                const auto [from, covered] = existingPath(*m_context.store.database(), path);
+                const auto [from, covered] = existingPath(*m_context.store.database(), path, excludedGroup());
+                if (!from) {
+                    replyError(request, Error::CannotCreateNewGroup);
+                    return;
+                }
                 model::Uuid parent = from->uuid;
                 std::string lastName = from->name;
                 for (size_t i = covered; i < path.size(); ++i) {

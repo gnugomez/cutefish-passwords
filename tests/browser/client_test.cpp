@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "client_fixture.h"
+
 TEST_F(ClientTest, ExchangesKeysAndAnswersTheHash)
 {
     const Value reply = send(client.changePublicKeys());

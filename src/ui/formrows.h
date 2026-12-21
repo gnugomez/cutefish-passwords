@@ -131,6 +131,10 @@ private:
     std::vector<GlyphButton*> m_trailing;
 };
 
+// A row of `card` for a password, masked and marked secret: shown, it
+// still copies nowhere. Its field is named `name`; the row has no label.
+TextFormRow* addPasswordRow(FormCard* card, const std::string& name);
+
 // A custom field: its name typed where the other rows show theirs, its
 // value, and buttons to protect it and to remove it. A protected value is
 // a secret, masked until its reveal button, shown only then, is pressed.

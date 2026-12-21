@@ -12,9 +12,11 @@
 
 #include "app/preferences.h"
 #include "app/session.h"
+#include "app/wipe.h"
 #include "browser/client.h"
 #include "kdbx/kdbx.h"
 #include "ui/changepassworddialog.h"
+#include "ui/currentpassworddialog.h"
 #include "ui/dialog_window.h"
 #include "ui/dialogs.h"
 #include "ui/hardwarekeydialog.h"
@@ -31,6 +33,29 @@
 using cutefish::i18n::tr;
 
 namespace passwords::shell {
+
+struct SettingsController::HeldPassword
+{
+    ~HeldPassword()
+    {
+        if (text)
+            app::wipe(*text);
+    }
+
+    // The password for the change starting now, wiped here: the dialogs
+    // that led to it may stay around until Database Settings closes.
+    std::optional<std::string> take()
+    {
+        std::optional<std::string> taken = text;
+        if (text)
+            app::wipe(*text);
+        text.reset();
+        return taken;
+    }
+
+    // Nullopt for a database without a password.
+    std::optional<std::string> text;
+};
 
 void SettingsController::connectDatabaseSettings()
 {
@@ -120,6 +145,10 @@ void SettingsController::closeDatabaseSettings()
         m_passwordDialog->close();
         m_passwordDialog.reset();
     }
+    if (m_currentPasswordDialog) {
+        m_currentPasswordDialog->close();
+        m_currentPasswordDialog.reset();
+    }
     if (m_keyDialog) {
         m_keyDialog->close();
         m_keyDialog.reset();
@@ -162,7 +191,56 @@ void SettingsController::listKeys()
     });
 }
 
+ui::CurrentPasswordDialog* SettingsController::currentPasswordDialog() const
+{
+    return m_currentPasswordDialog && m_currentPasswordDialog->isOpen() ? m_currentPasswordDialog.get() : nullptr;
+}
+
+void SettingsController::withCurrentPassword(std::string title, std::string message, std::string confirmText,
+                                             std::function<void(std::shared_ptr<HeldPassword>)> then)
+{
+    app::Session& session = m_services.session;
+    auto held = std::make_shared<HeldPassword>();
+    // A key file or hardware key alone is nothing the user could type.
+    if (!session.hasPassword()) {
+        then(std::move(held));
+        return;
+    }
+    if (m_currentPasswordDialog)
+        m_currentPasswordDialog->close();
+    m_currentPasswordDialog = std::make_unique<ui::CurrentPasswordDialog>(
+        databaseDialogParent(), ui::CurrentPasswordDialog::Options{std::move(title), std::move(message),
+                                                                   std::move(confirmText)});
+    ui::CurrentPasswordDialog* dialog = m_currentPasswordDialog.get();
+    m_subscriptions.push_back(dialog->accepted.connect([this, dialog, held, then](std::string password) {
+        app::Session& session = m_services.session;
+        if (session.state() != app::State::Unlocked)
+            return;
+        if (!session.checkPassword(password)) {
+            app::wipe(password);
+            dialog->showProblem(tr("This is not the password the database opens with now."));
+            return;
+        }
+        held->text = std::move(password);
+        dialog->close();
+        then(held);
+    }));
+    dialog->show();
+}
+
 void SettingsController::chooseHardwareKey()
+{
+    app::Session& session = m_services.session;
+    if (session.state() != app::State::Unlocked || session.isChangingKey())
+        return;
+    const bool hasKey = session.hardwareKey().has_value();
+    withCurrentPassword(hasKey ? tr("Change the Hardware Key") : tr("Add a Hardware Key"),
+                        tr("Type the password the database opens with now to change what protects it."),
+                        tr("Continue"),
+                        [this](std::shared_ptr<HeldPassword> current) { showHardwareKeyDialog(std::move(current)); });
+}
+
+void SettingsController::showHardwareKeyDialog(std::shared_ptr<HeldPassword> current)
 {
     const bool hasKey = m_services.session.hardwareKey().has_value();
     ui::HardwareKeyDialog::Options options;
@@ -177,20 +255,23 @@ void SettingsController::chooseHardwareKey()
     options.offersRemoval = hasKey;
     m_keyDialog = std::make_unique<ui::HardwareKeyDialog>(databaseDialogParent(), std::move(options));
     m_subscriptions.push_back(
-        m_keyDialog->accepted.connect([this](hardware::KeySlot key) { confirmHardwareKey(key); }));
-    m_subscriptions.push_back(m_keyDialog->removeRequested.connect([this] { confirmHardwareKey(std::nullopt); }));
+        m_keyDialog->accepted.connect([this, current](hardware::KeySlot key) { confirmHardwareKey(key, current); }));
+    m_subscriptions.push_back(
+        m_keyDialog->removeRequested.connect([this, current] { confirmHardwareKey(std::nullopt, current); }));
     m_keyDialog->setSearching(true);
     m_keyDialog->show();
     listKeys();
 }
 
-void SettingsController::confirmHardwareKey(std::optional<hardware::KeySlot> key)
+void SettingsController::confirmHardwareKey(std::optional<hardware::KeySlot> key,
+                                            std::shared_ptr<HeldPassword> current)
 {
     cutefish::ui::Window* parent = databaseDialogParent();
     auto confirmation = key ? ui::addHardwareKeyConfirmation(parent, hardwareKeyName(*key))
                             : ui::removeHardwareKeyConfirmation(parent);
-    confirmation->onAccepted = [this, key] {
-        if (m_services.session.changeHardwareKey(key))
+    confirmation->onAccepted = [this, key, current] {
+        // Kept, not taken: the key dialog stays open for another choice.
+        if (m_services.session.changeHardwareKey(key, current->text.value_or(std::string())))
             m_changingTo = key;
         else
             m_window.toast().show(tr("The hardware key can’t be changed now."), cutefish::ui::Toast::Long);
@@ -241,6 +322,8 @@ void SettingsController::changePassword()
                 return;
             }
             app::KeyChange change;
+            if (session.hasPassword())
+                change.currentPassword = std::move(current);
             change.replacesPassword = true;
             // As the unlock form takes it: an empty password beside a key
             // file is none.
@@ -276,15 +359,24 @@ void SettingsController::strengthenKdf()
     app::Session& session = m_services.session;
     if (session.state() != app::State::Unlocked || session.isChangingKey())
         return;
-    app::KeyChange change;
-    change.replacesKdf = true;
-    const bool started = changeKey(std::move(change), [this](const app::KeyChangeResult& result) {
-        m_window.toast().show(result.saved ? std::string(tr("The key derivation is strengthened."))
-                                           : keyChangeFailureText(result),
-                              result.saved ? cutefish::ui::Toast::Normal : cutefish::ui::Toast::Long);
-    });
-    if (!started)
-        m_window.toast().show(tr("The key derivation can’t be changed now."), cutefish::ui::Toast::Long);
+    withCurrentPassword(tr("Strengthen Key Derivation"),
+                        tr("Type the password the database opens with now to derive its key with stronger "
+                           "settings."),
+                        tr("Strengthen"), [this](std::shared_ptr<HeldPassword> current) {
+                            app::KeyChange change;
+                            change.currentPassword = current->take();
+                            change.replacesKdf = true;
+                            const bool started = changeKey(std::move(change), [this](const app::KeyChangeResult& result) {
+                                m_window.toast().show(result.saved
+                                                          ? std::string(tr("The key derivation is strengthened."))
+                                                          : keyChangeFailureText(result),
+                                                      result.saved ? cutefish::ui::Toast::Normal
+                                                                   : cutefish::ui::Toast::Long);
+                            });
+                            if (!started)
+                                m_window.toast().show(tr("The key derivation can’t be changed now."),
+                                                      cutefish::ui::Toast::Long);
+                        });
 }
 
 void SettingsController::keyFileRequested(ui::KeyFileAction action)
@@ -292,15 +384,27 @@ void SettingsController::keyFileRequested(ui::KeyFileAction action)
     app::Session& session = m_services.session;
     if (session.state() != app::State::Unlocked || session.isChangingKey())
         return;
+    const char* title = action == ui::KeyFileAction::Remove ? tr("Remove the Key File")
+                        : session.hasKeyFile()             ? tr("Change the Key File")
+                                                            : tr("Add a Key File");
+    withCurrentPassword(title, tr("Type the password the database opens with now to change what protects it."),
+                        tr("Continue"), [this, action](std::shared_ptr<HeldPassword> current) {
+                            keyFileChosen(action, std::move(current));
+                        });
+}
+
+void SettingsController::keyFileChosen(ui::KeyFileAction action, std::shared_ptr<HeldPassword> current)
+{
+    app::Session& session = m_services.session;
     std::weak_ptr<char> alive = m_alive;
     switch (action) {
     case ui::KeyFileAction::Choose: {
         FileDialogs::Request request;
         request.purpose = FileDialogs::Purpose::KeyFile;
         request.parent = databaseDialogParent();
-        m_services.files.choose(request, [this, alive](std::optional<std::string> path) {
+        m_services.files.choose(request, [this, alive, current](std::optional<std::string> path) {
             if (alive.lock() && path && !path->empty())
-                confirmKeyFile(*path, false);
+                confirmKeyFile(*path, false, current);
         });
         break;
     }
@@ -309,7 +413,7 @@ void SettingsController::keyFileRequested(ui::KeyFileAction action)
         request.purpose = FileDialogs::Purpose::CreateKeyFile;
         request.parent = databaseDialogParent();
         request.suggestedName = std::filesystem::path(session.databasePath()).stem().string() + ".keyx";
-        m_services.files.choose(request, [this, alive](std::optional<std::string> path) {
+        m_services.files.choose(request, [this, alive, current](std::optional<std::string> path) {
             if (!alive.lock() || !path || path->empty())
                 return;
             // Another database may open with the file that is there.
@@ -327,14 +431,15 @@ void SettingsController::keyFileRequested(ui::KeyFileAction action)
                 m_window.toast().show(tr("The key file can’t be written there."), cutefish::ui::Toast::Long);
                 return;
             }
-            confirmKeyFile(*path, true);
+            confirmKeyFile(*path, true, current);
         });
         break;
     }
     case ui::KeyFileAction::Remove: {
         auto confirmation = ui::removeKeyFileConfirmation(databaseDialogParent());
-        confirmation->onAccepted = [this] {
+        confirmation->onAccepted = [this, current] {
             app::KeyChange change;
+            change.currentPassword = current->take();
             change.replacesKeyFile = true;
             const bool started = changeKey(std::move(change), [this](const app::KeyChangeResult& result) {
                 if (!result.saved) {
@@ -353,7 +458,8 @@ void SettingsController::keyFileRequested(ui::KeyFileAction action)
     }
 }
 
-void SettingsController::confirmKeyFile(const std::string& path, bool created)
+void SettingsController::confirmKeyFile(const std::string& path, bool created,
+                                        std::shared_ptr<HeldPassword> current)
 {
     const auto discard = [path, created] {
         if (!created)
@@ -365,8 +471,9 @@ void SettingsController::confirmKeyFile(const std::string& path, bool created)
                                                    std::filesystem::path(path).filename().string(),
                                                    m_services.session.hasKeyFile());
     confirmation->onRejected = discard;
-    confirmation->onAccepted = [this, path, created, discard] {
+    confirmation->onAccepted = [this, path, created, discard, current] {
         app::KeyChange change;
+        change.currentPassword = current->take();
         change.replacesKeyFile = true;
         change.keyFilePath = path;
         const auto finished = [this, path, created, discard](const app::KeyChangeResult& result) {

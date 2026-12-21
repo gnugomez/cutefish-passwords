@@ -364,9 +364,20 @@ TEST_F(KeyringTest, AnotherAppIsAskedAndAlwaysAllowListsItInTheDetail)
 
     std::optional<dbus::Reply> reply;
     dbus::PendingCall call = client.start(reply, item, protocol::ItemInterface, "GetSecret", dbus::ObjectPath{session});
-    ASSERT_NE(waitForAccessCard(), nullptr);
+    ui::PromptDialog* card = waitForAccessCard(true);
+    ASSERT_NE(card, nullptr);
     const std::string name = std::filesystem::path(self()).filename().string();
     EXPECT_EQ(prompt->text("prompt:title"), name + " wants to use “Mail”");
+    // Keys and clicks meant for another window answer nothing for a while,
+    // Always Allow included.
+    EXPECT_TRUE(card->isGuarded());
+    prompt->typeKey(cutefish::ui::key::Return);
+    prompt->click("prompt:alternative");
+    prompt->click("prompt:confirm");
+    EXPECT_EQ(shell->keyringPrompter().accessPrompt(), card);
+    passGuard();
+    prompt->layout();
+    EXPECT_FALSE(card->isGuarded());
     EXPECT_EQ(prompt->text("prompt:note:0"), self());
     EXPECT_FALSE(prompt->shows("prompt:items"));
     EXPECT_EQ(prompt->text("prompt:alternative"), "Always Allow");
@@ -384,7 +395,8 @@ TEST_F(KeyringTest, AnotherAppIsAskedAndAlwaysAllowListsItInTheDetail)
     shell->activate();
     selectTitle("Mail");
     driver().layout();
-    EXPECT_EQ(driver().texts("detail:app:0"), (std::vector<std::string>{name, self()}));
+    // Allowed from a card about reading: it may only read.
+    EXPECT_EQ(driver().texts("detail:app:0"), (std::vector<std::string>{name, self(), "Read only"}));
     ASSERT_TRUE(driver().click("detail:app:0:remove"));
     ASSERT_TRUE(TestDriver::waitFor([this] { return secrets::accessListOf(*keyringEntry("Mail")).programs.empty(); }));
     driver().layout();

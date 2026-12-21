@@ -132,10 +132,22 @@ static std::string groupString(std::span<const model::Group* const> path, std::s
     return {};
 }
 
+bool isExcluded(const model::Database& database, const model::Uuid& uuid, const model::Uuid& excludedGroup)
+{
+    if (excludedGroup.isNull())
+        return false;
+    const vault::ConstGroupLocation group = vault::findGroup(database, excludedGroup);
+    return group && vault::contains(*group.item, uuid);
+}
+
 bool isVisible(const model::Database& database, const model::Entry& entry, std::span<const model::Group* const> path,
                const Visibility& visibility)
 {
     if (path.empty())
+        return false;
+    const model::Uuid& excluded = visibility.excludedGroup;
+    if (!excluded.isNull()
+        && std::any_of(path.begin(), path.end(), [&](const model::Group* group) { return group->uuid == excluded; }))
         return false;
     const model::Uuid& bin = database.meta.recycleBinUuid;
     if (!bin.isNull() && std::any_of(path.begin(), path.end(), [&](const model::Group* group) { return group->uuid == bin; }))

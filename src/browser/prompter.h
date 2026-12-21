@@ -16,7 +16,7 @@
 // releases a secret or changes the database on its own: each of these is
 // the user's decision, and the application answers them with its dialogs.
 // Every string in a request may come from a browser, a page or the
-// database: shown, it goes through displayText() (display_text.h).
+// database: shown, it goes through displayText() (app/display_text.h).
 //
 // Every question is asynchronous. `done` is called at most once, on the
 // event loop's thread, and may be called before the method returns. The

@@ -306,5 +306,8 @@ TEST(CopyKdf, ACopyFarHeavierIsNotDerivedFor)
     writeCopy(path, scaled(5, 1));
     const work::CopyRead read = work::readCopy(path, {openKeys()}, nullptr);
     EXPECT_FALSE(read.database);
-    EXPECT_EQ(read.error, UnlockError::UnsupportedFormat);
+    EXPECT_EQ(read.error, UnlockError::HeavierCopy);
+    // With only the reader's limits, as after an unlock by hand.
+    const work::CopyRead lifted = work::readCopy(path, {openKeys()}, nullptr, work::CopyLimit::ReaderOnly);
+    EXPECT_TRUE(lifted.database);
 }
