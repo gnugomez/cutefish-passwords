@@ -14,10 +14,12 @@
 #include "ui/passwordswindow.h"
 #include "ui/sidebar.h"
 #include "ui/sidebaritems.h"
+#include "ui/style.h"
 #include "vault/search.h"
 #include "vault/totp.h"
 
 #include "ui/keys.h"
+#include "ui/switch.h"
 
 #include <filesystem>
 
@@ -474,4 +476,40 @@ TEST_F(ShellTest, TheSortOrderIsRemembered)
     driver().layout();
     EXPECT_EQ(window().sortOrder(), (ui::SortOrder{ui::SortOrder::Key::Title, false}));
     EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Mail", "Chat", "Bank"}));
+}
+
+TEST_F(ShellTest, TheCompactListSwitchesAtOnceAndComesBack)
+{
+    startUnlocked();
+    EXPECT_FALSE(window().entryList().isCompact());
+    selectTitle("Chat");
+    const model::Uuid chat = uuidOf("Chat");
+    std::unique_ptr<cutefish::ui::TestDriver> dialog = openSettings(ui::SettingsSection::General);
+    ASSERT_NE(dialog, nullptr);
+    scrollTo(*dialog, "page:general", "preferences:compactList");
+    EXPECT_TRUE(dialog->showsText("Compact List"));
+    EXPECT_TRUE(dialog->showsText("Show more items in the list with smaller rows."));
+    ASSERT_TRUE(dialog->click("preferences:compactList"));
+    EXPECT_TRUE(preferences->compactList());
+    driver().layout();
+    EXPECT_TRUE(window().entryList().isCompact());
+    EXPECT_EQ(window().entryList().selected(), chat);
+    const std::string row = "entries:row:" + std::to_string(*window().entryList().selectedIndex());
+    EXPECT_NEAR(driver().frame(row).height, ui::metrics::compactRowHeight, 1e-6);
+
+    ASSERT_TRUE(dialog->click("preferences:compactList"));
+    EXPECT_FALSE(preferences->compactList());
+    driver().layout();
+    EXPECT_FALSE(window().entryList().isCompact());
+    EXPECT_EQ(window().entryList().selected(), chat);
+}
+
+TEST_F(ShellTest, TheCompactListIsThereFromTheStart)
+{
+    preferences->setCompactList(true);
+    startUnlocked();
+    EXPECT_TRUE(window().entryList().isCompact());
+    std::unique_ptr<cutefish::ui::TestDriver> dialog = openSettings(ui::SettingsSection::General);
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_TRUE(static_cast<cutefish::ui::Switch*>(dialog->find("preferences:compactList"))->isChecked());
 }

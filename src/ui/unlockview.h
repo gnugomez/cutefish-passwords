@@ -15,39 +15,45 @@
 namespace cutefish::ui {
 class BusyIndicator;
 class DialogButton;
-class Icon;
 class Label;
 class TextField;
+class ThemeIcon;
 }
 
 namespace passwords::ui {
 
 class GlyphButton;
 class LinkLabel;
+class LockBadge;
 class UnlockForm;
 
-// What the window shows while the database is locked: that it is, whose
-// password unlocks it (the file's path in the sentence's tooltip), the
-// password, an optional key file and hardware key, and Unlock. Return in
-// the field unlocks. While the hardware key waits for a touch the line
-// under the field says so, with Cancel.
+// What the window shows while the database is locked: the application's
+// icon with a lock on it, that it is locked, whose password unlocks it (the
+// file's path in the sentence's tooltip), the password and Unlock. Return
+// in the field unlocks. More Options reveals the key file, the hardware key
+// and opening another database in place; they show without it while a key
+// file or hardware key is set, or the hardware key waits for a touch.
+// While the hardware key waits for a touch the line under the field says
+// so, with Cancel.
 //
 // While a key is kept for the system's authentication, it offers that
-// first: Unlock, which asks the system, and Use Password Instead, which
+// alone: Unlock, which asks the system, and Use Password Instead, which
 // shows the form.
-// Names: "unlock:name" (the heading), "unlock:path" (the sentence),
-// "unlock:password", "unlock:keyFile" (choose), "unlock:keyFileName",
-// "unlock:clearKeyFile", "unlock:hardwareKey" (choose),
-// "unlock:hardwareKeyName", "unlock:clearHardwareKey", "unlock:error",
-// "unlock:hint", "unlock:busy", "unlock:cancelTouch", "unlock:submit",
-// "unlock:other", "unlock:quick" (Unlock with the system's authentication),
-// "unlock:usePassword".
+// Names: "unlock:icon", "unlock:badge", "unlock:name" (the heading),
+// "unlock:path" (the sentence), "unlock:password", "unlock:moreOptions",
+// "unlock:keyFile" (choose), "unlock:keyFileName", "unlock:clearKeyFile",
+// "unlock:hardwareKey" (choose), "unlock:hardwareKeyName",
+// "unlock:clearHardwareKey", "unlock:error", "unlock:hint", "unlock:busy",
+// "unlock:cancelTouch", "unlock:submit", "unlock:other", "unlock:quick"
+// (Unlock with the system's authentication), "unlock:usePassword".
 class UnlockView : public cutefish::ui::View
 {
 public:
     UnlockView();
     ~UnlockView() override;
 
+    // The application's icon, by its theme name or path.
+    void setIconSource(std::string source);
     void setDatabase(std::string name, std::string path);
     // The key file to unlock with; empty for none.
     void setKeyFile(std::string path);
@@ -62,6 +68,10 @@ public:
     // form, or no longer does.
     void setQuickUnlock(bool offered);
     bool isQuickUnlockShown() const { return m_quickShown; }
+    // The key file, the hardware key and opening another database, as
+    // More Options reveals them; reset() hides them again.
+    void showMoreOptions();
+    bool areOptionsShown() const;
     // The form in place of the system's authentication, as Use Password
     // Instead shows it.
     void showPasswordForm();
@@ -113,7 +123,8 @@ protected:
 private:
     void updateState();
     void layoutStatus(double y, double width, double wideLeft, double wide);
-    void layoutKeys(double y, double width, double inner, double keyHeight, bool hardwareLine);
+    // Returns the height taken.
+    double layoutOptions(double y, double width, double inner);
 
     std::string m_keyFile;
     std::optional<hardware::KeySlot> m_hardwareKey;
@@ -122,13 +133,16 @@ private:
     bool m_waitingForTouch = false;
     bool m_quickShown = false;
     bool m_authorizing = false;
+    bool m_optionsRevealed = false;
     std::string m_databaseName;
     std::string m_databasePath;
-    cutefish::ui::Icon* m_glyph;
+    cutefish::ui::ThemeIcon* m_icon;
+    LockBadge* m_badge;
     cutefish::ui::Label* m_name;
     cutefish::ui::Label* m_path;
     cutefish::ui::Label* m_hint;
     std::unique_ptr<UnlockForm> m_form;
+    LinkLabel* m_moreOptions;
     LinkLabel* m_chooseKeyFile;
     cutefish::ui::Label* m_keyFileName;
     GlyphButton* m_clearKeyFile;

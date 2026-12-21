@@ -203,6 +203,8 @@ struct PreferencesData
     bool quickUnlock = false;
     int quickUnlockMinutes = 24 * 60;
     QuickUnlockProblem quickUnlockProblem = QuickUnlockProblem::None;
+    // The entry list in single-line rows.
+    bool compactList = false;
 
     // The open database's hardware key: offered only when keys can be used
     // and the database is unlocked. Its name as shown; empty for none.

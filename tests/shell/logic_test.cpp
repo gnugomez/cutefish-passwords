@@ -90,6 +90,18 @@ TEST(ShellLogic, UnlockingWithTheSystemPasswordThroughTheDialogsData)
     EXPECT_TRUE(preferences.quickUnlock());
 }
 
+TEST(ShellLogic, TheCompactListThroughTheDialogsData)
+{
+    app::test::ScratchDir scratch;
+    app::Preferences preferences(scratch.file("passwords.conf"));
+    ui::PreferencesData data = preferencesData(preferences);
+    EXPECT_FALSE(data.compactList);
+    data.compactList = true;
+    applyPreferencesData(data, preferences);
+    EXPECT_TRUE(preferences.compactList());
+    EXPECT_TRUE(preferencesData(preferences).compactList);
+}
+
 TEST(ShellLogic, PrivateFilesAreTheUsersAlone)
 {
     app::test::ScratchDir scratch;

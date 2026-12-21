@@ -33,7 +33,7 @@ passwords_add_test(passwords-ui-scenario-tests scenario
     LIBRARIES passwords-ui-fill)
 
 passwords_add_test(passwords-ui-layout-tests layout
-    SOURCES layout/layout_test.cpp
+    SOURCES layout/layout_test.cpp layout/panes_test.cpp
     LIBRARIES passwords-ui-fill)
 
 # Every view's states as pictures, at 1x and 2x, light and dark, when a

@@ -44,7 +44,8 @@ class FieldRow;
 // "detail:notes", "detail:attachment:<name>", "detail:apps",
 // "detail:app:<n>" with its "detail:app:<n>:remove", "detail:appsNote",
 // "detail:delete",
-// "detail:empty", "detail:favourite",
+// "detail:empty" with its "detail:emptyIcon", "detail:emptyTitle" and
+// "detail:emptyText", "detail:favourite",
 // "detail:hideRecommendation", the passkey's "detail:field::passkey"
 // (kPasskeyRowKey), "detail:info:passkeyUser" and "detail:info:passkeySite".
 // The passkey row's key, after "detail:field:" in its name.

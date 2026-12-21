@@ -9,6 +9,7 @@
 #include "ui/entryrows.h"
 #include "ui/sidebar.h"
 #include "ui/sidebaritems.h"
+#include "ui/style.h"
 
 #include "ui/keys.h"
 #include "ui/list_view.h"
@@ -284,4 +285,64 @@ TEST(BrowserScenario, FirstSelectionScrollsIntoView)
     const RectF row = scenario.driver.frame("entries:row:" + std::to_string(index));
     EXPECT_GE(row.y, 46);
     EXPECT_LE(row.bottom(), scenario.window.window().size().height);
+}
+
+TEST(BrowserScenario, CompactRowsKeepTheSelectionAndTheKeys)
+{
+    BrowserScenario scenario;
+    scenario.driver.click("entries:row:2");
+    const model::Uuid chosen = scenario.list().selected();
+    scenario.list().setCompact(true);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.list().isCompact());
+    EXPECT_EQ(scenario.list().selected(), chosen);
+    // Switching tells no one: the selection did not change.
+    EXPECT_EQ(scenario.selected.size(), 1u);
+    const EntryRow& row = scenario.list().rows()[2];
+    EXPECT_EQ(scenario.driver.text("entries:title:2"), row.title);
+    if (!row.subtitle.empty()) {
+        EXPECT_EQ(scenario.driver.text("entries:subtitle:2"), row.subtitle);
+    }
+
+    scenario.driver.typeKey(key::Down);
+    EXPECT_EQ(scenario.list().selectedIndex(), 3u);
+    scenario.driver.typeKey(key::End);
+    const std::string last = "entries:row:" + std::to_string(scenario.list().rows().size() - 1);
+    EXPECT_TRUE(scenario.driver.shows(last));
+    scenario.driver.typeKey(key::Home);
+    scenario.driver.typeKey(key::PageDown);
+    // More rows to a page than before.
+    EXPECT_GT(*scenario.list().selectedIndex(), 3u);
+    scenario.driver.typeKey(key::Return);
+    ASSERT_EQ(scenario.activated.size(), 1u);
+
+    scenario.driver.click("entries:row:1", MouseButton::Right);
+    EXPECT_EQ(scenario.list().selectedIndex(), 1u);
+    scenario.list().setCompact(false);
+    scenario.driver.layout();
+    EXPECT_EQ(scenario.list().selectedIndex(), 1u);
+    EXPECT_NEAR(scenario.driver.frame("entries:row:1").height, metrics::listRowHeight, 1e-6);
+}
+
+TEST(BrowserScenario, CompactSwitchBindsOnlyTheRowsInSight)
+{
+    BrowserScenario scenario;
+    std::vector<EntryRow> rows;
+    for (uint32_t i = 0; i < 5000; ++i) {
+        EntryRow row;
+        row.uuid = uuidOf(100000 + i);
+        row.title = "Entry " + std::to_string(i);
+        row.subtitle = "user" + std::to_string(i);
+        rows.push_back(std::move(row));
+    }
+    scenario.list().setRows(rows);
+    scenario.list().setSelected(uuidOf(100000 + 2500));
+    scenario.driver.layout();
+    scenario.list().setCompact(true);
+    scenario.driver.layout();
+    size_t views = 0;
+    for (size_t i = 0; i < rows.size(); ++i)
+        views += scenario.list().listView()->itemForRow(i) != nullptr;
+    EXPECT_LT(views, 60u);
+    EXPECT_TRUE(scenario.driver.shows("entries:row:2500"));
 }

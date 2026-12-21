@@ -183,6 +183,18 @@ GeneralPage::GeneralPage(SettingsContext& context)
         m_context.commit();
     };
 
+    m_appearanceLabel = add<SectionLabel>();
+    auto* appearanceCard = add<Card>();
+    m_compactListRow = appearanceCard->addChild<SettingRow>(std::string());
+    m_compactListRow->setName("preferences:compactListRow");
+    m_compactListRow->setSeparatorVisible(false);
+    m_compactList = m_compactListRow->setControl<Switch>();
+    m_compactList->setName("preferences:compactList");
+    m_compactList->onToggled = [this](bool on) {
+        data().compactList = on;
+        m_context.commit();
+    };
+
     m_otherLabel = add<SectionLabel>();
     auto* actions = add<Card>();
     m_change = actions->addChild<DetailRow>("preferences:change");
@@ -252,6 +264,7 @@ void GeneralPage::update()
     m_quickUnlockAfter->setCurrentIndex(int(quickUnlockIndex(data.quickUnlockMinutes)));
     m_quickUnlockAfter->setEnabled(quickUnlockAvailable && data.quickUnlock);
     m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), data.clearClipboardSeconds)));
+    m_compactList->setChecked(data.compactList);
     relayout();
 }
 
@@ -283,6 +296,9 @@ void GeneralPage::retranslate()
     m_clearClipboardRow->setDetail(tr("A copied password or code leaves the clipboard after this time, if it is "
                                       "still there."));
     m_clearClipboard->setItems(durationTexts(clearClipboardChoices()));
+    m_appearanceLabel->label()->setText(tr("Appearance"));
+    m_compactListRow->label()->setText(tr("Compact List"));
+    m_compactListRow->setDetail(tr("Show more items in the list with smaller rows."));
     update();
 }
 

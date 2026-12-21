@@ -489,6 +489,7 @@ void PasswordsWindow::quit()
 void PasswordsWindow::setIconSource(std::string source)
 {
     m_iconSource = std::move(source);
+    m_root->unlock->setIconSource(m_iconSource);
     m_about.reset();
 }
 

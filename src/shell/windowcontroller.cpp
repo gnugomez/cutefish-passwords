@@ -45,6 +45,8 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
         }
         ui::UnlockView& view = m_window.unlockView();
         view.setBusy(false);
+        // A key file or hardware key may be what is missing or wrong.
+        view.showMoreOptions();
         const bool supported = m_services.session.hardwareKeysSupported();
         const std::string text = unlockErrorText(error, m_unlockWithHardwareKey);
         const std::string hint = unlockErrorHint(error, m_unlockWithHardwareKey, supported);

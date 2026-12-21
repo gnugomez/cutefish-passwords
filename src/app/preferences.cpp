@@ -17,6 +17,7 @@ static constexpr const char* kQuickUnlockMinutes = "Security/quickUnlockMinutes"
 static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
+static constexpr const char* kCompactList = "Appearance/compactList";
 static constexpr const char* kSettingsSection = "Interface/settingsSection";
 static constexpr const char* kDatabaseSettingsSection = "Interface/databaseSettingsSection";
 static constexpr const char* kBrowserIntegration = "Browser/enabled";
@@ -246,6 +247,16 @@ std::string Preferences::sortOrder() const
 void Preferences::setSortOrder(const std::string& order)
 {
     store(kSortOrder, order);
+}
+
+bool Preferences::compactList() const
+{
+    return m_settings.boolValue(kCompactList, false);
+}
+
+void Preferences::setCompactList(bool compact)
+{
+    storeBool(kCompactList, compact);
 }
 
 bool Preferences::browserIntegration() const

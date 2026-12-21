@@ -13,7 +13,9 @@ on any device, and a sync folder of your choice carries it between them.
   forms; a password generator; a security view of weak and reused
   passwords, worked out from the database alone, offline.
 - Unlock with a password, a key file, a hardware key's HMAC-SHA1
-  challenge-response, or a combination.
+  challenge-response, or a combination. The locked window asks for the
+  password; the key file and hardware key are under More Options, and
+  show at once when the database uses one.
 - Every change is saved at once. Saves are atomic, keep previous versions
   as backups and merge a change made by another program or device instead
   of overwriting it. Conflict copies left by sync tools are offered for
@@ -138,7 +140,8 @@ writes a KDBX copy that opens with the same password and key.
 ### Settings
 
 Settings (Control+comma) holds what belongs to the application: which
-database file it opens, locking, the clipboard, how files are saved,
+database file it opens, locking, the clipboard, the list's look (Compact
+List shows more items in smaller, single-line rows), how files are saved,
 browsers and the keyring. Database Settings (Control+Shift+comma, or
 Settings > General > Database Settings) holds what belongs to the database
 and needs it unlocked: its name, its password, its key file, its hardware

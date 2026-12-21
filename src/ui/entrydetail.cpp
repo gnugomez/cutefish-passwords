@@ -14,6 +14,7 @@
 #include "ui/cell_layout.h"
 #include "ui/color_provider.h"
 #include "ui/header_backdrop.h"
+#include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/menu.h"
 #include "ui/painter.h"
@@ -31,6 +32,10 @@ using cutefish::i18n::tr;
 using cutefish::i18n::trn;
 
 namespace passwords::ui {
+
+// The placeholder while nothing is selected.
+static constexpr double kEmptyGlyph = 44;
+static constexpr double kEmptyTextWidth = 280;
 
 static std::string fieldLabel(const EntryDetailData::Field& field)
 {
@@ -290,6 +295,11 @@ EntryDetail::EntryDetail()
     m_empty = addChild<EmptyState>();
     m_empty->setName("detail:empty");
     m_empty->setTopInset(metrics::headerHeight);
+    m_empty->setGlyph("key", kEmptyGlyph);
+    m_empty->setTextWidth(kEmptyTextWidth);
+    m_empty->glyph()->setName("detail:emptyIcon");
+    m_empty->title()->setName("detail:emptyTitle");
+    m_empty->note()->setName("detail:emptyText");
     retranslate();
     rebuild();
 }
@@ -349,7 +359,7 @@ void EntryDetail::setRevealed(const std::string& fieldKey, bool revealed)
 
 void EntryDetail::retranslate()
 {
-    m_empty->setTexts(tr("No Item Selected"), {});
+    m_empty->setTexts(tr("No Item Selected"), tr("Select an item to see its details, or add one with the + button."));
     if (m_entry)
         rebuild();
 }

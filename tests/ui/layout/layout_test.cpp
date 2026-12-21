@@ -339,7 +339,8 @@ TEST(Layout, QuickUnlockIsCentred)
         EXPECT_GT(quick.y, path.bottom());
         EXPECT_NEAR(instead.x + instead.width / 2, middle, 1 / scale);
         EXPECT_GT(instead.y, quick.bottom());
-        EXPECT_LE(instead.bottom(), fixture.frame("unlock:other").y + 1e-6);
+        EXPECT_FALSE(fixture.driver.shows("unlock:other"));
+        EXPECT_FALSE(fixture.driver.shows("unlock:moreOptions"));
         fixture.expectSnapped("unlock:quick");
         fixture.expectSnapped("unlock:usePassword");
     }

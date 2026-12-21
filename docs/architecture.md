@@ -378,11 +378,23 @@ the bus call that started it is answered.
 ## ui
 
 One window, three columns: categories and groups, the entries of the
-selection filtered by the search field, and the selected entry. A locked
-database shows the unlock view in place of the columns. With a kept key
+selection filtered by the search field, and the selected entry. With
+nothing selected the entry's column shows a key glyph, No Item Selected
+and a line on how to pick or add one. Compact List (Settings > General >
+Appearance, `Appearance/compactList`, off by default) puts each entry on
+one 28 px line, its user name after its title; switching rebinds only the
+rows in sight and keeps the selection in sight.
+
+A locked database shows the unlock view in place of the columns: the
+application's icon with a lock badge, Passwords Is Locked, a line naming
+the database (its path as the line's tooltip), the password and Unlock.
+More Options reveals the key file, the hardware key and opening another
+database in place; they show without it while a key file or hardware key
+is remembered for the database, while the hardware key waits for a touch,
+and after a failed unlock. With a kept key
 (see [Unlocking with the system password](#unlocking-with-the-system-password))
-the view offers Unlock in place of the password field, and Use Password
-Instead brings the form back and withdraws a question being asked. The
+the view offers only Unlock… and Use Password Instead, which brings the
+form back and withdraws a question being asked. The
 system is asked by itself once each time the window opens on a locked
 database, and otherwise only on Unlock: never again after a dismissal.
 
@@ -406,7 +418,8 @@ title.
 
 - **Settings**, the application's, works locked or unlocked. General
   shows the database file (name, path, size, last save; opening another or
-  making a new one), locking and the clipboard, and a row that opens the
+  making a new one), locking, the clipboard, Appearance (Compact List),
+  and a row that opens the
   database's settings, disabled with the reason while it is locked.
   Locking holds Unlock with System Password and how long its key is kept,
   disabled with the reason when the keyring or the authorization service
