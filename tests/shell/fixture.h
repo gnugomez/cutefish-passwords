@@ -10,6 +10,7 @@
 #include "shell/services.h"
 #include "shell/shell.h"
 #include "ui/passwordswindow.h"
+#include "ui/preferencesdata.h"
 
 #include "ui/test_driver.h"
 
@@ -57,10 +58,12 @@ public:
     void open(const std::string& url) override { opened.push_back(url); }
     bool canRevealFolders() override { return canReveal; }
     void revealFolder(const std::string& path) override { revealed.push_back(path); }
+    void revealFile(const std::string& path) override { revealedFiles.push_back(path); }
 
     std::vector<std::string> opened;
     bool canReveal = false;
     std::vector<std::string> revealed;
+    std::vector<std::string> revealedFiles;
 };
 
 // The whole application around a real session on files in a scratch
@@ -100,6 +103,8 @@ protected:
     cutefish::ui::TestDriver& driver();
     // A driver for the window kept over the main one, such as a dialog.
     std::unique_ptr<cutefish::ui::TestDriver> dialogDriver();
+    // Opens Settings at the section and drives its window.
+    std::unique_ptr<cutefish::ui::TestDriver> openSettings(ui::SettingsSection section);
     // Answers the open alert by its button's text.
     void answerAlert(const std::string& button);
     // The row titles the list shows.

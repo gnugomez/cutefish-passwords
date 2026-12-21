@@ -120,6 +120,8 @@ int main(int argc, char** argv)
     options.iconSource = kIcon;
     options.exit = [&application] { application.quit(); };
     options.backupDirectory = backups;
+    if (configPath.empty())
+        options.trashDirectory = base::paths::dataHome() + "/Trash";
     const std::string runtime = base::paths::runtimeDirectory();
     options.browser.available = !runtime.empty();
     options.browser.socketPath = instance.empty()

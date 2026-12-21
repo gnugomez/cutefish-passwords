@@ -9,7 +9,7 @@
 #include "ui/entrydetail.h"
 #include "ui/generatorview.h"
 #include "ui/passwordswindow.h"
-#include "ui/preferencesdialog.h"
+#include "ui/settingswindow.h"
 #include "ui/quickaccess.h"
 #include "ui/sidebaritems.h"
 #include "ui/style.h"
@@ -507,30 +507,129 @@ TEST(Layout, GeneratorPopup)
     }
 }
 
-TEST(Layout, PreferencesDialog)
+static PreferencesData settingsData()
+{
+    PreferencesData data;
+    data.databasePath = "/home/sam/a/rather/long/path/to/the/folder/that/holds/the/household.kdbx";
+    data.database.name = "A Household Database With a Name Long Enough to Need Shortening";
+    data.database.sizeBytes = 48'213;
+    data.database.modified = 1'700'000'000;
+    data.database.unlocked = true;
+    data.database.format = "KDBX 4.1";
+    data.database.cipher = "ChaCha20";
+    data.database.keyDerivation = "Argon2id";
+    data.database.kdfIterations = 10;
+    data.database.kdfMemoryBytes = 64ull << 20;
+    data.databaseUnlocked = true;
+    data.canRevealDatabase = true;
+    data.hardwareKeysAvailable = true;
+    data.backupDirectory = "/home/sam/.local/state/passwords/backups/with/a/long/folder/name";
+    data.canRevealBackups = true;
+    data.browsersAvailable = true;
+    data.browserIntegration = true;
+    data.extensionName = "Extension";
+    data.browsers = {{"one", "A Browser With a Very Long Name Indeed, Long Enough to Wrap", true, false},
+                     {"two", "Second", false, true}};
+    data.pairings = {"A pairing with a long name, as a browser might give it"};
+    data.keyringAvailable = true;
+    data.keyring.group = "Keyring";
+    data.keyring.databaseUnlocked = true;
+    return data;
+}
+
+// The sidebar's items, the page's cards and the controls at their ends
+// line up on whole device pixels, at the default and the smallest size.
+TEST(Layout, SettingsWindow)
 {
     for (const double scale : kScales) {
-        Fixture fixture(scale);
-        PreferencesDialog preferences(&fixture.window.window());
-        PreferencesData data;
-        data.databasePath = "/home/sam/a/rather/long/path/to/the/folder/that/holds/the/household.kdbx";
-        preferences.setData(data);
-        preferences.show();
-        ASSERT_NE(preferences.window(), nullptr);
-        Other other(*preferences.window(), scale);
-        const RectF view = other.frame("preferences");
-        const RectF change = other.frame("preferences:change");
-        EXPECT_NEAR(view.x, 16, 1 / scale);
-        EXPECT_NEAR(change.right(), view.right() - metrics::cardHorizontalPadding, 1 / scale);
-        EXPECT_LE(other.frame("preferences:path").right(), change.x + 1e-6);
-        EXPECT_NEAR(other.frame("preferences:database").height, metrics::twoLineRowHeight, 1 / scale);
-        for (const char* name : {"preferences:lockWithScreen"})
-            EXPECT_NEAR(other.frame(name).right(), change.right(), 1 / scale) << name;
-        for (const char* name : {"preferences:change", "preferences:lockAfter", "preferences:lockWithScreen",
-                                 "preferences:clearClipboard"})
-            other.expectSnapped(name, "preferences");
-        EXPECT_LE(view.bottom(), preferences.window()->size().height);
-        TestInput::presentFrame(*preferences.window());
+        for (const bool smallest : {false, true}) {
+            Fixture fixture(scale);
+            SettingsWindow settings(&fixture.window.window());
+            settings.setData(settingsData());
+            settings.show();
+            ASSERT_NE(settings.window(), nullptr);
+            if (smallest)
+                settings.window()->resize({640, 440});
+            Other other(*settings.window(), scale);
+            const double width = settings.window()->size().width;
+            const RectF sidebar = other.frame("settings:sidebar");
+            EXPECT_EQ(sidebar.x, 0);
+            double previous = -1;
+            for (const SettingsSection section : settings.sections()) {
+                const std::string name = "settings:section:" + settingsSectionId(section);
+                const RectF item = other.frame(name);
+                EXPECT_NEAR(item.height, 34, 1e-6) << name;
+                EXPECT_NEAR(item.x, 12, 1e-6) << name;
+                EXPECT_NEAR(item.right(), sidebar.right() - 12, 1 / scale) << name;
+                EXPECT_GT(item.y, previous) << name;
+                previous = item.bottom();
+                other.expectSnapped(name);
+            }
+            EXPECT_GE(other.frame("settings:title").x, sidebar.right());
+            EXPECT_LE(other.frame("settings:title").right(), width + 1e-6);
+
+            for (const SettingsSection section : settings.sections()) {
+                settings.setSection(section);
+                other.driver.layout();
+                const std::string page = "page:" + settingsSectionId(section);
+                const RectF frame = other.frame(page);
+                EXPECT_NEAR(frame.x, sidebar.right(), 1e-6) << page;
+                EXPECT_NEAR(frame.right(), width, 1e-6) << page;
+            }
+
+            settings.setSection(SettingsSection::General);
+            other.driver.layout();
+            const RectF page = other.frame("page:general");
+            const RectF card = other.frame("preferences:database");
+            EXPECT_NEAR(card.x, page.x + 24, 1 / scale);
+            EXPECT_NEAR(card.right(), page.right() - 24, 1 / scale);
+            const RectF reveal = other.frame("preferences:revealDatabase");
+            EXPECT_NEAR(reveal.right(), card.right() - metrics::cardHorizontalPadding, 1 / scale);
+            EXPECT_LE(other.frame("preferences:path").right(), reveal.x + 1e-6);
+            EXPECT_LE(other.frame("preferences:databaseName").right(), reveal.x + 1e-6);
+            const RectF change = other.frame("preferences:change");
+            EXPECT_NEAR(change.right(), card.right() - metrics::cardHorizontalPadding, 1 / scale);
+            EXPECT_LE(other.frame("preferences:changeDetail").right(), change.x + 1e-6);
+            for (const char* name : {"preferences:database", "preferences:revealDatabase", "preferences:change",
+                                     "preferences:newDatabase", "preferences:cipher"})
+                other.expectSnapped(name);
+
+            settings.setSection(SettingsSection::Security);
+            other.driver.layout();
+            const RectF screen = other.frame("preferences:lockWithScreen");
+            EXPECT_NEAR(screen.right(), card.right() - metrics::cardHorizontalPadding, 1 / scale);
+            EXPECT_NEAR(other.frame("preferences:changeHardwareKey").right(), screen.right(), 1 / scale);
+            EXPECT_LE(other.frame("preferences:lockWithScreenRowDetail").right(), screen.x + 1e-6);
+            for (const char* name : {"preferences:lockAfter", "preferences:lockWithScreen",
+                                     "preferences:clearClipboard", "preferences:changeHardwareKey"})
+                other.expectSnapped(name);
+
+            settings.setSection(SettingsSection::Files);
+            other.driver.layout();
+            const RectF folder = other.frame("preferences:changeBackupFolder");
+            EXPECT_NEAR(folder.right(), screen.right(), 1 / scale);
+            EXPECT_LE(other.frame("preferences:backups").right(), folder.x + 1e-6);
+            for (const char* name : {"preferences:saveMethod", "preferences:keepBackups", "preferences:changeBackupFolder"})
+                other.expectSnapped(name);
+
+            settings.setSection(SettingsSection::Browsers);
+            other.driver.layout();
+            const RectF browser = other.frame("preferences:browser:one");
+            EXPECT_NEAR(browser.right(), screen.right(), 1 / scale);
+            EXPECT_NEAR(other.frame("preferences:browserIntegration").right(), screen.right(), 1 / scale);
+            const RectF remove = other.frame("preferences:pairing:A pairing with a long name, as a browser might give it");
+            EXPECT_NEAR(remove.right(), screen.right(), 1 / scale);
+            for (const char* name : {"preferences:browserIntegration", "preferences:browser:one", "preferences:browser:two"})
+                other.expectSnapped(name);
+
+            settings.setSection(SettingsSection::Keyring);
+            other.driver.layout();
+            EXPECT_NEAR(other.frame("keyring:enabled").right(), screen.right(), 1 / scale);
+            EXPECT_NEAR(other.frame("keyring:import").right(), screen.right(), 1 / scale);
+            other.expectSnapped("keyring:enabled");
+            other.expectSnapped("keyring:import");
+            TestInput::presentFrame(*settings.window());
+        }
     }
 }
 

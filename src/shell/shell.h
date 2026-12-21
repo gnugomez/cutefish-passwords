@@ -33,6 +33,7 @@ class BrowserPrompter;
 class EditingController;
 class KeyringPrompter;
 class QuickAccessController;
+class ImportController;
 class SettingsController;
 class UnlockPrompt;
 class WindowController;
@@ -48,6 +49,8 @@ struct ShellOptions
     // Where the session keeps the previous versions of the database, as
     // Settings shows it; empty: none shown.
     std::string backupDirectory;
+    // The user's trash, where an imported CSV file can go; empty: none.
+    std::string trashDirectory;
     BrowserOptions browser;
     KeyringOptions keyring;
     // Ends the process's loop, once the session has written everything.
@@ -98,6 +101,7 @@ public:
     BrowserController* browser() const;
     WindowController* windowController() const;
     SettingsController* settings() const;
+    ImportController* importer() const;
     ui::QuickAccess& quickAccess() const { return *m_quick; }
     BrowserIntegration& browserIntegration() const { return *m_browser; }
     BrowserPrompter& prompter() const { return *m_prompter; }

@@ -3,9 +3,11 @@
 
 add_library(passwords-vault STATIC
     casefold.cpp
+    csv.cpp
     digest.cpp
     editing.cpp
     generator.cpp
+    import.cpp
     merge.cpp
     search.cpp
     security.cpp

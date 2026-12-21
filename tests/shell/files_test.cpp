@@ -4,7 +4,6 @@
 #include "fixture.h"
 
 #include "shell/settingscontroller.h"
-#include "ui/preferencesdialog.h"
 #include "vault/storage.h"
 
 #include <filesystem>
@@ -18,8 +17,7 @@ using cutefish::ui::TestDriver;
 TEST_F(ShellTest, SettingsChoosesHowTheFileIsSaved)
 {
     startUnlocked();
-    shell->settings()->open();
-    std::unique_ptr<TestDriver> dialog = dialogDriver();
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::Files);
     ASSERT_NE(dialog, nullptr);
     EXPECT_EQ(dialog->text("preferences:saveMethod"), "Replace the File Safely");
     EXPECT_NE(dialog->text("preferences:filesNote").find("checked before it takes the old one’s place"),
@@ -46,8 +44,7 @@ TEST_F(ShellTest, SettingsChoosesHowTheFileIsSaved)
 TEST_F(ShellTest, SettingsKeepsAsManyBackupsAsAsked)
 {
     startUnlocked();
-    shell->settings()->open();
-    std::unique_ptr<TestDriver> dialog = dialogDriver();
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::Files);
     EXPECT_TRUE(dialog->shows("preferences:keepBackups"));
     EXPECT_EQ(dialog->text("preferences:backupCount"), "3");
     ASSERT_TRUE(dialog->click("preferences:backupCount"));
@@ -66,8 +63,7 @@ TEST_F(ShellTest, SettingsKeepsAsManyBackupsAsAsked)
 TEST_F(ShellTest, SettingsMovesTheBackupsAndWarnsAboutASyncedFolder)
 {
     startUnlocked();
-    shell->settings()->open();
-    std::unique_ptr<TestDriver> dialog = dialogDriver();
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::Files);
     const std::string elsewhere = scratch.file("elsewhere");
     std::filesystem::create_directory(elsewhere);
     files.answers.push_back(elsewhere);

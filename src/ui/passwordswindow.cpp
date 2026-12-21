@@ -545,10 +545,15 @@ void PasswordsWindow::buildMainMenu()
     const size_t newEntry = file->addItem(tr("New Password"), [this] { newEntryRequested.emit(); });
     file->setItemKeyEquivalent(newEntry, "n", ctrl);
     file->addSeparator();
+    const size_t importItem = file->addItem(tr("Import Passwords…"), [this] { importRequested.emit(); });
+    const size_t saveCopy = file->addItem(tr("Save a Copy…"), [this] { saveCopyRequested.emit(); });
+    file->addSeparator();
     const size_t lock = file->addItem(tr("Lock"), [this] { lockRequested.emit(); });
     file->setItemKeyEquivalent(lock, "l", ctrl);
-    file->onAboutToShow = [file, newEntry, lock, browsing] {
+    file->onAboutToShow = [file, newEntry, importItem, saveCopy, lock, browsing] {
         file->setItemEnabled(newEntry, browsing());
+        file->setItemEnabled(importItem, browsing());
+        file->setItemEnabled(saveCopy, browsing());
         file->setItemEnabled(lock, browsing());
     };
 

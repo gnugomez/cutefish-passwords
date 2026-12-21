@@ -92,6 +92,8 @@ std::string databaseHash(const Store& store);
 // The custom data keys of an association named `name`.
 std::string associationKey(std::string_view name);
 std::string associationCreatedKey(std::string_view name);
+// The names of the associations the database keeps, sorted.
+std::vector<std::string> associationNames(const model::Database& database);
 
 class ClientSession
 {

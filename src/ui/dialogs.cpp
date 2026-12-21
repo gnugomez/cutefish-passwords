@@ -253,6 +253,28 @@ std::unique_ptr<ConfirmDialog> deletePasskeyConfirmation(Window* parent, const s
                        tr("Delete"));
 }
 
+std::unique_ptr<ConfirmDialog> removeExportedFileConfirmation(Window* parent, const std::string& fileName,
+                                                              bool canTrash)
+{
+    auto dialog = destructive(
+        parent, tr("Remove the Exported File?"),
+        format(canTrash ? tr("“{name}” holds every password in it unprotected. Now that they are in the database, "
+                             "move it to the trash, then empty the trash.")
+                        : tr("“{name}” holds every password in it unprotected. Now that they are in the database, "
+                             "delete it. You can’t undo this action."),
+               {{"name", fileName}}),
+        canTrash ? tr("Move to Trash") : tr("Delete"));
+    dialog->setCancelText(tr("Keep"));
+    return dialog;
+}
+
+std::unique_ptr<ConfirmDialog> forgetPairingConfirmation(Window* parent, const std::string& name)
+{
+    return destructive(parent, format(tr("Remove the Pairing “{name}”?"), {{"name", name}}),
+                       tr("The browser can’t fill in logins from this database until it is paired again."),
+                       tr("Remove"));
+}
+
 std::unique_ptr<ConfirmDialog> replaceBrowserConnectionConfirmation(Window* parent, const std::string& browser)
 {
     return destructive(parent, format(tr("Connect {browser} to Passwords?"), {{"browser", browser}}),

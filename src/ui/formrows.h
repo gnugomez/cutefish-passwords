@@ -195,13 +195,23 @@ public:
     }
     cutefish::ui::View* control() const { return m_control; }
 
+    // A sentence under the name, wrapped, for a setting that needs
+    // explaining; empty for none. Named as the row's name and "Detail".
+    void setDetail(std::string text);
+    cutefish::ui::Label* detail() const { return m_detail; }
+
     cutefish::ui::SizeF sizeHint() const override;
+    double heightForWidth(double width) const override;
 
 protected:
     void layout() override;
 
 private:
+    double controlWidth() const;
+    double textWidth(double width) const;
+
     cutefish::ui::Label* m_label;
+    cutefish::ui::Label* m_detail = nullptr;
     cutefish::ui::View* m_control = nullptr;
 };
 

@@ -15,6 +15,7 @@ static constexpr const char* kClipboardClearSeconds = "Security/clipboardClearSe
 static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
+static constexpr const char* kSettingsSection = "Interface/settingsSection";
 static constexpr const char* kBrowserIntegration = "Browser/enabled";
 static constexpr const char* kKeyring = "Keyring/enabled";
 static constexpr const char* kKeyringAsks = "Keyring/askBeforeAccess";
@@ -118,6 +119,16 @@ int Preferences::clipboardClearSeconds() const
 void Preferences::setClipboardClearSeconds(int seconds)
 {
     storeInt(kClipboardClearSeconds, std::max(0, seconds));
+}
+
+std::string Preferences::settingsSection() const
+{
+    return m_settings.stringValue(kSettingsSection);
+}
+
+void Preferences::setSettingsSection(const std::string& section)
+{
+    store(kSettingsSection, section);
 }
 
 std::string Preferences::lastSidebarItem() const

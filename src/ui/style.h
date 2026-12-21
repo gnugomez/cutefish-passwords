@@ -139,6 +139,17 @@ enum class PasswordsColor : uint16_t {
     CategoryDeleted,
     // A security recommendation's panel over the entry's fields.
     RecommendationBackground,
+    // The Settings window's page badges, each under a white glyph.
+    SettingsGeneral,
+    SettingsSecurity,
+    SettingsFiles,
+    SettingsBrowsers,
+    SettingsKeyring,
+    SettingsImport,
+    // A status line's dot: working, waiting on something, and off.
+    StatusOn,
+    StatusWaiting,
+    StatusOff,
 };
 
 void addPasswordsColors(cutefish::ui::ColorMixer& mixer, const cutefish::ui::Theme& theme);
@@ -158,6 +169,9 @@ double contrastRatio(const cutefish::ui::Color& a, const cutefish::ui::Color& b)
 cutefish::ui::Color selectedFill(const cutefish::ui::Color& badge);
 // On the device pixel grid.
 double snap(double value, double scale);
+// The next length on the device pixel grid at or above the value, for the
+// height of a row stacked on others.
+double snapUp(double value, double scale);
 
 // The edge beside a sidebar or a column: the header backdrop's hairline, half
 // a logical pixel, below 2x one device pixel with its alpha scaled down.

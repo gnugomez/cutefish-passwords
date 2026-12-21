@@ -6,7 +6,7 @@
 #include "support/sampledatabase.h"
 #include "ui/dialogs.h"
 #include "ui/generatorview.h"
-#include "ui/preferencesdialog.h"
+#include "ui/settingswindow.h"
 #include "ui/sidebar.h"
 #include "ui/sidebaritems.h"
 
@@ -134,25 +134,44 @@ TEST(GeneratorScenario, OpensFromTheHeaderWithoutUse)
     EXPECT_FALSE(scenario.window.generator().isOpen());
 }
 
-TEST(PreferencesScenario, TellsEachChange)
+TEST(SettingsScenario, TellsEachChange)
 {
     Scenario scenario;
-    PreferencesDialog preferences(&scenario.window.window());
+    SettingsWindow settings(&scenario.window.window());
     PreferencesData data;
     data.databasePath = "/data/household.kdbx";
-    preferences.setData(data);
+    settings.setData(data);
     std::vector<PreferencesData> seen;
     int change = 0;
-    auto a = preferences.changed.connect([&](PreferencesData changed) { seen.push_back(changed); });
-    auto b = preferences.changeDatabaseRequested.connect([&] { ++change; });
-    preferences.show();
-    ASSERT_TRUE(preferences.isOpen());
-    ASSERT_EQ(scenario.driver.dialog(), preferences.window());
-    TestDriver dialog(*preferences.window(), reportFailure);
+    int created = 0;
+    std::vector<SettingsSection> sections;
+    SettingsContext& context = settings.context();
+    auto a = context.changed.connect([&](PreferencesData changed) { seen.push_back(changed); });
+    auto b = context.changeDatabaseRequested.connect([&] { ++change; });
+    auto c = context.newDatabaseRequested.connect([&] { ++created; });
+    auto d = settings.sectionChanged.connect([&](SettingsSection section) { sections.push_back(section); });
+    settings.show();
+    ASSERT_TRUE(settings.isOpen());
+    ASSERT_EQ(scenario.driver.dialog(), settings.window());
+    TestDriver dialog(*settings.window(), reportFailure);
     dialog.setKeyboardFocus(true);
     dialog.setActive(true);
     dialog.layout();
+    // Without the browsers or the keyring, their sections aren't offered.
+    EXPECT_TRUE(dialog.shows("settings:section:general"));
+    EXPECT_FALSE(dialog.shows("settings:section:browsers"));
+    EXPECT_FALSE(dialog.shows("settings:section:keyring"));
+    EXPECT_EQ(dialog.text("settings:title"), "General");
     EXPECT_EQ(dialog.text("preferences:path"), "/data/household.kdbx");
+    // Locked: what it holds isn't known.
+    EXPECT_FALSE(dialog.shows("preferences:cipher"));
+    EXPECT_TRUE(dialog.shows("preferences:lockedNote"));
+
+    ASSERT_TRUE(dialog.click("settings:section:security"));
+    dialog.layout();
+    EXPECT_EQ(sections, std::vector<SettingsSection>{SettingsSection::Security});
+    EXPECT_EQ(dialog.text("settings:title"), "Security");
+    EXPECT_FALSE(dialog.shows("preferences:path"));
     EXPECT_EQ(dialog.text("preferences:lockAfter"), "5 minutes");
     EXPECT_EQ(dialog.text("preferences:clearClipboard"), "30 seconds");
 
@@ -174,20 +193,69 @@ TEST(PreferencesScenario, TellsEachChange)
     EXPECT_TRUE(dialog.choosePopupItem("Never"));
     ASSERT_EQ(seen.size(), 4u);
     EXPECT_EQ(seen.back().clearClipboardSeconds, 0);
-    EXPECT_EQ(preferences.data(), seen.back());
+    EXPECT_EQ(settings.data(), seen.back());
 
+    // The keyboard moves through the sections.
+    dialog.focus("settings:sidebar");
+    dialog.typeKey(key::Up);
+    dialog.layout();
+    EXPECT_EQ(settings.section(), SettingsSection::General);
     dialog.click("preferences:change");
     EXPECT_EQ(change, 1);
+    dialog.click("preferences:newDatabase");
+    EXPECT_EQ(created, 1);
 
     // A new path while shown.
     data.databasePath = "/data/other.kdbx";
-    preferences.setData(data);
+    settings.setData(data);
     dialog.layout();
     EXPECT_EQ(dialog.text("preferences:path"), "/data/other.kdbx");
     EXPECT_EQ(seen.size(), 4u);
 
     dialog.typeKey(key::Escape);
-    EXPECT_FALSE(preferences.isOpen());
+    EXPECT_FALSE(settings.isOpen());
+}
+
+// A section's own pages go back with Escape before the window closes.
+TEST(SettingsScenario, EscapeGoesBackBeforeClosing)
+{
+    Scenario scenario;
+    SettingsWindow settings(&scenario.window.window());
+    PreferencesData data;
+    data.keyringAvailable = true;
+    data.keyring.group = "Keyring";
+    data.keyring.status = KeyringData::Status::Taken;
+    data.keyring.hasReport = true;
+    settings.setData(data);
+    settings.show();
+    TestDriver dialog(*settings.window(), reportFailure);
+    dialog.setKeyboardFocus(true);
+    dialog.setActive(true);
+    ASSERT_TRUE(dialog.click("settings:section:keyring"));
+    dialog.layout();
+    EXPECT_FALSE(dialog.shows("settings:back"));
+    ASSERT_TRUE(dialog.click("keyring:handOver"));
+    dialog.layout();
+    EXPECT_EQ(dialog.text("settings:title"), "Hand Over");
+    EXPECT_TRUE(dialog.shows("settings:back"));
+    dialog.typeKey(key::Escape);
+    dialog.layout();
+    EXPECT_TRUE(settings.isOpen());
+    EXPECT_EQ(dialog.text("settings:title"), "Keyring");
+    ASSERT_TRUE(dialog.click("keyring:report"));
+    dialog.layout();
+    ASSERT_TRUE(dialog.click("settings:back"));
+    dialog.layout();
+    EXPECT_FALSE(dialog.shows("settings:back"));
+
+    // The keyring going away leaves its section.
+    data.keyringAvailable = false;
+    settings.setData(data);
+    dialog.layout();
+    EXPECT_EQ(settings.section(), SettingsSection::General);
+    EXPECT_FALSE(dialog.shows("settings:section:keyring"));
+    dialog.typeKey(key::Escape);
+    EXPECT_FALSE(settings.isOpen());
 }
 
 TEST(DialogScenario, NewGroupTakesATrimmedName)

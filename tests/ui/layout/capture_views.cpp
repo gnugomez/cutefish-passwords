@@ -10,7 +10,7 @@
 #include "ui/entryeditor.h"
 #include "ui/entryrows.h"
 #include "ui/generatorview.h"
-#include "ui/preferencesdialog.h"
+#include "ui/settingswindow.h"
 #include "ui/quickaccess.h"
 
 #include "ui/dialog_window.h"
@@ -99,14 +99,14 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
             capture.saveWindow(*popup, "generator-weak");
         capture.window.generator().close();
 
-        PreferencesDialog preferences(&capture.window.window());
+        SettingsWindow settings(&capture.window.window());
         PreferencesData data;
         data.databasePath = "/home/sam/Sync/Passwords/household.kdbx";
-        preferences.setData(data);
-        preferences.show();
-        if (preferences.window())
-            capture.saveWindow(*preferences.window(), "preferences");
-        preferences.close();
+        settings.setData(data);
+        settings.show();
+        if (settings.window())
+            capture.saveWindow(*settings.window(), "settings");
+        settings.close();
 
         GroupNameDialog group(&capture.window.window(), GroupNameDialog::Mode::New, {}, "Finance");
         group.show();

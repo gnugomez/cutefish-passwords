@@ -13,7 +13,6 @@
 #include "shell/unlockprompt.h"
 #include "shell/settingscontroller.h"
 #include "ui/browserprompt.h"
-#include "ui/preferencesdialog.h"
 #include "ui/quickaccess.h"
 
 #include "../browser/browser_peer.h"
@@ -673,8 +672,7 @@ TEST_F(BrowserBridgeTest, SettingsConnectsTheBrowsersFound)
     const std::string taken = config + "/chromium/NativeMessagingHosts/" + browser::manifestFileName();
     app::test::writeRaw(taken, R"({"name":"x","path":"/usr/bin/another-program","type":"stdio"})");
 
-    shell->settings()->open();
-    std::unique_ptr<TestDriver> settings = dialogDriver();
+    std::unique_ptr<TestDriver> settings = openSettings(ui::SettingsSection::Browsers);
     ASSERT_NE(settings, nullptr);
     EXPECT_TRUE(settings->shows("preferences:browserIntegration"));
     EXPECT_TRUE(settings->shows("preferences:browser:vivaldi"));

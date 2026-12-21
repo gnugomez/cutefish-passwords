@@ -245,8 +245,72 @@ closes when it loses the focus.
 
 The sidebar's category tiles keep 4.5:1 for their text and their glyphs
 against the theme's colors, whatever shows through the window: the light
-tile is opaque, and a badge's glyph is white or dark, whichever reads on
-its color (`ui::textOn`).
+tile is opaque, a badge's glyph is white, and a selected tile takes the
+badge's colour darkened only as far as its white text needs
+(`ui::selectedFill`).
+
+### Settings
+
+Settings is a window of its own beside the main one (`ui::SettingsWindow`),
+laid out as the desktop's Settings app: a translucent sidebar of sections,
+each with a coloured badge, and the section's page beside it under a header
+with its title. The sections are General (what the database is: file,
+size, last save, format, cipher and key derivation, contents; opening
+another or making a new one), Security (locking, clipboard, hardware key),
+Files (how saves are written, backups, what synced folders do), Browsers
+and Keyring (each only where available, each with an introduction and a
+status line), and Import & Export. The Keyring's report and hand-over
+steps are pages of its own, with a back button in the header; Escape goes
+back, then closes. The section last shown is remembered in the preferences.
+
+Every page is a `ui::SettingsPage` over one `ui::SettingsContext`: the
+`PreferencesData` shown, and the signals the pages raise. The pages are
+passive; `shell::SettingsController` fills the data from the preferences,
+the session, the browser integration and the keyring, writes each change
+to the preferences at once, and runs what needs a dialog (the hardware key,
+removing a browser's pairing, the file choosers).
+
+### Import and Save a Copy
+
+Import (File > Import Passwords…, or Settings > Import & Export) reads a
+CSV export or another KDBX database into the open one, in three steps that
+change nothing until the last:
+
+1. `vault/csv.h` reads RFC 4180 CSV as exports write it (byte order mark,
+   CRLF, quoted multi-line fields, comma, semicolon or tab), refusing text
+   that isn't UTF-8 or a quote left open, with the line. `vault/import.h`
+   maps a known header's columns by name (title, URL or Url, user name,
+   password, notes, OTPAuth or "OTPAuth URL", and common others); for any
+   other header the dialog asks what each column holds, with a preview
+   whose passwords are masked. Another database is read off the loop with
+   its own password, key file and hardware key (`Session::readDatabase`).
+2. `vault::planImport()` sorts the items into additions and duplicates
+   (same host, without scheme, `www.`, port or path, or the title when
+   there is no address, and the same user name, folded; the recycle bin
+   doesn't count), and lists the rows that can't be imported and the
+   one-time passwords that aren't keys. The summary shows all of it, the
+   target group (a new group named after the file by default) and what to
+   do with duplicates: skip, update the password (the old one goes to the
+   history), or keep both.
+3. Import applies the plan as one edit (`Session::importEntries`), so the
+   next save writes it with its backup like any change. One-time passwords
+   go through `vault::setTotp`; one that isn't a key is kept, protected, in
+   a field of its own and named in the summary. After a CSV file, moving it
+   to the trash (`shell/trash.h`, the freedesktop.org layout) is offered,
+   never done unasked.
+
+Another database is imported into a group, not merged: its entries keep
+their UUIDs, history, attachments, custom fields, icons and times, under
+copies of its groups, and get a new UUID only when theirs is taken. A sync
+merge (`vault/merge.h`) would instead fold its root into ours and treat
+same-UUID entries as one, which is right for two copies of one database
+but would scatter an unrelated one's groups across ours and let its older
+entries lose to ours silently.
+
+Passkeys can't be exported to CSV, which the summary says. There is no
+export to CSV, a plaintext file of every password: Save a Copy writes a
+KDBX copy encrypted as the database is (`Session::saveCopy`), never over
+an existing file.
 
 ## Browsers
 
@@ -458,6 +522,10 @@ start a keyring at login. These are only shown, never run.
 
 ## Not built yet
 
+- Changing the database's password: the session can re-key
+  (`Session::changeCredentials`), but no view offers it yet.
+- More than one open database: Settings speaks of "the database" so that
+  General can become a list.
 - Naming the site in the unlock prompt: the extension's unlock request
   carries no address.
 - Passkeys while locked: the extension does not ask to unlock for them, and

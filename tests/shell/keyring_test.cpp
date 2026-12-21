@@ -18,7 +18,7 @@
 #include "shell/unlockprompt.h"
 #include "ui/browserprompt.h"
 #include "ui/keyringview.h"
-#include "ui/preferencesdialog.h"
+#include "ui/settingswindow.h"
 #include "vault/editing.h"
 #include "vault/storage.h"
 
@@ -240,20 +240,37 @@ protected:
     }
 
     // Settings open on the Keyring page.
-    ui::PreferencesDialog& keyringPage()
+    ui::SettingsWindow& keyringPage()
     {
         shell->settings()->open();
-        ui::PreferencesDialog& dialog = shell->settings()->dialog();
+        ui::SettingsWindow& settings = shell->settings()->settingsWindow();
         settingsDriver = dialogDriver();
-        EXPECT_TRUE(settingsDriver && settingsDriver->click("preferences:keyring"));
+        EXPECT_TRUE(settingsDriver && settingsDriver->click("settings:section:keyring"));
         settingsDriver->layout();
-        EXPECT_NE(dialog.keyringView(), nullptr);
-        return dialog;
+        EXPECT_NE(settings.keyringView(), nullptr);
+        return settings;
+    }
+
+    // The page scrolled as far as the view named shows whole.
+    void scrollTo(const std::string& name)
+    {
+        const double end = settingsDriver->frame("page:keyring").bottom() - 24;
+        const double bottom = settingsDriver->frame(name).bottom();
+        if (bottom <= end)
+            return;
+        cutefish::ui::ScrollEvent event;
+        event.deltaY = bottom - end;
+        event.precise = true;
+        settingsDriver->scroll("page:keyring", event);
+        event.deltaY = 0;
+        event.stop = true;
+        settingsDriver->scroll("page:keyring", event);
+        settingsDriver->layout();
     }
 
     const ui::KeyringData& shownKeyring()
     {
-        return shell->settings()->dialog().keyringView()->data();
+        return shell->settings()->settingsWindow().data().keyring;
     }
 
     const model::Group* keyringGroup() const
@@ -408,9 +425,10 @@ TEST_F(KeyringTest, ANameTakenShowsItsOwnerAndTheStepsAndIsClaimedWhenFreed)
     ASSERT_EQ(data.loginLines.size(), 1u);
     EXPECT_EQ(data.loginLines[0], scratch.file("pam/display-manager") + ":3: session optional pam_old.so auto_start");
     EXPECT_TRUE(settingsDriver->shows("keyring:handOver"));
+    scrollTo("keyring:handOver");
     ASSERT_TRUE(settingsDriver->click("keyring:handOver"));
     settingsDriver->layout();
-    EXPECT_EQ(shell->settings()->dialog().keyringView()->page(), ui::KeyringView::Page::HandOver);
+    EXPECT_EQ(shell->settings()->settingsWindow().keyringView()->page(), ui::KeyringView::Page::HandOver);
     EXPECT_EQ(settingsDriver->text("keyring:commands"),
               "systemctl --user mask --now old-keyring.socket old-keyring.service");
     ASSERT_TRUE(settingsDriver->click("keyring:copyCommands"));
@@ -455,13 +473,14 @@ TEST_F(KeyringTest, ImportThroughSettingsBeforeTakingOverAndAgain)
     EXPECT_EQ(mail->times.creation, 1'600'000'000);
     EXPECT_EQ(mail->times.lastModification, 1'650'000'000);
 
+    scrollTo("keyring:report");
     ASSERT_TRUE(settingsDriver->click("keyring:report"));
     settingsDriver->layout();
     EXPECT_EQ(settingsDriver->text("keyring:imported"), "3");
     EXPECT_EQ(settingsDriver->text("keyring:failed"), "0");
 
     // Again: nothing changes.
-    shell->settings()->dialog().back();
+    shell->settings()->settingsWindow().back();
     settingsDriver->layout();
     ASSERT_TRUE(settingsDriver->click("keyring:import"));
     ASSERT_TRUE(TestDriver::waitFor([this] { return !shell->keyring().isImporting(); }));

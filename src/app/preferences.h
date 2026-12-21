@@ -51,6 +51,11 @@ public:
     std::string lastSidebarItem() const;
     void setLastSidebarItem(const std::string& item);
 
+    // The Settings window's section last shown, as the user interface
+    // spells it; empty when none.
+    std::string settingsSection() const;
+    void setSettingsSection(const std::string& section);
+
     // In logical pixels, left to right; empty for the defaults.
     std::vector<int> columnWidths() const;
     void setColumnWidths(const std::vector<int>& widths);

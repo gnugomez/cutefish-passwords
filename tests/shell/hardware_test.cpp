@@ -7,7 +7,6 @@
 #include "shell/windowcontroller.h"
 #include "ui/hardwarekeydialog.h"
 #include "ui/newdatabasedialog.h"
-#include "ui/preferencesdialog.h"
 #include "ui/unlockview.h"
 #include "vault/editing.h"
 #include "vault/storage.h"
@@ -176,8 +175,7 @@ TEST_F(HardwareShellTest, SettingsAddsAndRemovesTheKey)
     startUnlocked();
 
     SettingsController& settings = *shell->settings();
-    settings.open();
-    std::unique_ptr<TestDriver> dialog = driverFor(settings.dialog().window());
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::Security);
     ASSERT_NE(dialog, nullptr);
     EXPECT_EQ(dialog->text("preferences:hardwareKey"), "None");
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
@@ -225,8 +223,7 @@ TEST_F(HardwareShellTest, DeletingTheOlderBackupsIsOfferedOnceAfterTheChange)
     ASSERT_EQ(before.size(), 2u);
 
     SettingsController& settings = *shell->settings();
-    settings.open();
-    std::unique_ptr<TestDriver> dialog = driverFor(settings.dialog().window());
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::Security);
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
     chooseFirstKey(settings.hardwareKeyDialog());
     cutefish::ui::ConfirmDialog* protect = settings.confirmation();

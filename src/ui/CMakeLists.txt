@@ -27,21 +27,28 @@ add_custom_command(OUTPUT ${PASSWORDS_EMBEDDED}
 
 add_library(passwords-ui STATIC
     browserprompt.cpp
+    browserspage.cpp
     browserview.cpp
     detailrows.cpp
     dialogs.cpp
     entrydetail.cpp
     entryeditor.cpp
     entrylist.cpp
+    filespage.cpp
     formrows.cpp
+    generalpage.cpp
     generatorview.cpp
     hardwarekeydialog.cpp
+    importdialog.cpp
+    importexportpage.cpp
     keyringview.cpp
     newdatabasedialog.cpp
     passwordswindow.cpp
-    preferencesdialog.cpp
     quickaccess.cpp
     quickaccessview.cpp
+    securitypage.cpp
+    settingsrows.cpp
+    settingswindow.cpp
     sidebar.cpp
     style.cpp
     unlockform.cpp

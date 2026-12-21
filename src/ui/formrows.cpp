@@ -320,9 +320,48 @@ SettingRow::SettingRow(std::string label)
     m_label->setElide(Label::Elide::Right);
 }
 
+void SettingRow::setDetail(std::string text)
+{
+    if (!m_detail) {
+        if (text.empty())
+            return;
+        m_detail = addChild<Label>();
+        m_detail->setName(name() + "Detail");
+        m_detail->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
+        m_detail->setWrap(true);
+    }
+    m_detail->setText(std::move(text));
+    m_detail->setVisible(!m_detail->text().empty());
+    requestLayout();
+}
+
 SizeF SettingRow::sizeHint() const
 {
-    return {0, metrics::rowHeight};
+    return {0, m_detail && m_detail->isVisible() ? metrics::twoLineRowHeight : metrics::rowHeight};
+}
+
+double SettingRow::controlWidth() const
+{
+    if (!m_control || !m_control->isVisible())
+        return 0;
+    double overhang = 0;
+    if (auto* box = dynamic_cast<RowComboBox*>(m_control))
+        overhang = box->trailingOverhang();
+    return std::max(0.0, std::ceil(m_control->sizeHint().width) - overhang);
+}
+
+double SettingRow::textWidth(double width) const
+{
+    const double control = controlWidth();
+    return std::max(1.0, width - 2 * metrics::cardHorizontalPadding - (control > 0 ? control + metrics::rowSpacing : 0));
+}
+
+double SettingRow::heightForWidth(double width) const
+{
+    if (!m_detail || !m_detail->isVisible())
+        return metrics::rowHeight;
+    const double text = std::ceil(m_label->sizeHint().height) + std::ceil(m_detail->heightForWidth(textWidth(width)));
+    return snapUp(std::max(metrics::twoLineRowHeight, text + 2 * metrics::cardVerticalPadding), scaleOf(this));
 }
 
 void SettingRow::layout()
@@ -345,6 +384,16 @@ void SettingRow::layout()
         end = x - metrics::rowSpacing;
     }
     m_label->setColor(ColorId::Text);
+    if (m_detail && m_detail->isVisible()) {
+        const double inner = textWidth(width);
+        const double labelHeight = std::ceil(m_label->sizeHint().height);
+        const double detailHeight = std::ceil(m_detail->heightForWidth(inner));
+        const double top = snap((height - labelHeight - detailHeight) / 2, scale);
+        m_detail->setColor(ColorId::DisabledText);
+        m_label->setGeometry({metrics::cardHorizontalPadding, top, inner, labelHeight});
+        m_detail->setGeometry({metrics::cardHorizontalPadding, top + labelHeight, inner, detailHeight});
+        return;
+    }
     const double baseline = rowBaseline(m_label, height, scale);
     m_label->setGeometry({metrics::cardHorizontalPadding, baseline - m_label->baselineOffset(),
                           std::max(0.0, end - metrics::cardHorizontalPadding), m_label->sizeHint().height});

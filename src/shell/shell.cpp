@@ -8,6 +8,7 @@
 #include "shell/browserprompter.h"
 #include "shell/unlockprompt.h"
 #include "shell/editingcontroller.h"
+#include "shell/importcontroller.h"
 #include "shell/keyringprompter.h"
 #include "shell/quickaccesscontroller.h"
 #include "shell/services.h"
@@ -47,9 +48,13 @@ struct Shell::MainWindow
         , controller(window, services)
         , browser(window, services)
         , editing(window, services, browser)
-        , settings(window, services, SettingsContext{&integration, options.backupDirectory, &keyring})
+        , settings(window, services, SettingsSources{&integration, options.backupDirectory, &keyring})
+        , importer(window, services, options.trashDirectory)
         , activity(&window.window(), std::move(onActivity))
     {
+        settings.onNewDatabase = [this] { controller.createDatabase(); };
+        settings.onImport = [this] { importer.start(settings.dialogParent()); };
+        settings.onSaveCopy = [this] { importer.saveCopy(settings.dialogParent()); };
         browser.keyringItem = [&keyring](const model::Uuid& uuid) {
             return keyring.isAvailable() && keyring.isServedEntry(uuid);
         };
@@ -60,6 +65,7 @@ struct Shell::MainWindow
     BrowserController browser;
     EditingController editing;
     SettingsController settings;
+    ImportController importer;
     ActivityWatcher activity;
     cutefish::base::Subscription quitRequested;
 };
@@ -367,6 +373,11 @@ WindowController* Shell::windowController() const
 SettingsController* Shell::settings() const
 {
     return m_main ? &m_main->settings : nullptr;
+}
+
+ImportController* Shell::importer() const
+{
+    return m_main ? &m_main->importer : nullptr;
 }
 
 } // namespace passwords::shell

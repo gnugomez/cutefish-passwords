@@ -4,6 +4,8 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -75,12 +77,57 @@ struct KeyringData
     std::vector<std::string> loginLines;
 };
 
-// What the preferences dialog shows and changes.
+// The pages of the Settings window, in the sidebar's order.
+enum class SettingsSection {
+    General,
+    Security,
+    Files,
+    Browsers,
+    Keyring,
+    ImportExport,
+};
+
+// The page's identifier in the preferences file; "" for none.
+std::string settingsSectionId(SettingsSection section);
+// General for an identifier that names no section.
+SettingsSection settingsSectionFromId(const std::string& id);
+
+// The database file as the General page describes it. What only the
+// open database tells is there while it is unlocked.
+struct DatabaseInfo
+{
+    bool operator==(const DatabaseInfo&) const = default;
+
+    // The file's name and the folder it is in; empty without a database.
+    std::string name;
+    std::string folder;
+    // Unset when the file cannot be read.
+    std::optional<uint64_t> sizeBytes;
+    // Seconds since the epoch of the file's last change.
+    std::optional<int64_t> modified;
+
+    bool unlocked = false;
+    // Format and encryption, by their technical names ("KDBX 4.1",
+    // "ChaCha20", "Argon2id").
+    std::string format;
+    std::string cipher;
+    std::string keyDerivation;
+    uint64_t kdfMemoryBytes = 0;
+    uint64_t kdfIterations = 0;
+    uint32_t kdfParallelism = 0;
+    size_t entries = 0;
+    size_t groups = 0;
+};
+
+// What the Settings window shows and changes.
 struct PreferencesData
 {
     bool operator==(const PreferencesData&) const = default;
 
     std::string databasePath;
+    DatabaseInfo database;
+    // The desktop can show a file in its file manager.
+    bool canRevealDatabase = false;
     // Of inactivity before the database locks; 0 for never.
     int lockAfterSeconds = 300;
     // When the session locks or the computer goes to sleep.
@@ -131,6 +178,9 @@ struct PreferencesData
     std::string browserError;
     // Sites are matched exactly without the system's list of public suffixes.
     bool missingSuffixList = false;
+    // The names the browsers were paired under, kept in the database;
+    // known only while it is unlocked.
+    std::vector<std::string> pairings;
 
     // Without it, no Keyring section.
     bool keyringAvailable = false;

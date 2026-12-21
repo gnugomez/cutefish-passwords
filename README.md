@@ -22,6 +22,8 @@ on any device, and a sync folder of your choice carries it between them.
   sleep. Copied passwords leave the clipboard after 30 seconds by default.
 - Optional: serving the browser extension, and serving the desktop's
   keyring (the Secret Service API) from one group of the database.
+- Import from another password app's CSV export or from another KDBX
+  database, with a summary before anything changes; Save a Copy as KDBX.
 
 One database is open at a time.
 
@@ -80,7 +82,7 @@ them.
 
 ### Browsers
 
-Turn on Settings > Browser Integration, then switch on each browser
+Turn on Settings > Browsers > Browser Integration, then switch on each browser
 found. That writes a native messaging manifest into the browser's
 directory naming `cutefish-passwords-browser-host`. Install the
 KeePassXC-Browser extension in the browser and connect it; Passwords asks
@@ -99,6 +101,30 @@ items first; that keyring keeps its own. While the database is unlocked,
 programs read their items without a prompt, as with other keyrings; while
 it is locked, the first request shows an unlock prompt naming the
 program.
+
+### Importing
+
+File > Import Passwords… (or Settings > Import & Export) takes:
+
+- A CSV export with a header row. The columns of the common exports
+  (Title, URL, Username, Password, Notes, OTPAuth) are recognised by
+  name; for any other file you choose what each column holds, with a
+  preview whose passwords are masked.
+- Another KDBX 4 database, opened with its own password, key file and
+  hardware key. Its entries keep their history, attachments, custom
+  fields and times, under copies of its groups.
+
+The summary shows how many items are new, how many are already in the
+database (same site and user name) and what to do with those, which rows
+can't be imported and why, and the group the items go to: a new group
+named after the file unless you choose another. Nothing is written until
+Import, and then in one save that keeps a backup as usual. A CSV file
+holds every password unprotected: afterwards Passwords offers to move it
+to the trash. Passkeys can't be exported to CSV; add them again on each
+site.
+
+There is no CSV export. Settings > Import & Export > Save a Copy writes a
+KDBX copy that opens with the same password and key.
 
 ### Hardware keys
 
