@@ -11,8 +11,8 @@ using namespace passwords::shell::test;
 
 namespace {
 
-// Unlocking with the system's password, for an app: the system asks in the
-// card's place.
+// Unlocking with the system's password, for an app: the card names the app
+// and offers Unlock…, and only its click asks the system.
 class KeyringQuickUnlockTest : public KeyringTest
 {
 protected:
@@ -46,6 +46,23 @@ protected:
     }
     bool answered() { return TestDriver::waitFor([this] { return reply.has_value(); }); }
 
+    // The card first, naming the app, with nothing asked of the system
+    // until its Unlock… is clicked.
+    bool systemAsksAfterTheCard()
+    {
+        if (!waitForCard() || !shell->unlockPrompt().isQuickCard())
+            return false;
+        const int asked = authorizer->asked;
+        EXPECT_FALSE(authorizer->isAsking());
+        EXPECT_EQ(prompt->text("prompt:title"), "Unlock for an App");
+        EXPECT_FALSE(prompt->text("prompt:client").empty());
+        EXPECT_FALSE(prompt->shows("prompt:password"));
+        if (!prompt->click("prompt:confirm"))
+            return false;
+        prompt.reset();
+        return TestDriver::waitFor([this] { return authorizer->isAsking(); }) && authorizer->asked == asked + 1;
+    }
+
     secrets::test::Client client{loop()};
     std::optional<dbus::Reply> reply;
     dbus::PendingCall call;
@@ -56,7 +73,7 @@ protected:
 TEST_F(KeyringQuickUnlockTest, AuthorizedUnlocksAndACancelIsADismissedCard)
 {
     lockAndSearch();
-    ASSERT_TRUE(TestDriver::waitFor([this] { return authorizer->isAsking(); }));
+    ASSERT_TRUE(systemAsksAfterTheCard());
     EXPECT_TRUE(shell->unlockPrompt().isOpen());
     EXPECT_EQ(shell->unlockPrompt().prompt(), nullptr);
     ASSERT_TRUE(authorizer->answer(app::Authorization::Authorized));
@@ -66,7 +83,7 @@ TEST_F(KeyringQuickUnlockTest, AuthorizedUnlocksAndACancelIsADismissedCard)
     EXPECT_FALSE(shell->unlockPrompt().isOpen());
 
     lockAndSearch();
-    ASSERT_TRUE(TestDriver::waitFor([this] { return authorizer->isAsking(); }));
+    ASSERT_TRUE(systemAsksAfterTheCard());
     ASSERT_TRUE(authorizer->answer(app::Authorization::Cancelled));
     ASSERT_TRUE(answered());
     EXPECT_EQ(reply->error().name, protocol::errors::IsLocked);
@@ -86,7 +103,7 @@ TEST_F(KeyringQuickUnlockTest, ARefusalOrNoAnswerBringsTheCard)
     for (const app::Authorization answer : {app::Authorization::Unavailable, app::Authorization::Denied}) {
         const bool denied = answer == app::Authorization::Denied;
         lockAndSearch();
-        ASSERT_TRUE(TestDriver::waitFor([this] { return authorizer->isAsking(); }));
+        ASSERT_TRUE(systemAsksAfterTheCard());
         ASSERT_TRUE(authorizer->answer(answer));
         ASSERT_NE(waitForCard(), nullptr);
         EXPECT_EQ(prompt->text("prompt:error").empty(), !denied);
@@ -96,4 +113,18 @@ TEST_F(KeyringQuickUnlockTest, ARefusalOrNoAnswerBringsTheCard)
         EXPECT_FALSE(reply->isError()) << reply->error().name;
         EXPECT_EQ(session->state(), app::State::Unlocked);
     }
+}
+
+// Dismissing the card asks nothing and answers locked.
+TEST_F(KeyringQuickUnlockTest, DismissingTheCardAsksTheSystemNothing)
+{
+    lockAndSearch();
+    ASSERT_NE(waitForCard(), nullptr);
+    ASSERT_TRUE(shell->unlockPrompt().isQuickCard());
+    prompt->typeKey(cutefish::ui::key::Escape);
+    prompt.reset();
+    ASSERT_TRUE(answered());
+    EXPECT_EQ(reply->error().name, protocol::errors::IsLocked);
+    EXPECT_EQ(authorizer->asked, 0);
+    EXPECT_TRUE(keptKeys->holdsSecret());
 }

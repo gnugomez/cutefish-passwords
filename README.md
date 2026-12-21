@@ -21,7 +21,10 @@ on any device, and a sync folder of your choice carries it between them.
   of overwriting it. Conflict copies left by sync tools are offered for
   merging.
 - Locks after a time of inactivity, when the screen locks and before
-  sleep. Copied passwords leave the clipboard after 30 seconds by default.
+  sleep (the machine waits for the lock, for as long as the system
+  allows a program to delay it). Time asleep counts towards the
+  inactivity lock. Copied passwords leave the clipboard after 30 seconds
+  by default.
 - Optional: after the first unlock, a locked database opens again with
   your system password, for a time you choose (an hour to a week, or until
   you quit). A hardware key is still asked for.
@@ -160,10 +163,16 @@ for the password you log in with instead. The first unlock after starting
 is always with the database's password; the kept key is forgotten after
 the time set in Ask for the Database Password Again After, when the
 switch goes off, when the password or key file changes, when another
-database is opened, when the system password is refused, and on quit. It
-needs the kernel's keyring and the system's authentication service
-(polkit) with its agent running; without them the switch says why it is
-unavailable.
+database is opened, when the system password is refused, before the
+computer sleeps where it can hibernate (a hibernation would write it to
+disk), and on quit. It is kept until an unlock with it succeeds, so a
+missing hardware key does not cost it. It needs the kernel's keyring and
+the system's authentication service (polkit) with its agent running, and
+a system whose rules ask for your password: where they would unlock
+without asking, it is unavailable. The switch says why it is unavailable.
+Nothing asks for the system password by itself: the window waits for
+Unlock…, and a browser's or an app's request first shows a card naming
+who asks, with Unlock….
 
 ### Hardware keys
 
@@ -182,8 +191,9 @@ card interface is enabled. Nothing is ever written to a key.
 | Keyring activation | `~/.local/share/dbus-1/services/org.freedesktop.secrets.service`, while the Keyring is on |
 | Unmerged copies | `<database>.unmerged-<time>.kdbx`, beside the database |
 
-The settings file holds paths, the hardware key's serial and slot and
-view state, never a password or key.
+The settings file holds paths, the hardware key's serial and slot, the
+sync commands and view state, never a password or key. It is readable by
+you only (mode 0600).
 
 ## Compatibility
 
@@ -202,14 +212,23 @@ application does not show are kept.
   released to a browser without a prompt, and nothing is answered while
   locked.
 - Any program running as you can read the Keyring group while the
-  database is unlocked, and any program running as you can read the
-  memory of an unlocked instance. Passwords protects the file at rest
-  and from other users, not from malware running in your session.
+  database is unlocked. The application's process stays readable by a
+  debugger (its file dialogs go through the desktop portal, which refuses
+  a process that is not): where the system's ptrace restriction (Yama's
+  `kernel.yama.ptrace_scope`) is 0 or missing, any program running as you
+  can read the memory of an unlocked instance, and Settings > General
+  says so. Passwords protects the file at rest and from other users, not
+  from malware running in your session.
+- No core file is written by the kernel; a crash collector the system
+  pipes cores to decides for itself (the common one honours the limit).
 - With Unlock with System Password on, locking is weaker: the key stays
   in the process, encrypted under a key kept in the kernel's keyring for
   this process only, and anyone who knows your system password can open
   the locked database in your session. A program that can debug yours
-  (same user) can still read it, as it could read an unlocked database.
+  (same user) can read it at any time while locked, as it could read an
+  unlocked database: what it gets opens the file and its backups. It is
+  forgotten before a sleep that may write memory to disk, and it is
+  unavailable where the system's rules would unlock without asking.
 - Backups are encrypted with the key in use when they were written: after
   changing the password, old backups still open with the old one.
 

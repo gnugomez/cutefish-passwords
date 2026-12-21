@@ -179,13 +179,6 @@ void WindowController::showUnlock()
     m_window.showContent(Content::Unlock);
 }
 
-void WindowController::windowOpened()
-{
-    if (m_services.session.canQuickUnlock() && !m_services.session.isAuthorizing()
-        && m_window.unlockView().isQuickUnlockShown())
-        startQuickUnlock();
-}
-
 void WindowController::startQuickUnlock()
 {
     ui::UnlockView& view = m_window.unlockView();
@@ -219,8 +212,12 @@ void WindowController::quickUnlockFinished(app::QuickUnlockResult result)
         break;
     case app::QuickUnlockResult::Unavailable:
         view.showPasswordForm();
-        view.showNotice(tr("Your system password can’t be asked for now."),
-                        tr("Enter the database’s password instead."));
+        if (m_services.session.quickUnlockAsksNobody())
+            view.showNotice(tr("This system’s rules would unlock without asking for your password."),
+                            tr("Enter the database’s password instead."));
+        else
+            view.showNotice(tr("Your system password can’t be asked for now."),
+                            tr("Enter the database’s password instead."));
         break;
     }
 }

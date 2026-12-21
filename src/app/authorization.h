@@ -27,6 +27,17 @@ enum class Authorization {
     Unavailable,
 };
 
+// What the system's rules say of the unlock when nobody may be asked.
+enum class AuthorizationPolicy {
+    // Someone would have to authenticate: the user is asked.
+    AsksTheUser,
+    // Authorized without anyone being asked, as a rule that answers yes
+    // to members of a group does.
+    AsksNobody,
+    // Refused, or no answer.
+    Unknown,
+};
+
 // Asks the system to authorize this process to unlock the database, which
 // makes the desktop's authentication agent ask the user for their login
 // password, or a fingerprint where the system has a reader.
@@ -45,6 +56,10 @@ public:
     // called.
     virtual void cancel() = 0;
     virtual bool isAsking() const = 0;
+    // Asks the same question without letting anyone be asked, so that no
+    // dialog ever shows; `done` is called once, on the loop, unless the
+    // authorizer goes first. Any number may run, beside authorize().
+    virtual void checkPolicy(std::function<void(AuthorizationPolicy)> done) = 0;
 
     // After isAvailable() changed.
     std::function<void()> availabilityChanged;

@@ -303,8 +303,9 @@ TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnTheNextGestureAfterAWhil
     EXPECT_EQ(session->state(), app::State::Locked);
 }
 
-// With a kept key the system asks in the prompt's place; its cancel is a
-// dismissed prompt, its denial or absence brings the prompt.
+// With a kept key the prompt names the browser and offers Unlock…, which
+// alone asks the system; the system's cancel is a dismissed prompt, its
+// denial or absence brings the password prompt.
 TEST_F(BrowserBridgeTest, WithAKeptKeyTheSystemAsksInThePromptsPlace)
 {
     preferences->setQuickUnlock(true);
@@ -313,12 +314,9 @@ TEST_F(BrowserBridgeTest, WithAKeptKeyTheSystemAsksInThePromptsPlace)
     ASSERT_TRUE(keptKeys->holdsSecret());
     std::optional<Value> reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
-    ASSERT_TRUE(TestDriver::waitFor([this] {
-        peer->pump();
-        return authorizer->isAsking();
-    }));
+    ASSERT_TRUE(systemAsksAfterTheCard());
     EXPECT_TRUE(shell->unlockPrompt().isOpen());
-    EXPECT_EQ(shell->unlockPrompt().prompt(), nullptr);
+    EXPECT_TRUE(shell->unlockPrompt().isAuthorizing());
     ASSERT_TRUE(authorizer->answer(app::Authorization::Authorized));
     ASSERT_TRUE(waitForState(app::State::Unlocked));
     EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
@@ -331,10 +329,7 @@ TEST_F(BrowserBridgeTest, CancellingTheSystemsQuestionIsADismissedPrompt)
     lockFromElsewhere();
     std::optional<Value> reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
-    ASSERT_TRUE(TestDriver::waitFor([this] {
-        peer->pump();
-        return authorizer->isAsking();
-    }));
+    ASSERT_TRUE(systemAsksAfterTheCard());
     ASSERT_TRUE(authorizer->answer(app::Authorization::Cancelled));
     EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
     EXPECT_TRUE(keptKeys->holdsSecret());
@@ -355,10 +350,7 @@ TEST_F(BrowserBridgeTest, CancellingTheSystemsQuestionIsADismissedPrompt)
     // After a while, a denial: the prompt, and the key forgotten.
     reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
-    ASSERT_TRUE(TestDriver::waitFor([this] {
-        peer->pump();
-        return authorizer->isAsking();
-    }));
+    ASSERT_TRUE(systemAsksAfterTheCard());
     EXPECT_EQ(authorizer->asked, 2);
     ASSERT_TRUE(authorizer->answer(app::Authorization::Denied));
     ASSERT_NE(waitForUnlock(), nullptr);
@@ -373,10 +365,7 @@ TEST_F(BrowserBridgeTest, WhenTheSystemCannotAskThePromptComes)
     lockFromElsewhere();
     std::optional<Value> reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
-    ASSERT_TRUE(TestDriver::waitFor([this] {
-        peer->pump();
-        return authorizer->isAsking();
-    }));
+    ASSERT_TRUE(systemAsksAfterTheCard());
     ASSERT_TRUE(authorizer->answer(app::Authorization::Unavailable));
     ASSERT_NE(waitForUnlock(), nullptr);
     EXPECT_TRUE(keptKeys->holdsSecret());

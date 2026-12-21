@@ -24,13 +24,7 @@ protected:
         return !TestDriver::waitFor([this] { return peer->take().has_value(); }, std::chrono::milliseconds(100));
     }
 
-    bool systemAsks()
-    {
-        return TestDriver::waitFor([this] {
-            peer->pump();
-            return authorizer->isAsking();
-        });
-    }
+    bool systemAsks() { return systemAsksAfterTheCard(); }
 
     void testAssociate()
     {
@@ -163,7 +157,7 @@ TEST_F(BrowserVeilTest, WithAKeptKeyOneSystemQuestionServesTheRequest)
     lockFromElsewhere();
     gestureForLogins();
     ASSERT_TRUE(systemAsks());
-    EXPECT_EQ(shell->unlockPrompt().prompt(), nullptr);
+    EXPECT_TRUE(shell->unlockPrompt().isAuthorizing());
     ASSERT_TRUE(authorizer->answer(app::Authorization::Authorized));
     ASSERT_TRUE(waitForState(app::State::Unlocked));
     allowAndExpectAlice();

@@ -68,6 +68,9 @@ struct ShellOptions
     BrowserOptions browser;
     KeyringOptions keyring;
     SyncOptions sync;
+    // Other programs of the user may read the application's memory on this
+    // system (no tracing restriction), which Settings warns of.
+    bool memoryReadableByOthers = false;
     // Ends the process's loop, once the session has written everything.
     std::function<void()> exit;
 };

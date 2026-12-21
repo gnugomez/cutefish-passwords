@@ -8,10 +8,12 @@
 #include "ui/entryeditdata.h"
 #include "ui/entryeditor.h"
 #include "ui/entrylist.h"
+#include "ui/formrows.h"
 #include "ui/generatorview.h"
 #include "ui/sidebar.h"
 #include "ui/sidebaritems.h"
 
+#include "ui/clipboard.h"
 #include "ui/dialog_window.h"
 #include "ui/keys.h"
 #include "ui/scroll_view.h"
@@ -264,6 +266,96 @@ TEST(EditorScenario, OneTimePasswordIsCheckedByTheCaller)
     scenario.editor().setOtpValid(true);
     scenario.driver.layout();
     EXPECT_FALSE(scenario.driver.shows("editor:otpProblem"));
+}
+
+// The custom field row whose name is `key`; empty when none.
+static std::string customRowNamed(EditorScenario& scenario, const std::string& key)
+{
+    for (size_t i = 0;; ++i) {
+        const std::string name = "editor:custom:" + std::to_string(i);
+        if (!scenario.driver.find(name + ":key"))
+            return {};
+        if (scenario.driver.text(name + ":key") == key)
+            return name;
+    }
+}
+
+TEST(EditorScenario, TheCodesSecretAndProtectedFieldsAreMaskedUntilRevealed)
+{
+    EditorScenario scenario;
+    auto* otp = scenario.driver.find<SecretField>("editor:input:otp");
+    ASSERT_NE(otp, nullptr);
+    EXPECT_TRUE(otp->isMasked());
+    EXPECT_TRUE(otp->isSecret());
+    scenario.driver.click("editor:revealOtp");
+    EXPECT_FALSE(otp->isMasked());
+    scenario.driver.click("editor:revealOtp");
+    EXPECT_TRUE(otp->isMasked());
+
+    scenario.scrollToEnd();
+    const std::string answer = customRowNamed(scenario, "Security Answer");
+    ASSERT_FALSE(answer.empty());
+    auto* value = scenario.driver.find<SecretField>(answer + ":value");
+    ASSERT_NE(value, nullptr);
+    EXPECT_TRUE(value->isMasked());
+    EXPECT_TRUE(scenario.driver.shows(answer + ":reveal"));
+    scenario.driver.click(answer + ":reveal");
+    EXPECT_FALSE(value->isMasked());
+
+    // An unprotected field is plain text, with nothing to reveal.
+    const std::string email = customRowNamed(scenario, "Recovery Email");
+    ASSERT_FALSE(email.empty());
+    auto* plain = scenario.driver.find<SecretField>(email + ":value");
+    EXPECT_FALSE(plain->isMasked());
+    EXPECT_FALSE(plain->isSecret());
+    EXPECT_FALSE(scenario.driver.shows(email + ":reveal"));
+    // Protecting it masks it.
+    scenario.driver.click(email + ":protect");
+    EXPECT_TRUE(plain->isMasked());
+}
+
+TEST(EditorScenario, CopyingASecretGoesToTheGuardNotTheClipboard)
+{
+    EditorScenario scenario;
+    std::vector<std::string> copied;
+    auto subscription = scenario.editor().secretCopied.connect([&](std::string text) { copied.push_back(text); });
+    Clipboard::clear();
+    Clipboard::clear(ClipboardMode::Selection);
+
+    // Masked, nothing is copied at all.
+    scenario.driver.focus("editor:input:Password");
+    scenario.driver.typeKey(key::letter('a'), ControlModifier);
+    scenario.driver.typeKey(key::letter('c'), ControlModifier);
+    EXPECT_TRUE(copied.empty());
+
+    scenario.driver.click("editor:reveal");
+    scenario.driver.focus("editor:input:Password");
+    scenario.driver.typeKey(key::letter('a'), ControlModifier);
+    scenario.driver.typeKey(key::letter('c'), ControlModifier);
+    ASSERT_EQ(copied.size(), 1u);
+    EXPECT_EQ(copied[0], scenario.editor().data().password);
+
+    scenario.driver.click("editor:revealOtp");
+    scenario.driver.focus("editor:input:otp");
+    scenario.driver.typeKey(key::letter('a'), ControlModifier);
+    scenario.driver.typeKey(key::letter('x'), ControlModifier);
+    ASSERT_EQ(copied.size(), 2u);
+    EXPECT_EQ(copied[1].substr(0, 10), "otpauth://");
+    // The cut took the text out, as a cut does.
+    EXPECT_TRUE(scenario.editor().data().otp.empty());
+
+    // A mouse selection of a shown secret feeds no primary selection.
+    scenario.driver.click("editor:input:Password");
+    scenario.driver.click("editor:input:Password");
+    EXPECT_FALSE(Clipboard::hasText());
+    EXPECT_FALSE(Clipboard::hasText(ClipboardMode::Selection));
+
+    // Pasting into it still works.
+    Clipboard::setText("pasted-in");
+    scenario.retype("editor:input:Password", "");
+    scenario.driver.typeKey(key::letter('v'), ControlModifier);
+    EXPECT_EQ(scenario.editor().data().password, "pasted-in");
+    Clipboard::clear();
 }
 
 TEST(EditorScenario, RevealShowsThePassword)

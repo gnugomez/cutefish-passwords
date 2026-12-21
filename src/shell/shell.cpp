@@ -47,7 +47,8 @@ struct Shell::MainWindow
         , controller(window, services)
         , browser(window, services)
         , editing(window, services, browser)
-        , settings(window, services, SettingsSources{&integration, options.backupDirectory, &keyring, sync})
+        , settings(window, services, SettingsSources{&integration, options.backupDirectory, &keyring, sync,
+                                                   options.memoryReadableByOthers})
         , importer(window, services, options.trashDirectory)
         , activity(&window.window(), std::move(onActivity))
     {
@@ -193,7 +194,6 @@ void Shell::activate(const std::string& activationToken)
         window.window().onCloseRequested = [this] { closeWindow(); };
         window.window().show();
         offerCopies();
-        m_main->controller.windowOpened();
     }
     m_main->window.window().activate(activationToken);
 }

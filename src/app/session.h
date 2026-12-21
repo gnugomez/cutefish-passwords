@@ -265,7 +265,11 @@ public:
 
     // Auto-lock after this many minutes without noteActivity(); 0 never.
     void setAutoLockMinutes(int minutes);
-    // Lock on the system events' screenLocked and aboutToSleep.
+    // Lock on the system events' screenLocked and aboutToSleep. Whatever
+    // this says, a key kept for quickUnlock() is forgotten before a sleep
+    // that may write memory to disk (SystemEvents::mayHibernate), and on
+    // resume the auto-lock and the kept key's end are checked against the
+    // time that passed asleep.
     void setLockOnSystemEvents(bool enabled);
     // The user did something; restarts the auto-lock period.
     void noteActivity();
@@ -428,11 +432,19 @@ public:
     bool canQuickUnlock() const;
     // Asks the system to authorize the unlock; quickUnlockFinished tells the
     // answer. False, with nothing asked, when canQuickUnlock() is not true,
-    // while asking already, or when the system cannot be asked.
+    // while asking already, or when the system cannot be asked. Whether
+    // the system's rules would ask anyone is checked first, without a
+    // dialog; when they would not, the kept key is forgotten and the answer
+    // is Unavailable.
     bool quickUnlock();
     bool isAuthorizing() const;
     // Withdraws the question; nothing is told and the key stays kept.
     void cancelQuickUnlock();
+    // The system's rules authorize the unlock without asking anyone, as
+    // last checked: when turned on, and before each question. Nothing is
+    // kept then, and what was kept is forgotten, since anyone at the
+    // session and any program of the user could open the database.
+    bool quickUnlockAsksNobody() const;
 
     cutefish::base::Signal<State> stateChanged;
     cutefish::base::Signal<UnlockError> unlockFailed;
@@ -538,6 +550,8 @@ private:
     void setKeyWait(KeyWait wait);
     void devicesChanged();
     void restartIdleTimer();
+    // After the machine slept: what came due meanwhile happens now.
+    void resumed();
     void watchFile();
 
     // At a lock, while the database's key is still there.
@@ -547,8 +561,14 @@ private:
     // The store's secret and the right to keep one, until the next unlock
     // with the password.
     void forgetQuickUnlock();
+    // The store's secret only.
+    void forgetKeptKey();
     bool quickUnlockExpired() const;
+    // Asks the system's rules whether anyone would be asked, and keeps
+    // the answer; `then` follows on the loop.
+    void checkAuthorizationPolicy(std::function<void()> then = {});
     void restartQuickUnlockTimer();
+    void quickUnlockResumed();
     void authorized(Authorization answer);
 
     SessionEnvironment m_environment;
@@ -622,6 +642,9 @@ private:
     std::unique_ptr<Timer> m_saveTimer;
     std::unique_ptr<Timer> m_reloadTimer;
     std::unique_ptr<Timer> m_idleTimer;
+    // When the idle timer locks, on the elapsed clock; nullopt while it
+    // does not run.
+    std::optional<std::chrono::milliseconds> m_idleDeadline;
     std::unique_ptr<Timer> m_deviceTimer;
     std::unique_ptr<Watch> m_watch;
     std::unique_ptr<Watch> m_folderWatch;
@@ -642,10 +665,17 @@ private:
     std::optional<hardware::KeySlot> m_keptHardwareKey;
     // The unlock running uses the kept key.
     bool m_quickUnlocking = false;
+    // See quickUnlockAsksNobody().
+    bool m_asksNobody = false;
+    // quickUnlock() checks the rules before it asks; each attempt counted,
+    // so that a withdrawn one's check is ignored.
+    bool m_checkingBeforeAsking = false;
+    uint64_t m_quickUnlockAttempt = 0;
     std::unique_ptr<Timer> m_quickUnlockTimer;
     std::shared_ptr<char> m_alive = std::make_shared<char>();
     cutefish::base::Subscription m_screenLocked;
     cutefish::base::Subscription m_aboutToSleep;
+    cutefish::base::Subscription m_resumed;
 };
 
 } // namespace passwords::app

@@ -222,3 +222,42 @@ TEST_F(BusAuthorizerTest, NoAnswerInTimeIsUnavailableAndWithdrawn)
     ASSERT_TRUE(runUntil(loop, [this] { return !cancelled.empty(); }));
     EXPECT_EQ(cancelled, std::vector<std::string>{cancellation});
 }
+
+TEST_F(BusAuthorizerTest, ThePolicyCheckLetsNobodyBeAsked)
+{
+    std::unique_ptr<SystemAuthorizer> authorizer = makeAuthorizer();
+    ASSERT_TRUE(service->requestName("org.freedesktop.PolicyKit1"));
+    ASSERT_TRUE(runUntil(loop, [&] { return authorizer->isAvailable(); }));
+
+    const auto check = [&] {
+        std::optional<AuthorizationPolicy> result;
+        authorizer->checkPolicy([&result](AuthorizationPolicy policy) { result = policy; });
+        EXPECT_TRUE(runUntil(loop, [&result] { return result.has_value(); }));
+        return result;
+    };
+    // Authorized with nobody asked: a rule that says yes.
+    answer = Result{true, false, {}};
+    EXPECT_EQ(check(), AuthorizationPolicy::AsksNobody);
+    // No interaction allowed, so no dialog, and the same subject.
+    EXPECT_EQ(flags, 0u);
+    EXPECT_EQ(action, "org.cutefish.passwords.unlock");
+    EXPECT_EQ(std::get<0>(subject), "unix-process");
+    EXPECT_EQ(subjectPid, ::getpid());
+    EXPECT_TRUE(cancellation.empty());
+    // Someone would have to authenticate.
+    answer = Result{false, true, {}};
+    EXPECT_EQ(check(), AuthorizationPolicy::AsksTheUser);
+    // Refused outright.
+    answer = Result{false, false, {}};
+    EXPECT_EQ(check(), AuthorizationPolicy::Unknown);
+    EXPECT_EQ(checks, 3);
+}
+
+TEST_F(BusAuthorizerTest, AFailedPolicyCheckIsUnknown)
+{
+    std::unique_ptr<SystemAuthorizer> authorizer = makeAuthorizer();
+    std::optional<AuthorizationPolicy> result;
+    authorizer->checkPolicy([&result](AuthorizationPolicy policy) { result = policy; });
+    EXPECT_TRUE(runUntil(loop, [&result] { return result.has_value(); }));
+    EXPECT_EQ(result, AuthorizationPolicy::Unknown);
+}

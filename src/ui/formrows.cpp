@@ -8,7 +8,9 @@
 #include "base/i18n.h"
 #include "ui/color_provider.h"
 #include "ui/icon.h"
+#include "ui/keys.h"
 #include "ui/label.h"
+#include "ui/menu.h"
 #include "ui/painter.h"
 #include "ui/row_combo_box.h"
 #include "ui/switch.h"
@@ -42,12 +44,108 @@ static void placeField(TextField* field, double x, double width, double baseline
     field->setGeometry({x, snap(baseline - field->baseline(), scale), std::max(0.0, width), height});
 }
 
-static TextField* addFramelessField(View* parent, std::string text)
+template<typename Field = TextField>
+static Field* addFramelessField(View* parent, std::string text)
 {
-    auto* field = parent->addChild<TextField>(std::move(text));
+    auto* field = parent->addChild<Field>(std::move(text));
     field->setFrameVisible(false);
     field->setTextMargins(0, 0);
     return field;
+}
+
+SecretField::SecretField(std::string text)
+    : TextField(std::move(text))
+{
+}
+
+SecretField::~SecretField() = default;
+
+void SecretField::setSecret(bool secret)
+{
+    m_secret = secret;
+    // The toolkit's copy, cut, paste, menu and primary selection, all of
+    // which would pass the text by the clipboard guard.
+    setClipboardEnabled(!secret);
+    setContextMenuEnabled(!secret);
+}
+
+void SecretField::setMasked(bool masked)
+{
+    setEchoMode(masked ? EchoMode::Password : EchoMode::Normal);
+    setFontFamily(masked ? std::string() : monospaceFamily());
+}
+
+bool SecretField::copySecret()
+{
+    if (isMasked() || !hasSelection())
+        return false;
+    if (onCopy)
+        onCopy(selectedText());
+    return true;
+}
+
+void SecretField::cutSecret()
+{
+    if (isReadOnly() || !copySecret())
+        return;
+    // The toolkit's own deletion of the selection, undoable as a cut is.
+    KeyEvent erase;
+    erase.key = key::BackSpace;
+    TextField::keyPress(erase);
+}
+
+void SecretField::pasteText()
+{
+    // Pasting passes nothing out: the toolkit's own, let through once.
+    setClipboardEnabled(true);
+    paste();
+    setClipboardEnabled(false);
+}
+
+bool SecretField::keyPress(const KeyEvent& event)
+{
+    const bool control = (event.modifiers & ControlModifier) && !(event.modifiers & (AltModifier | SuperModifier));
+    if (m_secret && control) {
+        switch (event.key) {
+        case key::letter('c'):
+            copySecret();
+            return true;
+        case key::letter('x'):
+            cutSecret();
+            return true;
+        case key::letter('v'):
+            pasteText();
+            return true;
+        default:
+            break;
+        }
+    }
+    return TextField::keyPress(event);
+}
+
+void SecretField::pointerPress(const PointerEvent& event)
+{
+    if (m_secret && event.button == MouseButton::Right) {
+        showMenu(event.position);
+        return;
+    }
+    TextField::pointerPress(event);
+}
+
+void SecretField::showMenu(PointF position)
+{
+    // The toolkit's text menu, with Copy and Cut by the guard.
+    const bool selection = hasSelection() && !isMasked();
+    const bool editable = !isReadOnly();
+    m_menu = std::make_unique<Menu>();
+    if (editable)
+        m_menu->setItemEnabled(m_menu->addItem(tr("Cut"), [this] { cutSecret(); }), selection);
+    m_menu->setItemEnabled(m_menu->addItem(tr("Copy"), [this] { copySecret(); }), selection);
+    if (editable)
+        m_menu->addItem(tr("Paste"), [this] { pasteText(); });
+    m_menu->addSeparator();
+    m_menu->setItemEnabled(m_menu->addItem(tr("Select All"), [this] { selectAll(); }), !text().empty());
+    m_menu->popup(window(), mapToWindow(position));
 }
 
 double FormCard::naturalLabelWidth() const
@@ -123,7 +221,7 @@ void FormRow::layout()
 TextFormRow::TextFormRow(std::string label, std::string text)
     : FormRow(std::move(label))
 {
-    m_field = addFramelessField(this, std::move(text));
+    m_field = addFramelessField<SecretField>(this, std::move(text));
 }
 
 GlyphButton* TextFormRow::addTrailing(std::string glyph)
@@ -162,8 +260,10 @@ CustomFieldRow::CustomFieldRow(std::string key, std::string value, bool isProtec
     label()->setVisible(false);
     m_key = addFramelessField(this, std::move(key));
     m_key->setTextColor(ColorId::DisabledText);
-    m_value = addFramelessField(this, std::move(value));
+    m_value = addFramelessField<SecretField>(this, std::move(value));
     m_protect = addChild<GlyphButton>("protect");
+    m_reveal = addChild<GlyphButton>("reveal");
+    m_reveal->onClicked = [this] { setRevealed(!m_revealed); };
     m_remove = addChild<GlyphButton>("remove");
     m_remove->setColor(ColorId::DestructiveAction);
     m_remove->setToolTip(tr("Remove Field"));
@@ -192,6 +292,15 @@ void CustomFieldRow::setProtected(bool isProtected)
     if (isProtected == m_protected)
         return;
     m_protected = isProtected;
+    m_revealed = false;
+    updateProtect();
+}
+
+void CustomFieldRow::setRevealed(bool revealed)
+{
+    if (!m_protected || revealed == m_revealed)
+        return;
+    m_revealed = revealed;
     updateProtect();
 }
 
@@ -200,6 +309,14 @@ void CustomFieldRow::updateProtect()
     m_protect->setGlyph(m_protected ? "protect" : "unprotect");
     m_protect->setColor(m_protected ? ColorRecipe(ColorId::Highlight) : ColorRecipe(ColorId::DisabledText));
     m_protect->setToolTip(m_protected ? tr("Protected") : tr("Not Protected"));
+    m_value->setSecret(m_protected);
+    m_value->setMasked(m_protected && !m_revealed);
+    if (!m_protected)
+        m_value->setFontFamily(std::string());
+    m_reveal->setVisible(m_protected);
+    m_reveal->setGlyph(m_revealed ? "conceal" : "reveal");
+    m_reveal->setToolTip(m_revealed ? tr("Hide") : tr("Show"));
+    requestLayout();
 }
 
 double CustomFieldRow::naturalLabelWidth() const
@@ -214,7 +331,10 @@ void CustomFieldRow::layout()
     const double width = geometry().width;
     m_key->setTextColor(hasProblem() ? ColorRecipe(ColorId::DestructiveAction) : ColorRecipe(ColorId::DisabledText));
     placeField(m_key, metrics::cardHorizontalPadding, columnWidth(), baseline(), scale);
-    const double end = placeTrailing({m_remove, m_protect}, width, geometry().height, scale) - metrics::rowSpacing;
+    std::vector<View*> trailing{m_remove, m_protect};
+    if (m_reveal->isVisible())
+        trailing.push_back(m_reveal);
+    const double end = placeTrailing(trailing, width, geometry().height, scale) - metrics::rowSpacing;
     placeField(m_value, contentStart(), end - contentStart(), baseline(), scale);
 }
 
@@ -361,7 +481,13 @@ double SettingRow::heightForWidth(double width) const
     if (!m_detail || !m_detail->isVisible())
         return metrics::rowHeight;
     const double text = std::ceil(m_label->sizeHint().height) + std::ceil(m_detail->heightForWidth(textWidth(width)));
-    return snapUp(std::max(metrics::twoLineRowHeight, text + 2 * metrics::cardVerticalPadding), scaleOf(this));
+    // The card's column takes whole logical pixels; the rows under this
+    // one stay on the device grid only if the height is on both.
+    const double scale = scaleOf(this);
+    double height = std::ceil(std::max(metrics::twoLineRowHeight, text + 2 * metrics::cardVerticalPadding));
+    for (int step = 0; step < 8 && std::abs(height * scale - std::round(height * scale)) > 1e-6; ++step)
+        height += 1;
+    return height;
 }
 
 void SettingRow::layout()

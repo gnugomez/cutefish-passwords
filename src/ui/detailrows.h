@@ -41,8 +41,9 @@ private:
 };
 
 // A field of the entry: its name at the start and its value at the end. A
-// protected value shows as dots, revealed while the pointer is over the row
-// or once setRevealed() is; a click on the row asks for what it offers.
+// protected value shows as dots until setRevealed(), which the row's menu
+// asks for; the pointer over it reveals nothing. A click on the row asks
+// for what it offers.
 class FieldRow : public CardRow
 {
 public:
@@ -65,7 +66,6 @@ public:
 protected:
     void layout() override;
     void paint(cutefish::ui::Painter& painter) override;
-    void hoverChanged() override;
     void pointerPress(const cutefish::ui::PointerEvent& event) override;
     void pointerRelease(const cutefish::ui::PointerEvent& event) override;
 

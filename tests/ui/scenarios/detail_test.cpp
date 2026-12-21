@@ -145,17 +145,16 @@ TEST(DetailScenario, CodeAndCountdown)
     EXPECT_EQ(copies, 1);
 }
 
-TEST(DetailScenario, HoverRevealsAProtectedValue)
+TEST(DetailScenario, HoverRevealsNothing)
 {
     DetailScenario scenario;
     scenario.hover("detail:field:Password");
-    EXPECT_EQ(scenario.driver.text("detail:value:Password"), "correct-horse-900");
-    EXPECT_FALSE(scenario.detail().isRevealed("Password"));
-    EXPECT_EQ(scenario.driver.text("detail:value:Security Answer"), kMask);
-    scenario.hover("detail:field:Security Answer");
     EXPECT_EQ(scenario.driver.text("detail:value:Password"), kMask);
-    EXPECT_EQ(scenario.driver.text("detail:value:Security Answer"), "the blue bicycle");
+    EXPECT_FALSE(scenario.detail().isRevealed("Password"));
+    scenario.hover("detail:field:Security Answer");
+    EXPECT_EQ(scenario.driver.text("detail:value:Security Answer"), kMask);
     scenario.hover("detail:title");
+    EXPECT_EQ(scenario.driver.text("detail:value:Password"), kMask);
     EXPECT_EQ(scenario.driver.text("detail:value:Security Answer"), kMask);
 }
 

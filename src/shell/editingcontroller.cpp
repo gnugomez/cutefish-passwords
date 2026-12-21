@@ -104,6 +104,10 @@ EditingController::EditingController(ui::PasswordsWindow& window, Services& serv
         [this] { m_browser.deleteFromEditor(m_window.entryEditor().original().uuid); }));
     m_subscriptions.push_back(editor.otpTextChanged.connect(
         [this](std::string text) { m_window.entryEditor().setOtpValid(isValidOtpText(text)); }));
+    m_subscriptions.push_back(editor.secretCopied.connect([this](std::string text) {
+        if (!text.empty())
+            m_services.clipboard.copySecret(std::move(text));
+    }));
 
     ui::GeneratorView& generator = m_window.generator().view();
     m_options = generator.options();

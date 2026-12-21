@@ -474,3 +474,144 @@ TEST_F(QuickUnlockHardwareTest, ADatabaseWithoutAHardwareKeyAsksNone)
     EXPECT_EQ(keys->challenges(), before);
     EXPECT_EQ(session->hardwareKey(), std::nullopt);
 }
+
+TEST_F(QuickUnlockTest, RulesThatAskNobodyMakeItUnavailable)
+{
+    // A rule that answers yes without a question, from the start.
+    system->policy = AuthorizationPolicy::AsksNobody;
+    remake();
+    EXPECT_TRUE(session->quickUnlockAsksNobody());
+    createUnlocked();
+    lockAndWait();
+    EXPECT_EQ(store->kept, 0);
+    EXPECT_FALSE(session->canQuickUnlock());
+    EXPECT_FALSE(session->quickUnlock());
+    EXPECT_EQ(system->asked, 0);
+}
+
+TEST_F(QuickUnlockTest, ItIsCheckedWhenTurnedOnWithoutADialog)
+{
+    session->setQuickUnlock(false, lifetime);
+    const int before = system->policyChecks;
+    session->setQuickUnlock(true, lifetime);
+    EXPECT_EQ(system->policyChecks, before + 1);
+    // Changing only the time checks nothing more.
+    session->setQuickUnlock(true, 1h);
+    EXPECT_EQ(system->policyChecks, before + 1);
+    EXPECT_EQ(system->asked, 0);
+}
+
+TEST_F(QuickUnlockTest, ARuleThatChangedIsCaughtBeforeTheQuestion)
+{
+    createUnlocked();
+    lockAndWait();
+    ASSERT_TRUE(store->holdsSecret());
+    system->policy = AuthorizationPolicy::AsksNobody;
+    const int before = quickChanges;
+    ASSERT_TRUE(session->quickUnlock());
+    // Nobody would have been asked: no question, and the key is gone.
+    EXPECT_EQ(system->asked, 0);
+    EXPECT_FALSE(store->holdsSecret());
+    EXPECT_TRUE(session->quickUnlockAsksNobody());
+    EXPECT_EQ(results, std::vector<QuickUnlockResult>{QuickUnlockResult::Unavailable});
+    EXPECT_EQ(session->state(), State::Locked);
+    EXPECT_GT(quickChanges, before);
+
+    // Back to asking: the next unlock with the password keeps it again.
+    system->policy = AuthorizationPolicy::AsksTheUser;
+    session->setQuickUnlock(false, lifetime);
+    session->setQuickUnlock(true, lifetime);
+    EXPECT_FALSE(session->quickUnlockAsksNobody());
+    ASSERT_TRUE(session->unlock(Credentials(std::string("password"), {})));
+    ASSERT_TRUE(waitForState(State::Unlocked));
+    lockAndWait();
+    EXPECT_TRUE(session->canQuickUnlock());
+}
+
+TEST_F(QuickUnlockTest, TheQuestionWaitsForTheRulesAndAWithdrawalStopsIt)
+{
+    createUnlocked();
+    lockAndWait();
+    system->holdPolicyChecks = true;
+    ASSERT_TRUE(session->quickUnlock());
+    EXPECT_TRUE(session->isAuthorizing());
+    EXPECT_EQ(system->asked, 0);
+    session->cancelQuickUnlock();
+    EXPECT_FALSE(session->isAuthorizing());
+    ASSERT_TRUE(system->answerPolicy());
+    EXPECT_EQ(system->asked, 0);
+    EXPECT_TRUE(results.empty());
+
+    // Answered, the question follows.
+    ASSERT_TRUE(session->quickUnlock());
+    ASSERT_TRUE(system->answerPolicy());
+    EXPECT_EQ(system->asked, 1);
+    EXPECT_TRUE(session->isAuthorizing());
+}
+
+TEST_F(QuickUnlockTest, ASleepThatMayHibernateForgetsTheKey)
+{
+    createUnlocked();
+    lockAndWait();
+    ASSERT_TRUE(store->holdsSecret());
+    systemEvents.mayHibernate = [] { return false; };
+    systemEvents.aboutToSleep.emit();
+    // This system cannot write memory to disk: kept.
+    EXPECT_TRUE(store->holdsSecret());
+    systemEvents.mayHibernate = [] { return true; };
+    systemEvents.aboutToSleep.emit();
+    EXPECT_FALSE(store->holdsSecret());
+    EXPECT_FALSE(session->canQuickUnlock());
+}
+
+TEST_F(QuickUnlockTest, ASleepWhileUnlockedLocksAndForgets)
+{
+    createUnlocked();
+    systemEvents.mayHibernate = [] { return true; };
+    systemEvents.aboutToSleep.emit();
+    EXPECT_EQ(session->state(), State::Locked);
+    EXPECT_FALSE(store->holdsSecret());
+    ASSERT_TRUE(waitUntilIdle());
+}
+
+TEST_F(QuickUnlockTest, ExpiryIsCheckedAgainOnResume)
+{
+    systemEvents.mayHibernate = [] { return false; };
+    lifetime = 1h;
+    session->setQuickUnlock(true, lifetime);
+    createUnlocked();
+    lockAndWait();
+    systemEvents.aboutToSleep.emit();
+    ASSERT_TRUE(store->holdsSecret());
+    // Asleep past the end: the loop's timer has not fired.
+    clock.now += 2h;
+    systemEvents.resumed.emit();
+    EXPECT_FALSE(store->holdsSecret());
+
+    // A sleep that ends before the time leaves the rest of it.
+    ASSERT_TRUE(session->unlock(Credentials(std::string("password"), {})));
+    ASSERT_TRUE(waitForState(State::Unlocked));
+    lockAndWait();
+    clock.now += 20min;
+    systemEvents.resumed.emit();
+    EXPECT_TRUE(store->holdsSecret());
+    EXPECT_TRUE(expiryTimer().isActive());
+    EXPECT_EQ(expiryTimer().interval(), 40min);
+}
+
+TEST_F(QuickUnlockTest, TheAutoLockCountsTimeAsleep)
+{
+    session->setLockOnSystemEvents(false);
+    session->setAutoLockMinutes(5);
+    createUnlocked();
+    systemEvents.aboutToSleep.emit();
+    ASSERT_EQ(session->state(), State::Unlocked);
+    clock.now += 3min;
+    systemEvents.resumed.emit();
+    EXPECT_EQ(session->state(), State::Unlocked);
+    EXPECT_EQ(idleTimer().interval(), 2min);
+    clock.now += 3min;
+    systemEvents.resumed.emit();
+    EXPECT_EQ(session->state(), State::Locked);
+    ASSERT_TRUE(waitUntilIdle());
+}

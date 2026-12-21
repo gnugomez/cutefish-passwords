@@ -5,6 +5,10 @@
 
 #include "app/preferences.h"
 
+#include <sys/stat.h>
+
+#include <fstream>
+
 using namespace passwords::app;
 using namespace passwords::app::test;
 
@@ -240,4 +244,41 @@ TEST(PreferencesTest, TheListKeepsAWidthForEachForm)
     EXPECT_NE(contents(file).find("compactListWidth=560"), std::string::npos);
     preferences.setCompactListWidth(-5);
     EXPECT_EQ(Preferences(file).compactListWidth(), 0);
+}
+
+namespace {
+
+mode_t modeOf(const std::string& path)
+{
+    struct stat status{};
+    return ::stat(path.c_str(), &status) == 0 ? status.st_mode & 07777 : 0;
+}
+
+} // namespace
+
+TEST(PreferencesTest, TheFileIsTheOwnersOnly)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("settings/passwords.conf");
+    const mode_t before = ::umask(022);
+    ASSERT_TRUE(makePreferencesPrivate(file));
+    EXPECT_EQ(modeOf(file), 0600u);
+    {
+        Preferences preferences(file);
+        EXPECT_EQ(preferences.autoLockMinutes(), 5);
+        preferences.setDatabasePath("/home/me/Passwords.kdbx");
+        preferences.setAutoLockMinutes(9);
+    }
+    // Each save replaces the file and keeps its mode.
+    EXPECT_EQ(modeOf(file), 0600u);
+    EXPECT_EQ(Preferences(file).autoLockMinutes(), 9);
+
+    // One written before, under the umask, is tightened.
+    const std::string old = scratch.file("old.conf");
+    std::ofstream(old) << "[Security]\nautoLockMinutes=7\n";
+    ASSERT_EQ(modeOf(old), 0644u);
+    ASSERT_TRUE(makePreferencesPrivate(old));
+    EXPECT_EQ(modeOf(old), 0600u);
+    EXPECT_EQ(Preferences(old).autoLockMinutes(), 7);
+    ::umask(before);
 }

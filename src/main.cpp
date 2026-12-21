@@ -95,8 +95,11 @@ int main(int argc, char** argv)
                      serviceName.c_str());
     }
 
-    app::Preferences preferences(configPath.empty() ? base::paths::cutefishConfig("passwords") : configPath);
+    const std::string preferencesPath = configPath.empty() ? base::paths::cutefishConfig("passwords") : configPath;
+    app::makePreferencesPrivate(preferencesPath);
+    app::Preferences preferences(preferencesPath);
     app::BusSystemEvents systemEvents(bus, base::dbus::Connection::system(&application.loop()));
+    systemEvents.mayHibernate = [] { return app::hibernationPossible("/sys/power/state", "/proc/swaps"); };
     // Another settings file is another instance, with its own backups and
     // its own socket, so that it never answers the user's browsers.
     const std::string instance = shell::instanceSuffix(configPath);
@@ -113,12 +116,14 @@ int main(int argc, char** argv)
     app::Session session(std::move(environment));
     app::ToolkitClipboard clipboard;
     app::ClipboardGuard guard(clipboard, app::loopTimers());
+    auto resumed = systemEvents.resumed.connect([&guard] { guard.resumed(); });
     shell::PortalFileDialogs files;
     shell::DesktopUrlOpener urls;
     shell::Services services{session, preferences, guard, files, urls, app::systemClock(), app::loopTimers()};
 
     shell::ShellOptions options;
     options.restoresSize = true;
+    options.memoryReadableByOthers = hardening::othersMayTrace("/proc/sys/kernel/yama/ptrace_scope");
     options.iconSource = kIcon;
     options.exit = [&application] { application.quit(); };
     options.backupDirectory = backups;

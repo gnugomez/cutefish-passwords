@@ -70,6 +70,7 @@ TEST_F(ShellTest, SettingsAreAppliedAtOnce)
     session->noteActivity();
     EXPECT_EQ(idleTimer().interval(), std::chrono::minutes(15));
 
+    scrollTo(*dialog, "page:general", "preferences:clearClipboard");
     dialog->click("preferences:clearClipboard");
     ASSERT_TRUE(dialog->choosePopupItem("10 seconds"));
     EXPECT_EQ(preferences->clipboardClearSeconds(), 10);

@@ -82,7 +82,7 @@ int main(int argc, char** argv)
         showDatabase(capture.window, database);
         capture.save("browser-none");
 
-        // Hovering the password shows it; a click on a field offers to copy it.
+        // Hovering the password leaves it hidden; a click on a field offers to copy it.
         showDatabase(capture.window, database, fullEntryUuid());
         capture.window.entryDetail().setVerificationCode("492039", 0.6);
         capture.hover("detail:field:Password");

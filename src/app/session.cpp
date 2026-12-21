@@ -61,7 +61,16 @@ Session::Session(SessionEnvironment environment)
                 lock();
         };
         m_screenLocked = events->screenLocked.connect(lockIfWanted);
-        m_aboutToSleep = events->aboutToSleep.connect(lockIfWanted);
+        m_aboutToSleep = events->aboutToSleep.connect([this, events] {
+            if (m_lockOnSystemEvents)
+                lock();
+            // A hibernation image would hold both the sealed key and the
+            // kernel's key that opens it.
+            const bool mayHibernate = !events->mayHibernate || events->mayHibernate();
+            if (mayHibernate && m_environment.keptKeys && m_environment.keptKeys->holdsSecret())
+                forgetQuickUnlock();
+        });
+        m_resumed = events->resumed.connect([this] { resumed(); });
     }
 }
 
@@ -372,14 +381,34 @@ void Session::noteActivity()
 
 void Session::restartIdleTimer()
 {
+    m_idleDeadline.reset();
     if (!m_database) {
         m_idleTimer->stop();
         return;
     }
-    if (m_autoLockMinutes > 0)
+    if (m_autoLockMinutes > 0) {
         m_idleTimer->start(std::chrono::minutes(m_autoLockMinutes));
-    else
+        // The timer stands still while the machine sleeps; the deadline,
+        // on the clock that counts sleep, is checked on resume.
+        m_idleDeadline = m_environment.elapsed() + std::chrono::minutes(m_autoLockMinutes);
+    } else {
         m_idleTimer->stop();
+    }
+}
+
+void Session::resumed()
+{
+    if (m_idleDeadline && m_database) {
+        const std::chrono::milliseconds now = m_environment.elapsed();
+        if (now >= *m_idleDeadline) {
+            lock();
+        } else {
+            const std::optional<std::chrono::milliseconds> deadline = m_idleDeadline;
+            m_idleTimer->start(*deadline - now);
+            m_idleDeadline = deadline;
+        }
+    }
+    quickUnlockResumed();
 }
 
 void Session::watchFile()

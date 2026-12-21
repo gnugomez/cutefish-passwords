@@ -3,10 +3,34 @@
 
 #include "app/preferences.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <charconv>
+#include <filesystem>
+#include <system_error>
 
 namespace passwords::app {
+
+bool makePreferencesPrivate(const std::string& path)
+{
+    const std::filesystem::path file(path);
+    std::error_code error;
+    if (file.has_parent_path())
+        std::filesystem::create_directories(file.parent_path(), error);
+    // Through a link, as the saves are: the file it ends at is the one read.
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return false;
+    struct stat status{};
+    bool ok = ::fstat(fd, &status) == 0;
+    if (ok && (status.st_mode & 077))
+        ok = ::fchmod(fd, status.st_mode & 07700) == 0;
+    ::close(fd);
+    return ok;
+}
 
 static constexpr const char* kDatabasePath = "Database/path";
 static constexpr const char* kAutoLockMinutes = "Security/autoLockMinutes";

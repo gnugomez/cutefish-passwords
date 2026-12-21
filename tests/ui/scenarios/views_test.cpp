@@ -189,6 +189,9 @@ TEST(SettingsScenario, TellsEachChange)
     ASSERT_EQ(seen.size(), 3u);
     EXPECT_EQ(seen.back().lockAfterSeconds, 900);
 
+    // Below the Locking card's long explanations.
+    dialog.scroll("page:general", {.deltaY = 200});
+    dialog.layout();
     dialog.click("preferences:clearClipboard");
     EXPECT_TRUE(dialog.choosePopupItem("Never"));
     ASSERT_EQ(seen.size(), 4u);
@@ -201,6 +204,7 @@ TEST(SettingsScenario, TellsEachChange)
     PreferencesData unlocked = settings.data();
     unlocked.databaseUnlocked = true;
     settings.setData(unlocked);
+    dialog.scroll("page:general", {.deltaY = -200});
     dialog.layout();
     EXPECT_TRUE(dialog.click("preferences:databaseSettings"));
     EXPECT_EQ(databaseSettings, 1);
