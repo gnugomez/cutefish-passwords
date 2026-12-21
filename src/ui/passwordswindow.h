@@ -86,8 +86,9 @@ public:
     void setSearchPlaceholder(std::string text);
     const std::string& searchPlaceholder() const { return m_searchPlaceholder; }
 
-    // The order the Sort By menus show as chosen, without telling
-    // sortOrderChanged.
+    // The order the Sort By menus and the table's header show as chosen,
+    // without telling sortOrderChanged. A click on a column's title in the
+    // table chooses as the menu does.
     void setSortOrder(SortOrder order);
     SortOrder sortOrder() const { return m_sortOrder; }
     // Under the header's sort button.
@@ -141,6 +142,7 @@ private:
     std::unique_ptr<GeneratorPopup> m_generator;
     cutefish::base::Subscription m_generatorUse;
     cutefish::base::Subscription m_generateRequested;
+    cutefish::base::Subscription m_sortRequested;
     std::unique_ptr<cutefish::ui::Menu> m_mainMenu;
     std::unique_ptr<cutefish::ui::Menu> m_headerMenu;
     std::unique_ptr<cutefish::ui::Menu> m_sortMenu;

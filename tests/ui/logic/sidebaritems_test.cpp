@@ -52,18 +52,20 @@ TEST(SidebarItems, ItemIdsRoundTrip)
     EXPECT_FALSE(tagOfItemId(std::string(sidebar_ids::AllItems)));
 }
 
-TEST(SidebarItems, EmptyDatabaseHasTheCategoriesOnly)
+// The Groups heading stays, for its New Group button.
+TEST(SidebarItems, EmptyDatabaseHasTheCategoriesAndTheGroupsHeading)
 {
     model::Database database;
     database.meta.recycleBinEnabled = false;
     const std::vector<SidebarItem> items = buildSidebarItems(database);
-    EXPECT_EQ(ids(items), (std::vector<std::string>{"all", "otp", "security"}));
+    EXPECT_EQ(ids(items), (std::vector<std::string>{"all", "otp", "security", "section:groups"}));
     EXPECT_EQ(items[0].kind, Kind::AllItems);
     EXPECT_EQ(items[1].kind, Kind::OneTimeCodes);
     EXPECT_EQ(items[2].kind, Kind::Security);
-    for (const SidebarItem& item : items) {
-        EXPECT_TRUE(isCategory(item.kind));
-        EXPECT_EQ(item.count, size_t(0));
+    EXPECT_EQ(items[3].kind, Kind::Section);
+    for (size_t i = 0; i < 3; ++i) {
+        EXPECT_TRUE(isCategory(items[i].kind));
+        EXPECT_EQ(items[i].count, size_t(0));
     }
     // No recommendation: the all-clear glyph.
     EXPECT_EQ(items[2].icon, "security-clear");
@@ -73,10 +75,12 @@ TEST(SidebarItems, RecentlyDeletedFollowsTheRecycleBin)
 {
     model::Database database;
     database.meta.recycleBinEnabled = true;
-    EXPECT_EQ(ids(buildSidebarItems(database)), (std::vector<std::string>{"all", "otp", "security", "deleted"}));
+    EXPECT_EQ(ids(buildSidebarItems(database)),
+              (std::vector<std::string>{"all", "otp", "security", "deleted", "section:groups"}));
     database.meta.recycleBinEnabled = false;
     database.meta.recycleBinUuid = uuidOf(5);
-    EXPECT_EQ(ids(buildSidebarItems(database)).back(), "deleted");
+    const std::vector<std::string> kept = ids(buildSidebarItems(database));
+    EXPECT_EQ(kept[kept.size() - 2], "deleted");
 }
 
 TEST(SidebarItems, PasskeysShowOnlyWhileCounted)
@@ -87,7 +91,7 @@ TEST(SidebarItems, PasskeysShowOnlyWhileCounted)
     counts.passkeys = 3;
     const std::vector<SidebarItem> items = buildSidebarItems(database, counts);
     // The tiles in the order they read, two to a row.
-    EXPECT_EQ(ids(items), (std::vector<std::string>{"all", "passkeys", "otp", "security", "deleted"}));
+    EXPECT_EQ(ids(items), (std::vector<std::string>{"all", "passkeys", "otp", "security", "deleted", "section:groups"}));
     EXPECT_EQ(items[1].kind, Kind::Passkeys);
     EXPECT_EQ(items[1].count, size_t(3));
     EXPECT_EQ(items[1].icon, "passkey");
@@ -244,12 +248,13 @@ TEST(SidebarItems, TagsSortIgnoringCaseAndAppearOnce)
     EXPECT_EQ(tags, (std::vector<std::string>{"Alpha", "beta", "gamma"}));
 }
 
-TEST(SidebarItems, NoSectionWithoutChildren)
+TEST(SidebarItems, OnlyTheGroupsSectionShowsWithoutChildren)
 {
     model::Database database;
     database.meta.recycleBinEnabled = false;
     database.root.entries.push_back(makeEntry(1, "A"));
     const std::vector<std::string> all = ids(buildSidebarItems(database));
-    EXPECT_EQ(std::count(all.begin(), all.end(), std::string(sidebar_ids::GroupsSection)), 0);
+    EXPECT_EQ(std::count(all.begin(), all.end(), std::string(sidebar_ids::GroupsSection)), 1);
+    EXPECT_EQ(all.back(), std::string(sidebar_ids::GroupsSection));
     EXPECT_EQ(std::count(all.begin(), all.end(), std::string(sidebar_ids::TagsSection)), 0);
 }

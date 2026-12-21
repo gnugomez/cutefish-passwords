@@ -67,15 +67,19 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
         refreshRows();
     }));
     m_window.setSortOrder(m_sort);
-    m_window.entryList().setCompact(m_services.preferences.compactList());
+    m_window.browserView().setCompactList(m_services.preferences.compactList());
     m_subscriptions.push_back(m_services.preferences.changed.connect(
-        [this] { m_window.entryList().setCompact(m_services.preferences.compactList()); }));
+        [this] { m_window.browserView().setCompactList(m_services.preferences.compactList()); }));
     m_subscriptions.push_back(m_window.sidebar().selectionChanged.connect([this](std::string id) {
         m_services.preferences.setLastSidebarItem(id);
         refreshRows();
     }));
     m_subscriptions.push_back(m_window.sidebar().contextMenuRequested.connect(
         [this](std::string id, PointF position) { sidebarMenu(id, position); }));
+    m_subscriptions.push_back(m_window.sidebar().newGroupRequested.connect([this] {
+        if (m_services.session.state() == app::State::Unlocked)
+            newGroup(m_services.session.database().root.uuid);
+    }));
 
     ui::EntryList& list = m_window.entryList();
     m_subscriptions.push_back(list.selectionChanged.connect([this](model::Uuid) { showSelected(); }));
@@ -111,10 +115,12 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
 
     m_subscriptions.push_back(m_window.browserView().columnsResized.connect([this] { saveColumnWidths(); }));
     const std::vector<int> widths = m_services.preferences.columnWidths();
-    if (widths.size() == 2) {
+    if (!widths.empty())
         m_window.browserView().setSidebarWidth(widths[0]);
-        m_window.browserView().setListWidth(widths[1]);
-    }
+    if (const int width = m_services.preferences.listWidth(); width > 0)
+        m_window.browserView().setListWidth(width);
+    if (const int width = m_services.preferences.compactListWidth(); width > 0)
+        m_window.browserView().setCompactListWidth(width);
 
     stateChanged(session.state());
 }
@@ -596,7 +602,7 @@ void BrowserController::sidebarMenu(const std::string& id, PointF position)
         const std::optional<vault::SearchOptions> options = searchOptions();
         const bool isEmpty = !options || m_services.session.search({}, *options).empty();
         m_menu = ui::recentlyDeletedContextMenu(isEmpty, [this] { emptyRecentlyDeleted(); });
-    } else if (id == ids::AllItems || id == ids::GroupsSection) {
+    } else if (id.empty() || id == ids::AllItems || id == ids::GroupsSection) {
         ui::GroupMenuOptions options;
         options.canRename = false;
         options.canDelete = false;
@@ -657,7 +663,12 @@ void BrowserController::deleteGroup(const model::Uuid& uuid)
 void BrowserController::saveColumnWidths()
 {
     const ui::BrowserView& browser = m_window.browserView();
-    m_services.preferences.setColumnWidths({int(browser.sidebarWidth()), int(browser.listWidth())});
+    m_services.preferences.setColumnWidths({int(browser.sidebarWidth())});
+    // Only the form shown can have been dragged.
+    if (m_window.entryList().isCompact())
+        m_services.preferences.setCompactListWidth(int(browser.compactListWidth()));
+    else
+        m_services.preferences.setListWidth(int(browser.listWidth()));
 }
 
 void BrowserController::showEntry(const model::Uuid& uuid)

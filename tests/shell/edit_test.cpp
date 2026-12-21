@@ -16,6 +16,7 @@
 
 #include "ui/keys.h"
 #include "ui/menu.h"
+#include "ui/test_input.h"
 #include "ui/window.h"
 
 using namespace passwords;
@@ -327,6 +328,74 @@ TEST_F(EditTest, GroupsAreMadeRenamedAndDeleted)
     const std::optional<model::Database> onDisk = readBack();
     ASSERT_TRUE(onDisk);
     EXPECT_TRUE(vault::isInRecycleBin(*onDisk, entryTitled(*onDisk, "Mail")->uuid));
+}
+
+TEST_F(EditTest, TheGroupsHeadingsButtonMakesATopLevelGroup)
+{
+    startUnlocked();
+    const size_t before = session->database().root.groups.size();
+    ASSERT_TRUE(driver().shows("sidebar:newGroup"));
+    EXPECT_EQ(driver().find<cutefish::ui::View>("sidebar:newGroup")->toolTip(), "New Group");
+    ASSERT_TRUE(driver().click("sidebar:newGroup"));
+    {
+        std::unique_ptr<cutefish::ui::TestDriver> dialog = dialogDriver();
+        ASSERT_NE(dialog, nullptr);
+        dialog->focus("group:name");
+        dialog->typeText("Travel");
+        dialog->click("group:accept");
+    }
+    cutefish::ui::TestDriver::waitFor([this] { return driver().dialog() == nullptr; });
+    const std::vector<model::Group>& groups = session->database().root.groups;
+    ASSERT_EQ(groups.size(), before + 1);
+    const auto travel = std::find_if(groups.begin(), groups.end(), [](const model::Group& group) {
+        return group.name == "Travel";
+    });
+    ASSERT_NE(travel, groups.end());
+    // At the top level, and selected, as a group made inside another is.
+    EXPECT_EQ(window().sidebar().current(), ui::groupItemId(travel->uuid));
+    EXPECT_EQ(preferences->lastSidebarItem(), ui::groupItemId(travel->uuid));
+    driver().layout();
+    EXPECT_TRUE(driver().shows("sidebar:" + ui::groupItemId(travel->uuid)));
+}
+
+TEST_F(EditTest, TheSidebarsEmptySpaceOffersNewGroup)
+{
+    // No groups at all: the heading and its button are there all the same.
+    writeDatabase(databasePath, {{"", {{"Forum", "sam", "1234", "forum.example.org", {}, {}}}}});
+    preferences->setDatabasePath(databasePath);
+    start();
+    unlockWith(kPassword);
+    const size_t before = session->database().root.groups.size();
+    driver().layout();
+    EXPECT_TRUE(driver().shows("sidebar:section:groups"));
+    EXPECT_TRUE(driver().shows("sidebar:newGroup"));
+
+    // A right press below the lines.
+    const cutefish::ui::RectF sidebar = driver().frame("sidebar");
+    cutefish::ui::TestInput::click(window().window(), {sidebar.x + sidebar.width / 2, sidebar.bottom() - 20},
+                                   cutefish::ui::MouseButton::Right);
+    ASSERT_TRUE(driver().choosePopupItem("New Group…"));
+    {
+        std::unique_ptr<cutefish::ui::TestDriver> dialog = dialogDriver();
+        ASSERT_NE(dialog, nullptr);
+        dialog->focus("group:name");
+        dialog->typeText("Projects");
+        dialog->typeKey(key::Return);
+    }
+    cutefish::ui::TestDriver::waitFor([this] { return driver().dialog() == nullptr; });
+    const std::vector<model::Group>& groups = session->database().root.groups;
+    ASSERT_EQ(groups.size(), before + 1);
+    EXPECT_EQ(groups.back().name, "Projects");
+    EXPECT_EQ(window().sidebar().current(), ui::groupItemId(groups.back().uuid));
+
+    // The heading's own menu offers it too.
+    window().sidebar().contextMenuRequested.emit(std::string(ui::sidebar_ids::GroupsSection), {40, 200});
+    EXPECT_TRUE(driver().choosePopupItem("New Group…"));
+    std::unique_ptr<cutefish::ui::TestDriver> dialog = dialogDriver();
+    ASSERT_NE(dialog, nullptr);
+    dialog->typeKey(key::Escape);
+    cutefish::ui::TestDriver::waitFor([this] { return driver().dialog() == nullptr; });
+    EXPECT_EQ(session->database().root.groups.size(), before + 1);
 }
 
 TEST(EditingLogic, OneTimePasswordText)

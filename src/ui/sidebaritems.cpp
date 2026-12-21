@@ -206,12 +206,9 @@ std::vector<SidebarItem> buildSidebarItems(const model::Database& database, cons
                          "recently-deleted", 0, bin ? countEntries(*bin) : 0});
     }
 
-    std::vector<SidebarItem> groups;
-    addGroups(database, database.root, 0, groups);
-    if (!groups.empty()) {
-        items.push_back({std::string(sidebar_ids::GroupsSection), Kind::Section, "Groups", {}, 0, std::nullopt});
-        items.insert(items.end(), groups.begin(), groups.end());
-    }
+    // The Groups heading shows without groups too: its button makes the first.
+    items.push_back({std::string(sidebar_ids::GroupsSection), Kind::Section, "Groups", {}, 0, std::nullopt});
+    addGroups(database, database.root, 0, items);
 
     std::vector<std::pair<std::string, size_t>> tags(census.tags.begin(), census.tags.end());
     std::sort(tags.begin(), tags.end(), [](const auto& a, const auto& b) { return lessIgnoringCase(a.first, b.first); });

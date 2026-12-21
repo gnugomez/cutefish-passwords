@@ -110,3 +110,72 @@ TEST(EntryRows, SortOrders)
     EXPECT_EQ(sorted(Key::DateEdited, false), (Titles{"Delta", "Bravo", "Charlie", "Alpha"}));
     EXPECT_EQ(sorted(Key::DateEdited, true), (Titles{"Alpha", "Charlie", "Bravo", "Delta"}));
 }
+
+TEST(EntryRows, UserNameSortsByTheTablesColumn)
+{
+    EntryRow alpha = sortable(1, "Alpha", "", 0, 0);
+    alpha.userName = "zoe";
+    EntryRow bravo = sortable(2, "Bravo", "", 0, 0);
+    EntryRow charlie = sortable(3, "Charlie", "", 0, 0);
+    charlie.userName = "Adam";
+    EntryRow delta = sortable(4, "Delta", "", 0, 0);
+    delta.userName = "bea";
+    const std::vector<EntryRow> rows = {alpha, bravo, charlie, delta};
+    const auto sorted = [&rows](bool ascending) {
+        std::vector<EntryRow> copy = rows;
+        sortRows(copy, {SortOrder::Key::UserName, ascending});
+        return titles(copy);
+    };
+    using Titles = std::vector<std::string>;
+    // Without a user name last, either way; case does not matter.
+    EXPECT_EQ(sorted(true), (Titles{"Charlie", "Delta", "Alpha", "Bravo"}));
+    EXPECT_EQ(sorted(false), (Titles{"Alpha", "Delta", "Charlie", "Bravo"}));
+
+    // A recommendation is what the column shows, so what it sorts by.
+    EntryRow warned = alpha;
+    warned.subtitle = "Weak password";
+    warned.subtitleIsWarning = true;
+    EXPECT_EQ(userNameCell(warned), "Weak password");
+    EXPECT_EQ(userNameCell(alpha), "zoe");
+
+    EXPECT_EQ(entryRowFor(makeEntry(5, "Mail", " sam ", "https://mail.example.org")).userName, "sam");
+    EXPECT_EQ(entryRowFor(makeEntry(6, "Recipes", {}, "https://recipes.example.com")).userName, "");
+    EXPECT_EQ(sortOrderPreference({SortOrder::Key::UserName, false}), "username-descending");
+    EXPECT_EQ(sortOrderFromPreference("username-ascending"), (SortOrder{SortOrder::Key::UserName, true}));
+}
+
+TEST(EntryRows, TableColumnsShowAsTheWidthAllows)
+{
+    using Column = TableColumns::Column;
+    const double title = TableColumns::titleMinimum;
+    const double userName = TableColumns::userNameWidth;
+    const double website = TableColumns::websiteWidth;
+    const double modified = TableColumns::modifiedWidth;
+    const auto shown = [](double width) {
+        const TableColumns columns = tableColumns(width);
+        return std::vector<bool>(columns.shown, columns.shown + TableColumns::count);
+    };
+    using Shown = std::vector<bool>;
+    EXPECT_EQ(shown(60), (Shown{true, false, false, false}));
+    EXPECT_EQ(shown(title + userName - 1), (Shown{true, false, false, false}));
+    EXPECT_EQ(shown(title + userName), (Shown{true, true, false, false}));
+    EXPECT_EQ(shown(title + userName + website - 1), (Shown{true, true, false, false}));
+    EXPECT_EQ(shown(title + userName + website), (Shown{true, true, true, false}));
+    EXPECT_EQ(shown(title + userName + website + modified), (Shown{true, true, true, true}));
+
+    // Title takes the rest; the others follow it without gaps.
+    const TableColumns wide = tableColumns(700);
+    EXPECT_DOUBLE_EQ(wide.x[Column::Title], 0);
+    EXPECT_DOUBLE_EQ(wide.width[Column::Title], 700 - userName - website - modified);
+    EXPECT_DOUBLE_EQ(wide.x[Column::UserName], wide.width[Column::Title]);
+    EXPECT_DOUBLE_EQ(wide.x[Column::Website], wide.x[Column::UserName] + userName);
+    EXPECT_DOUBLE_EQ(wide.x[Column::Modified], wide.x[Column::Website] + website);
+    EXPECT_DOUBLE_EQ(wide.x[Column::Modified] + wide.width[Column::Modified], 700);
+    // Alone, Title takes everything.
+    EXPECT_DOUBLE_EQ(tableColumns(60).width[Column::Title], 60);
+
+    EXPECT_TRUE(startsAscending(SortOrder::Key::Title));
+    EXPECT_TRUE(startsAscending(SortOrder::Key::UserName));
+    EXPECT_TRUE(startsAscending(SortOrder::Key::Website));
+    EXPECT_FALSE(startsAscending(SortOrder::Key::DateEdited));
+}

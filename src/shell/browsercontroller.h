@@ -42,7 +42,8 @@ struct Services;
 // category, its count and the details' recommendation. A change to the database refreshes them all, keeping the
 // selections where they still exist. Copying, opening the website, saving
 // attachments, the context menus, the recycle bin and the groups'
-// operations start here. Locking empties every view, so no secret stays in
+// operations start here: a group at the top level from the Groups heading's
+// button, or the menu of All, of the heading or of the sidebar's empty space. Locking empties every view, so no secret stays in
 // a hidden one.
 //
 // The one-time code shown is updated once a second by a timer that runs

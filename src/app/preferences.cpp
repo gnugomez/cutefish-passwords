@@ -18,6 +18,10 @@ static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
 static constexpr const char* kCompactList = "Appearance/compactList";
+static constexpr const char* kListWidth = "Appearance/listWidth";
+static constexpr const char* kCompactListWidth = "Appearance/compactListWidth";
+// Wider than any screen; a larger number in the file is taken as this.
+static constexpr int kMaxListWidth = 10000;
 static constexpr const char* kSettingsSection = "Interface/settingsSection";
 static constexpr const char* kDatabaseSettingsSection = "Interface/databaseSettingsSection";
 static constexpr const char* kBrowserIntegration = "Browser/enabled";
@@ -257,6 +261,32 @@ bool Preferences::compactList() const
 void Preferences::setCompactList(bool compact)
 {
     storeBool(kCompactList, compact);
+}
+
+int Preferences::listWidth() const
+{
+    if (!m_settings.contains(kListWidth)) {
+        // Before it had a key of its own, the list's width followed the
+        // sidebar's in the column widths.
+        const std::vector<int> widths = columnWidths();
+        return widths.size() == 2 ? widths[1] : 0;
+    }
+    return int(std::clamp<int64_t>(m_settings.intValue(kListWidth, 0), 0, kMaxListWidth));
+}
+
+void Preferences::setListWidth(int width)
+{
+    storeInt(kListWidth, std::clamp(width, 0, kMaxListWidth));
+}
+
+int Preferences::compactListWidth() const
+{
+    return int(std::clamp<int64_t>(m_settings.intValue(kCompactListWidth, 0), 0, kMaxListWidth));
+}
+
+void Preferences::setCompactListWidth(int width)
+{
+    storeInt(kCompactListWidth, std::clamp(width, 0, kMaxListWidth));
 }
 
 bool Preferences::browserIntegration() const

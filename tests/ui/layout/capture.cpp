@@ -124,5 +124,6 @@ int main(int argc, char** argv)
     }
     captureEditor(directory, scale, dark, database);
     captureViews(directory, scale, dark, database);
+    captureTable(directory, scale, dark, database);
     return 0;
 }

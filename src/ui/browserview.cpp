@@ -14,6 +14,7 @@
 #include "ui/window.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace cutefish::ui;
 
@@ -28,6 +29,30 @@ static bool isInside(const View* view, const View* ancestor)
     return false;
 }
 
+// The list's edge, whose double click puts back the default width of the
+// list's form, normal or compact, rather than one fixed width.
+class BrowserView::ListDivider : public SidebarDivider
+{
+public:
+    ListDivider()
+        : SidebarDivider(0, kListWidthLimit, metrics::listWidth)
+    {
+    }
+
+    std::function<void()> onReset;
+
+protected:
+    void pointerPress(const PointerEvent& event) override
+    {
+        if (event.button == MouseButton::Left && event.clickCount == 2) {
+            if (onReset)
+                onReset();
+            return;
+        }
+        SidebarDivider::pointerPress(event);
+    }
+};
+
 // The hairline between the list and the entry, above the list's header
 // backdrop.
 class BrowserView::ColumnEdge : public View
@@ -39,6 +64,7 @@ protected:
 BrowserView::BrowserView()
     : m_sidebarWidth(metrics::sidebarWidth)
     , m_listWidth(metrics::listWidth)
+    , m_compactListWidth(metrics::compactListWidth)
 {
     setName("browser");
     m_sidebar = addChild<Sidebar>();
@@ -50,7 +76,7 @@ BrowserView::BrowserView()
     m_sidebarDivider = addChild<SidebarDivider>(metrics::sidebarMinimumWidth, metrics::sidebarMaximumWidth,
                                                 metrics::sidebarWidth);
     m_sidebarDivider->setName("browser:sidebarDivider");
-    m_listDivider = addChild<SidebarDivider>(metrics::listMinimumWidth, metrics::listMaximumWidth, metrics::listWidth);
+    m_listDivider = addChild<ListDivider>();
     m_listDivider->setName("browser:listDivider");
 
     m_sidebarDivider->onResized = [this](double width) { setSidebarWidth(width); };
@@ -83,9 +109,15 @@ BrowserView::BrowserView()
     };
     m_editor->onCanSaveChanged = m_detail->onEntryChanged;
 
-    m_listDivider->onResized = [this](double width) { setListWidth(width); };
+    // Dragged, the list takes no more than leaves the entry its room, so
+    // the width kept is the width seen.
+    m_listDivider->onResized = [this](double width) { setCurrentListWidth(std::min(width, maximumListWidth())); };
     m_listDivider->onFinished = [this](double width) {
-        setListWidth(width);
+        setCurrentListWidth(std::min(width, maximumListWidth()));
+        columnsResized.emit();
+    };
+    m_listDivider->onReset = [this] {
+        setCurrentListWidth(m_list->isCompact() ? metrics::compactListWidth : metrics::listWidth);
         columnsResized.emit();
     };
 }
@@ -133,13 +165,52 @@ void BrowserView::setSidebarWidth(double width)
 
 void BrowserView::setListWidth(double width)
 {
-    width = std::clamp(width, metrics::listMinimumWidth, metrics::listMaximumWidth);
-    if (width == m_listWidth)
+    setWidth(m_listWidth, std::clamp(std::round(width), metrics::listMinimumWidth, kListWidthLimit));
+}
+
+void BrowserView::setCompactListWidth(double width)
+{
+    setWidth(m_compactListWidth, std::clamp(std::round(width), metrics::compactListMinimumWidth, kListWidthLimit));
+}
+
+void BrowserView::setCurrentListWidth(double width)
+{
+    if (m_list->isCompact())
+        setCompactListWidth(width);
+    else
+        setListWidth(width);
+}
+
+void BrowserView::setWidth(double& field, double width)
+{
+    if (width == field)
         return;
-    m_listWidth = width;
+    field = width;
     requestLayout();
     if (onColumnsMoved)
         onColumnsMoved();
+}
+
+void BrowserView::setCompactList(bool compact)
+{
+    if (compact == m_list->isCompact())
+        return;
+    m_list->setCompact(compact);
+    requestLayout();
+    if (onColumnsMoved)
+        onColumnsMoved();
+}
+
+double BrowserView::minimumListWidth() const
+{
+    return m_list->isCompact() ? metrics::compactListMinimumWidth : metrics::listMinimumWidth;
+}
+
+double BrowserView::maximumListWidth() const
+{
+    if (geometry().width <= 0)
+        return kListWidthLimit;
+    return std::max(minimumListWidth(), geometry().width - sidebarEdge() - metrics::detailMinimumWidth);
 }
 
 double BrowserView::sidebarEdge() const
@@ -150,9 +221,8 @@ double BrowserView::sidebarEdge() const
 double BrowserView::listEdge() const
 {
     const double scale = scaleOf(this);
-    const double sidebar = sidebarEdge();
-    const double room = std::max(0.0, geometry().width - sidebar - metrics::detailMinimumWidth);
-    return sidebar + snap(std::min(m_listWidth, std::max(metrics::listMinimumWidth, room)), scale);
+    const double width = m_list->isCompact() ? m_compactListWidth : m_listWidth;
+    return sidebarEdge() + snap(std::min(width, maximumListWidth()), scale);
 }
 
 void BrowserView::layout()

@@ -4,6 +4,7 @@
 #include "ui/sidebar.h"
 
 #include "ui/style.h"
+#include "ui/widgets.h"
 
 #include "base/event_loop.h"
 #include "base/i18n.h"
@@ -98,34 +99,68 @@ static Color sidebarTextColor(const View* view)
     return {tint(grey.r, text.r), tint(grey.g, text.g), tint(grey.b, text.b), grey.a};
 }
 
-// "Groups", "Tags".
+// The Groups heading's New Group button: its glyph and the box around it.
+static constexpr double kAddGlyph = 12;
+static constexpr double kAddBox = 20;
+
+// "Groups", "Tags"; Groups with a quiet New Group button at its end. A right
+// press asks for the heading's menu.
 class SidebarHeading : public View
 {
 public:
-    SidebarHeading(const SidebarItem& item, bool first)
+    SidebarHeading(Sidebar& sidebar, const SidebarItem& item, bool first)
         : first(first)
+        , m_sidebar(sidebar)
+        , m_id(item.id)
     {
         setName("sidebar:" + item.id);
         m_label = addChild<Label>(shownTitle(item));
         m_label->setFontSize(metrics::sidebarFontSize);
         m_label->setColor(ColorId::DisabledText);
+        if (item.id == sidebar_ids::GroupsSection) {
+            m_add = addChild<GlyphButton>("add", kAddGlyph);
+            m_add->setName("sidebar:newGroup");
+            m_add->setColor(ColorId::DisabledText);
+            m_add->setToolTip(tr("New Group"));
+            m_add->onClicked = [this] { m_sidebar.newGroupRequested.emit(); };
+        }
     }
 
     double height() const { return metrics::headingHeight + (first ? 0 : metrics::headingSpace); }
 
     const bool first;
 
+    bool acceptsPointer() const override { return true; }
+
 protected:
     void layout() override
     {
+        const double scale = scaleOf(this);
         const double height = m_label->sizeHint().height;
-        const double top = geometry().height - metrics::headingHeight
-                           + std::round((metrics::headingHeight - height) / 2);
-        m_label->setGeometry({8, top, std::max(0.0, geometry().width - 16), height});
+        const double lineTop = geometry().height - metrics::headingHeight;
+        const double top = lineTop + std::round((metrics::headingHeight - height) / 2);
+        double end = geometry().width - 8;
+        if (m_add) {
+            // The glyph's end on the lines' counts.
+            const double inset = (kAddBox - kAddGlyph) / 2;
+            m_add->setGeometry({snap(end + inset - kAddBox, scale),
+                                snap(lineTop + (metrics::headingHeight - kAddBox) / 2, scale), kAddBox, kAddBox});
+            end -= kAddBox;
+        }
+        m_label->setGeometry({8, top, std::max(0.0, end - 8), height});
+    }
+
+    void pointerPress(const PointerEvent& event) override
+    {
+        if (event.button == MouseButton::Right)
+            m_sidebar.contextMenuRequested.emit(m_id, mapToWindow(event.position));
     }
 
 private:
+    Sidebar& m_sidebar;
+    const std::string m_id;
     Label* m_label;
+    GlyphButton* m_add = nullptr;
 };
 
 // A selectable place, a tile or a line.
@@ -334,9 +369,17 @@ private:
 };
 
 // The tiles two to a row, then the headings and lines, one under another.
+// A right press between them asks for the sidebar's own menu.
 class SidebarList : public View
 {
 public:
+    explicit SidebarList(Sidebar& sidebar)
+        : m_sidebar(sidebar)
+    {
+    }
+
+    bool acceptsPointer() const override { return true; }
+
     double heightForWidth(double) const override
     {
         double height = metrics::sidebarPadding / 2;
@@ -393,7 +436,15 @@ protected:
         }
     }
 
+    void pointerPress(const PointerEvent& event) override
+    {
+        if (event.button == MouseButton::Right)
+            m_sidebar.contextMenuRequested.emit(std::string(), mapToWindow(event.position));
+    }
+
 private:
+    Sidebar& m_sidebar;
+
     static double heightOf(const View* child)
     {
         if (auto* heading = dynamic_cast<const SidebarHeading*>(child))
@@ -407,7 +458,7 @@ Sidebar::Sidebar()
     setName("sidebar");
     m_scroll = addChild<ScrollView>();
     m_scroll->setName("sidebar:scroll");
-    m_list = m_scroll->setContent<SidebarList>();
+    m_list = m_scroll->setContent<SidebarList>(*this);
 }
 
 Sidebar::~Sidebar() = default;
@@ -430,7 +481,7 @@ void Sidebar::setItems(std::vector<SidebarItem> items)
     for (const SidebarItem& item : m_items) {
         if (item.kind == SidebarItem::Kind::Section) {
             // Under the tiles, a heading keeps a line's gap above it.
-            m_list->addChild<SidebarHeading>(item, firstHeading);
+            m_list->addChild<SidebarHeading>(*this, item, firstHeading);
             firstHeading = false;
             continue;
         }
@@ -509,6 +560,12 @@ bool Sidebar::keyPress(const KeyEvent& event)
     default:
         return false;
     }
+}
+
+void Sidebar::pointerPress(const PointerEvent& event)
+{
+    if (event.button == MouseButton::Right)
+        contextMenuRequested.emit(std::string(), mapToWindow(event.position));
 }
 
 void Sidebar::layout()

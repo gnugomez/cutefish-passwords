@@ -87,8 +87,8 @@ struct SidebarCounts
 // recycle bin. Then the groups below the root as a tree, depth first in file
 // order, without the recycle bin and what it holds, then the entries' tags
 // outside the recycle bin as displayTags() gives them, sorted without regard
-// to ASCII case. A section
-// shows only when it has something under it.
+// to ASCII case. The Groups section shows always, for its New Group
+// button; the Tags section only when it has something under it.
 //
 // Counts: All, Favourites and Codes count the entries outside the recycle bin, Deleted
 // those inside it, a group its entries and those of the groups within it,
