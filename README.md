@@ -1,39 +1,53 @@
 # Passwords
 
-A password manager for Cutefish Desktop. It keeps logins, one-time codes and
-notes in a single encrypted KDBX 4 file that you own, so the same file opens
-in any other program that reads the format, on any device.
+The password manager of Cutefish Desktop. It keeps logins, one-time
+codes, passkeys, notes and attachments in one encrypted KDBX 4 file that
+you own, so the same file opens in other programs that read the format,
+on any device, and a sync folder of your choice carries it between them.
+
+<img src="screenshots/passwords.png" alt="Passwords" width="920">
+
+- Categories (All, Favourites, Passkeys, Codes, Security, Recently
+  Deleted), the database's groups and tags, search and sorting.
+- One-time codes (RFC 6238) from `otpauth://` URIs and the older field
+  forms; a password generator; a security view of weak and reused
+  passwords, worked out from the database alone, offline.
+- Unlock with a password, a key file, a hardware key's HMAC-SHA1
+  challenge-response, or a combination.
+- Every change is saved at once. Saves are atomic, keep previous versions
+  as backups and merge a change made by another program or device instead
+  of overwriting it. Conflict copies left by sync tools are offered for
+  merging.
+- Locks after a time of inactivity, when the screen locks and before
+  sleep. Copied passwords leave the clipboard after 30 seconds by default.
+- Optional: serving the browser extension, and serving the desktop's
+  keyring (the Secret Service API) from one group of the database.
+
+One database is open at a time.
 
 ## Dependencies
 
-Passwords uses cutefish-toolkit, Botan 3, Expat and zlib; GoogleTest for the
-tests.
+cutefish-toolkit, Botan 3, Expat, zlib and, for hardware keys, libusb;
+the public suffix list at run time; GoogleTest for the tests.
 
 ```sh
-sudo pacman -S --needed cmake ninja botan expat zlib gtest
+sudo pacman -S --needed cmake ninja botan expat zlib libusb publicsuffix-list gtest
 ```
+
+Configure with `-DPASSWORDS_HARDWARE_KEYS=OFF` to build without libusb
+and without hardware key support.
 
 ## Build and install
 
 ```sh
-cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF
+cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build
 sudo cmake --install build
 ```
 
-## Use
-
-Start Passwords from the launcher, or run `cutefish-passwords`. On first run
-it offers to open an existing database or create one. Only one instance runs:
-
-- `cutefish-passwords --quick` opens the quick access popup (search, copy,
-  unlock) in the running instance; bind it to a shortcut.
-- `cutefish-passwords --config FILE` keeps its settings in FILE instead of
-  `~/.config/cutefish/passwords.conf`, as a separate instance.
-
-While the menu bar item is shown, closing the window keeps Passwords running
-there; otherwise closing the window quits it. The database locks itself
-after the time chosen in Settings and when the screen locks.
+This installs `cutefish-passwords`, the browser host
+`<libexecdir>/cutefish-passwords-browser-host`, the desktop file, the
+D-Bus activation file for `org.cutefish.Passwords` and the translations.
 
 ## Tests
 
@@ -43,7 +57,88 @@ cmake --build build-tests
 ctest --test-dir build-tests --output-on-failure
 ```
 
-Run the tests only through `ctest`.
+Run the tests only through `ctest`: it starts the private bus some of
+them need. `-DPASSWORDS_CAPTURE_DIRECTORY=<dir>` adds tests that render
+the windows to pictures in that directory.
+
+## Use
+
+Only one instance runs; starting it again raises its window.
+
+- `cutefish-passwords --quick` opens a small search window over the
+  running instance; bind it to a keyboard shortcut.
+- `cutefish-passwords --config FILE` keeps its settings in FILE and runs
+  as a separate instance, with its own bus name, browser socket and
+  backups.
+
+Closing the window quits, after the last save, unless Browser Integration
+or the Keyring is on; then it keeps running without a window to answer
+them.
+
+### Browsers
+
+Turn on Settings > Browser Integration, then switch on each browser
+found. That writes a native messaging manifest into the browser's
+directory naming `cutefish-passwords-browser-host`. Install the
+KeePassXC-Browser extension in the browser and connect it; Passwords asks
+you to name and confirm the connection, and asks again before a site's
+logins are first released. While the database is locked, requests are
+refused; a click on the extension's field icon shows an unlock prompt.
+
+### Keyring
+
+Turn on Settings > Keyring to serve other programs' secrets from the
+database's `Keyring` group, and the portal's secret backend for sandboxed
+apps. Passwords takes the name `org.freedesktop.secrets` only when no
+other program holds it; the setting shows which program does and how to
+stop it. "Import from the Current Keyring…" copies the other keyring's
+items first; that keyring keeps its own. While the database is unlocked,
+programs read their items without a prompt, as with other keyrings; while
+it is locked, the first request shows an unlock prompt naming the
+program.
+
+### Hardware keys
+
+Keys with HMAC-SHA1 challenge-response in slot 1 or 2 are reached
+directly over USB; no daemon is needed. The device must be accessible to
+your user, which the system's device rules provide for keys whose smart
+card interface is enabled. Nothing is ever written to a key.
+
+## Files
+
+| What | Where |
+|---|---|
+| Settings | `~/.config/cutefish/passwords.conf` |
+| Backups | `~/.local/state/cutefish-passwords/backups`, or the folder chosen in Settings |
+| Browser socket | `$XDG_RUNTIME_DIR/cutefish-passwords/browser.socket` |
+| Keyring activation | `~/.local/share/dbus-1/services/org.freedesktop.secrets.service`, while the Keyring is on |
+| Unmerged copies | `<database>.unmerged-<time>.kdbx`, beside the database |
+
+The settings file holds paths, the hardware key's serial and slot and
+view state, never a password or key.
+
+## Compatibility
+
+Reads and writes KDBX 4.0 and 4.1: AES-256, ChaCha20 and Twofish;
+Argon2d, Argon2id and AES-KDF; key files in XML 1.0 and 2.0, 32-byte,
+64-hex and any-file forms. KDBX 3 files are refused; open and save them
+once in another program to convert them. Fields and XML elements this
+application does not show are kept.
+
+## Security
+
+- Ciphers, hashes and key derivation come from Botan; this code
+  implements only the container format.
+- A locked database holds no decrypted content in memory.
+- The browser socket accepts only your own user's processes; nothing is
+  released to a browser without a prompt, and nothing is answered while
+  locked.
+- Any program running as you can read the Keyring group while the
+  database is unlocked, and any program running as you can read the
+  memory of an unlocked instance. Passwords protects the file at rest
+  and from other users, not from malware running in your session.
+- Backups are encrypted with the key in use when they were written: after
+  changing the password, old backups still open with the old one.
 
 ## Documentation
 
