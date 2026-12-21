@@ -34,7 +34,6 @@ public:
             Service service;
             const bool owned = bus && service.publish(bus.get()) && service.claim();
             auto activate = service.activateRequested.connect([this](const std::string& token) { record("open " + token); });
-            auto quick = service.quickAccessRequested.connect([this](const std::string& token) { record("quick " + token); });
             auto lock = service.lockRequested.connect([this] { record("lock"); });
             m_loop = loop.handle();
             claimed.set_value(owned);
@@ -97,11 +96,10 @@ TEST(ServiceTest, ASecondLaunchHandsOver)
     base::EventLoop loop;
     std::unique_ptr<dbus::Connection> bus = dbus::Connection::open(dbus::Connection::Bus::Session, &loop);
     ASSERT_TRUE(bus);
-    EXPECT_TRUE(handOffToRunningInstance(bus.get(), Request::Activate, {"--some-argument"}, "token-1"));
-    EXPECT_TRUE(handOffToRunningInstance(bus.get(), Request::QuickAccess, {}, "token-2"));
+    EXPECT_TRUE(handOffToRunningInstance(bus.get(), {"--some-argument"}, "token-1"));
     const dbus::Proxy proxy(bus.get(), Service::kName, Service::kPath, Service::kInterface);
     EXPECT_FALSE(proxy.call("lock").isError());
-    EXPECT_EQ(running.calls(), (std::vector<std::string>{"open token-1", "quick token-2", "lock"}));
+    EXPECT_EQ(running.calls(), (std::vector<std::string>{"open token-1", "lock"}));
 }
 
 TEST(ServiceTest, MethodsTakeOnlyTheirArguments)
@@ -113,7 +111,6 @@ TEST(ServiceTest, MethodsTakeOnlyTheirArguments)
     std::unique_ptr<dbus::Connection> bus = dbus::Connection::open(dbus::Connection::Bus::Session, &loop);
     const dbus::Proxy proxy(bus.get(), Service::kName, Service::kPath, Service::kInterface);
     EXPECT_TRUE(proxy.call("open", std::string("not a list")).isError());
-    EXPECT_TRUE(proxy.call("showQuickAccess", uint32_t(1)).isError());
     EXPECT_TRUE(proxy.call("unlock", std::string("password")).isError());
     EXPECT_TRUE(running.calls().empty());
 }
@@ -123,8 +120,8 @@ TEST(ServiceTest, WithoutAnInstanceNothingTakesOver)
     base::EventLoop loop;
     std::unique_ptr<dbus::Connection> bus = dbus::Connection::open(dbus::Connection::Bus::Session, &loop);
     ASSERT_TRUE(bus);
-    EXPECT_FALSE(handOffToRunningInstance(bus.get(), Request::Activate, {}, ""));
-    EXPECT_FALSE(handOffToRunningInstance(nullptr, Request::Activate, {}, ""));
+    EXPECT_FALSE(handOffToRunningInstance(bus.get(), {}, ""));
+    EXPECT_FALSE(handOffToRunningInstance(nullptr, {}, ""));
 
     Service first;
     ASSERT_TRUE(first.publish(bus.get()));

@@ -28,9 +28,6 @@ struct EntryRow
     model::Time created = 0;
     model::Time modified = 0;
     int iconId = 0;
-    // What the quick access popup offers to copy besides the password.
-    bool hasUserName = false;
-    bool hasVerificationCode = false;
     // Shown with a small star.
     bool favourite = false;
     bool hasPasskey = false;

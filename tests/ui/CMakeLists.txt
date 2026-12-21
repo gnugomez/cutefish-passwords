@@ -27,7 +27,6 @@ passwords_add_test(passwords-ui-scenario-tests scenario
         scenarios/browserprompt_test.cpp
         scenarios/detail_test.cpp
         scenarios/editor_test.cpp
-        scenarios/quickaccess_test.cpp
         scenarios/unlock_test.cpp
         scenarios/views_test.cpp
         scenarios/window_test.cpp

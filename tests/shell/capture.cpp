@@ -34,7 +34,6 @@
 #include "ui/passwordswindow.h"
 #include "ui/keyringview.h"
 #include "ui/settingswindow.h"
-#include "ui/quickaccess.h"
 
 #include "ui/application.h"
 #include "ui/dialog_window.h"
@@ -568,14 +567,6 @@ int main(int argc, char** argv)
             captureAccess("prompt-app-access-unknown", request);
         }
 
-        shell.showQuickAccess();
-        if (cutefish::ui::Window* popup = shell.quickAccess().window()) {
-            std::unique_ptr<TestDriver> quick = driverFor(*popup);
-            quick->typeText("a");
-            saver.save(*popup, "quick");
-        }
-        shell.quickAccess().close();
-
         // Another device's copy beside the database: the window offers it.
         std::filesystem::copy_file(path, scratch.file("Household (conflicted copy 2026-12-01).kdbx"));
         shell.copies().rescan();
@@ -617,17 +608,6 @@ int main(int argc, char** argv)
             saver.save(*unlock->window(), "prompt-unlock-app-touch");
             shell.unlockPrompt().close();
         }
-        shell.showQuickAccess();
-        if (cutefish::ui::Window* popup = shell.quickAccess().window()) {
-            saver.save(*popup, "quick-locked");
-            shell.quickAccess().view().setBusy(true);
-            shell.quickAccess().view().showNotice(shell::touchKeyText());
-            saver.save(*popup, "quick-locked-touch");
-            shell.quickAccess().view().setBusy(false);
-            shell.quickAccess().view().showNotice(shell::unlockErrorText(app::UnlockError::HardwareKeyMissing, true));
-            saver.save(*popup, "quick-locked-hardware-missing");
-        }
-        shell.quickAccess().close();
         TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(50));
     }
     bool done = false;

@@ -30,9 +30,6 @@ bool Service::publish(dbus::Connection* bus)
             activateRequested.emit(activationToken);
         },
         dbus::ArgumentNames{{"arguments", "activation_token"}, {}});
-    m_object->addMethod(
-        "showQuickAccess", [this](const std::string& activationToken) { quickAccessRequested.emit(activationToken); },
-        dbus::ArgumentNames{{"activation_token"}, {}});
     m_object->addMethod("lock", [this] { lockRequested.emit(); });
     m_object->addMethod("quit", [this] { quitRequested.emit(); });
     if (!m_object->publish()) {
@@ -48,7 +45,7 @@ bool Service::claim()
     return m_claimed;
 }
 
-bool handOffToRunningInstance(dbus::Connection* bus, Request request, const std::vector<std::string>& arguments,
+bool handOffToRunningInstance(dbus::Connection* bus, const std::vector<std::string>& arguments,
                               const std::string& activationToken, std::chrono::milliseconds timeout,
                               const std::string& name)
 {
@@ -56,8 +53,7 @@ bool handOffToRunningInstance(dbus::Connection* bus, Request request, const std:
         return false;
     dbus::Proxy running(bus, name, Service::kPath, Service::kInterface);
     running.setTimeout(timeout);
-    const dbus::Reply reply = request == Request::QuickAccess ? running.call("showQuickAccess", activationToken)
-                                                              : running.call("open", arguments, activationToken);
+    const dbus::Reply reply = running.call("open", arguments, activationToken);
     return !reply.isError();
 }
 

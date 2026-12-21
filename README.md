@@ -70,8 +70,6 @@ tests that render the windows to pictures in that directory, and
 
 Only one instance runs; starting it again raises its window.
 
-- `cutefish-passwords --quick` opens a small search window over the
-  running instance; bind it to a keyboard shortcut.
 - `cutefish-passwords --config FILE` keeps its settings in FILE and runs
   as a separate instance, with its own bus name, browser socket and
   backups.

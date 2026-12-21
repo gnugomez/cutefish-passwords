@@ -9,7 +9,6 @@
 #include "ui/entrydetail.h"
 #include "ui/entryeditor.h"
 #include "ui/entrylist.h"
-#include "ui/quickaccess.h"
 #include "ui/settingswindow.h"
 #include "ui/sidebar.h"
 #include "ui/unlockview.h"
@@ -26,26 +25,6 @@ using namespace passwords::shell::test;
 using cutefish::ui::TestDriver;
 using Content = ui::PasswordsWindow::Content;
 namespace key = cutefish::ui::key;
-
-namespace {
-
-void reportFailure(const std::string& message)
-{
-    ADD_FAILURE() << message;
-}
-
-std::unique_ptr<TestDriver> popupDriver(ui::QuickAccess& quick)
-{
-    if (!quick.window())
-        return nullptr;
-    auto driver = std::make_unique<TestDriver>(*quick.window(), reportFailure);
-    driver->setKeyboardFocus(true);
-    driver->setActive(true);
-    driver->layout();
-    return driver;
-}
-
-} // namespace
 
 TEST_F(ShellTest, InactivityLocksAndEmptiesTheViews)
 {
@@ -143,100 +122,22 @@ TEST_F(ShellTest, ChangingTheDatabaseLocksTheOneOpen)
     EXPECT_TRUE(window().entryList().rows().empty());
 }
 
-TEST_F(ShellTest, QuickAccessSearchesTheWholeDatabase)
+TEST_F(ShellTest, ASavedEntryOutsideTheSearchIsShownWithTheSearchCleared)
 {
     startUnlocked();
-    driver().focus("header:search");
-    driver().typeText("bank");
-    ASSERT_EQ(listedTitles(), std::vector<std::string>{"Bank"});
-
-    ui::QuickAccess& quick = shell->quickAccess();
-    shell->showQuickAccess();
-    ASSERT_TRUE(quick.isOpen());
-    EXPECT_EQ(quick.view().state(), ui::QuickAccessView::State::Unlocked);
-    EXPECT_EQ(quick.view().rows().size(), 3u);
-    EXPECT_EQ(quick.view().sectionTitle(), "Recently Created");
-    std::unique_ptr<TestDriver> popup = popupDriver(quick);
-    ASSERT_NE(popup, nullptr);
-    popup->typeText("mai");
-    ASSERT_EQ(quick.view().rows().size(), 1u);
-    EXPECT_EQ(quick.view().sectionTitle(), "");
-    EXPECT_EQ(quick.view().rows()[0].title, "Mail");
-    popup->typeKey(key::Return);
-    EXPECT_EQ(clipboard.text, "mail secret");
-    EXPECT_TRUE(clipboard.secret);
-    EXPECT_FALSE(quick.isOpen());
-    // The window's own filter is as it was.
-    EXPECT_EQ(listedTitles(), std::vector<std::string>{"Bank"});
-
-    shell->showQuickAccess();
-    EXPECT_EQ(quick.view().rows().size(), 3u);
-    popup = popupDriver(quick);
-    popup->typeText("chat");
-    popup->typeKey(key::letter('b'), cutefish::ui::ControlModifier);
-    EXPECT_EQ(clipboard.text, "sam");
-    EXPECT_FALSE(clipboard.secret);
-}
-
-TEST_F(ShellTest, QuickAccessAddsAPassword)
-{
-    startUnlocked();
-    ui::QuickAccess& quick = shell->quickAccess();
-    shell->showQuickAccess();
-    std::unique_ptr<TestDriver> popup = popupDriver(quick);
-    ASSERT_NE(popup, nullptr);
-    popup->click("quick:add");
-    EXPECT_FALSE(quick.isOpen());
-    EXPECT_TRUE(window().browserView().isEditing());
-    EXPECT_EQ(driver().text("editor:heading"), "New Password");
-}
-
-TEST_F(ShellTest, QuickAccessUnlocksAndShowsAnEntry)
-{
-    startUnlocked();
-    session->lock();
-    ui::QuickAccess& quick = shell->quickAccess();
-    shell->showQuickAccess();
-    EXPECT_EQ(quick.view().state(), ui::QuickAccessView::State::Locked);
-    std::unique_ptr<TestDriver> popup = popupDriver(quick);
-    ASSERT_NE(popup, nullptr);
-    popup->focus("quick:password");
-    popup->typeText("wrong");
-    popup->typeKey(key::Return);
-    TestDriver::waitFor([this] { return session->state() == app::State::Locked && !session->isBusy(); },
-                        std::chrono::seconds(20));
-    popup->layout();
-    EXPECT_EQ(popup->text("quick:error"), "The password or key file is not correct.");
-    popup->focus("quick:password");
-    popup->typeText(kPassword);
-    popup->typeKey(key::Return);
-    ASSERT_TRUE(waitForState(app::State::Unlocked));
-    EXPECT_EQ(quick.view().state(), ui::QuickAccessView::State::Unlocked);
-    EXPECT_EQ(quick.view().rows().size(), 3u);
-    EXPECT_EQ(window().content(), Content::Browser);
-
     driver().focus("header:search");
     driver().typeText("chat");
-    quick.view().showEntryRequested.emit(uuidOf("Mail"));
+    ASSERT_EQ(listedTitles(), std::vector<std::string>{"Chat"});
+    driver().click("header:add");
+    ASSERT_TRUE(window().browserView().isEditing());
+    driver().focus("editor:input:Title");
+    driver().typeText("Garden");
+    driver().click("header:save");
     driver().layout();
-    EXPECT_EQ(window().entryList().selected(), uuidOf("Mail"));
-    EXPECT_EQ(window().entryDetail().entry()->title, "Mail");
+    EXPECT_FALSE(window().browserView().isEditing());
+    EXPECT_EQ(window().entryList().selected(), uuidOf("Garden"));
+    EXPECT_EQ(window().entryDetail().entry()->title, "Garden");
     EXPECT_TRUE(window().searchText().empty());
-}
-
-TEST_F(ShellTest, QuickAccessShowsAnEntryWithTheWindowClosed)
-{
-    keepRunningForBrowsers();
-    startUnlocked();
-    shell->closeWindow();
-    TestDriver::waitFor([this] { return shell->window() == nullptr; });
-    ASSERT_EQ(shell->window(), nullptr);
-    shell->showQuickAccess();
-    shell->quickAccess().view().showEntryRequested.emit(uuidOf("Bank"));
-    ASSERT_NE(shell->window(), nullptr);
-    driver().layout();
-    EXPECT_EQ(window().content(), Content::Browser);
-    EXPECT_EQ(window().entryDetail().entry()->title, "Bank");
 }
 
 TEST_F(ShellTest, ClosingWithoutBrowserIntegrationQuitsAfterSaving)
@@ -277,19 +178,6 @@ TEST_F(ShellTest, BrowserIntegrationKeepsItRunningWithoutAWindow)
     EXPECT_FALSE(shell->isQuitting());
     shell->closeWindow();
     EXPECT_TRUE(shell->isQuitting());
-    ASSERT_TRUE(TestDriver::waitFor([this] { return exits == 1; }, std::chrono::seconds(20)));
-}
-
-TEST_F(ShellTest, QuickAccessAloneQuitsWhenItCloses)
-{
-    startUnlocked();
-    shell->showQuickAccess();
-    // The window closes while quick access shows: the process waits for it.
-    shell->closeWindow();
-    TestDriver::waitFor([this] { return shell->window() == nullptr; });
-    EXPECT_FALSE(shell->isQuitting());
-    shell->quickAccess().close();
-    ASSERT_TRUE(TestDriver::waitFor([this] { return shell->isQuitting(); }));
     ASSERT_TRUE(TestDriver::waitFor([this] { return exits == 1; }, std::chrono::seconds(20)));
 }
 
@@ -340,7 +228,6 @@ TEST_F(ShellTest, StartedInTheBackgroundForBrowsersItStaysWindowless)
     const size_t timers = uiTimers.size();
     shell->startInBackground();
     EXPECT_EQ(shell->window(), nullptr);
-    EXPECT_FALSE(shell->quickAccess().isOpen());
     EXPECT_FALSE(shell->isQuitting());
     EXPECT_EQ(uiTimers.size(), timers);
     EXPECT_TRUE(shell->browserIntegration().isListening());

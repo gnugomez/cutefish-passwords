@@ -22,17 +22,14 @@ struct CopiesMerged;
 
 namespace passwords::ui {
 class PasswordsWindow;
-class QuickAccess;
 }
 
 namespace passwords::shell {
 
-class ActivityWatcher;
 class BrowserController;
 class BrowserPrompter;
 class EditingController;
 class KeyringPrompter;
-class QuickAccessController;
 class ImportController;
 class SettingsController;
 class UnlockPrompt;
@@ -59,15 +56,15 @@ struct ShellOptions
 
 // The running application around one session: it applies the preferences
 // to the session and the clipboard guard as they change, takes copied
-// secrets off the clipboard when the database locks, keeps quick access,
-// and makes the window when it is wanted.
+// secrets off the clipboard when the database locks, and makes the window
+// when it is wanted.
 //
-// The process lives while its window or quick access is open, or while a
-// background service is on: Browser Integration, to answer browsers, or
-// the keyring, to answer other programs. Closing the window with one on
-// destroys the window and its controllers: the process stays, holding the
-// session (locked or not, with its auto-lock), and runs no timer of its
-// own and updates no view until a window is wanted again. With both off,
+// The process lives while its window is open, or while a background
+// service is on: Browser Integration, to answer browsers, or the keyring,
+// to answer other programs. Closing the window with one on destroys the
+// window and its controllers: the process stays, holding the session
+// (locked or not, with its auto-lock), and runs no timer of its own and
+// updates no view until a window is wanted again. With both off,
 // closing the last window quits, and a start in the background (as the
 // session bus starts it for a browser) quits after a short grace.
 // Quitting always goes through Session::shutdown(), so edits not written
@@ -83,7 +80,6 @@ public:
 
     // The window, made and shown if need be, and raised with the token.
     void activate(const std::string& activationToken = {});
-    void showQuickAccess(const std::string& activationToken = {});
     // Started without a window, to answer browsers: it stays only while
     // keepsRunning(), or for a short grace for a window asked for by the
     // call that had the bus start it.
@@ -102,7 +98,6 @@ public:
     WindowController* windowController() const;
     SettingsController* settings() const;
     ImportController* importer() const;
-    ui::QuickAccess& quickAccess() const { return *m_quick; }
     BrowserIntegration& browserIntegration() const { return *m_browser; }
     BrowserPrompter& prompter() const { return *m_prompter; }
     UnlockPrompt& unlockPrompt() const { return *m_unlock; }
@@ -116,7 +111,6 @@ private:
 
     void applyPreferences();
     void noteActivity();
-    void showEntry(const model::Uuid& uuid);
     // A browser waits for the database: the unlock prompt, in front.
     void showUnlock();
     // A program waits for the keyring while the main window, in front,
@@ -134,9 +128,6 @@ private:
     std::unique_ptr<MainWindow> m_main;
     // Closed windows, until the handler that closed them returns.
     std::vector<std::unique_ptr<MainWindow>> m_closing;
-    std::unique_ptr<ui::QuickAccess> m_quick;
-    std::unique_ptr<QuickAccessController> m_quickController;
-    std::unique_ptr<ActivityWatcher> m_quickActivity;
     std::unique_ptr<BrowserPrompter> m_prompter;
     std::unique_ptr<BrowserIntegration> m_browser;
     std::unique_ptr<UnlockPrompt> m_unlock;

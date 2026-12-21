@@ -5,7 +5,6 @@
 
 #include "browser/entry_fields.h"
 #include "ui/entrydetaildata.h"
-#include "vault/totp.h"
 
 #include <algorithm>
 
@@ -54,8 +53,6 @@ EntryRow entryRowFor(const model::Entry& entry)
     row.modified = entry.times.lastModification;
     if (const std::string_view url = trimmed(entry.value(model::fields::Url)); !url.empty())
         row.website = urlHost(url);
-    row.hasUserName = !entry.value(model::fields::UserName).empty();
-    row.hasVerificationCode = vault::totpConfig(entry).has_value();
     row.favourite = isFavourite(entry);
     const std::optional<browser::PasskeySummary> passkey = browser::passkeySummary(entry);
     row.hasPasskey = browser::hasPasskey(entry);

@@ -53,7 +53,6 @@ int main(int argc, char** argv)
     parser.setApplicationVersion(PASSWORDS_VERSION);
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addOption(base::CommandLineOption("quick", "Open the quick access popup instead of the window."));
     parser.addOption(base::CommandLineOption(
         "background", "Start without a window, to answer browsers and other apps; as the session bus starts it."));
     parser.addOption(base::CommandLineOption(
@@ -78,8 +77,7 @@ int main(int argc, char** argv)
     if (parser.isSet("config"))
         configPath = std::filesystem::absolute(parser.value("config")).lexically_normal().string();
     const std::string serviceName = shell::instanceServiceName(configPath);
-    const bool quick = parser.isSet("quick");
-    const bool background = parser.isSet("background") && !quick;
+    const bool background = parser.isSet("background");
 
     base::dbus::Connection* bus = application.sessionBus();
     app::Service service(serviceName);
@@ -87,8 +85,7 @@ int main(int argc, char** argv)
         // Already running, it answers browsers itself.
         if (background)
             return 0;
-        const app::Request request = quick ? app::Request::QuickAccess : app::Request::Activate;
-        if (app::handOffToRunningInstance(bus, request, application.arguments(), application.takeActivationToken(),
+        if (app::handOffToRunningInstance(bus, application.arguments(), application.takeActivationToken(),
                                           std::chrono::seconds(3), serviceName))
             return 0;
         std::fprintf(stderr, "cutefish-passwords: %s is taken but does not answer; running anyway\n",
@@ -141,8 +138,6 @@ int main(int argc, char** argv)
     shell::Shell shell(services, std::move(options));
 
     auto activate = service.activateRequested.connect([&shell](const std::string& token) { shell.activate(token); });
-    auto showQuick =
-        service.quickAccessRequested.connect([&shell](const std::string& token) { shell.showQuickAccess(token); });
     auto lock = service.lockRequested.connect([&shell] { shell.lock(); });
     auto quit = service.quitRequested.connect([&shell] { shell.quit(); });
 
@@ -158,9 +153,7 @@ int main(int argc, char** argv)
     }
 
     const std::string token = application.takeActivationToken();
-    if (quick)
-        shell.showQuickAccess(token);
-    else if (background)
+    if (background)
         shell.startInBackground();
     else
         shell.activate(token);

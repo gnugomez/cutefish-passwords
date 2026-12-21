@@ -13,7 +13,6 @@
 #include "shell/unlockprompt.h"
 #include "shell/settingscontroller.h"
 #include "ui/browserprompt.h"
-#include "ui/quickaccess.h"
 
 #include "../browser/browser_peer.h"
 #include "../browser/browser_support.h"
@@ -411,7 +410,6 @@ TEST_F(BrowserBridgeTest, LoadingPagesWhileLockedAsksNothing)
     EXPECT_EQ(browser::test::errorCode(*reply), int(Error::DatabaseNotOpened));
     EXPECT_FALSE(shell->unlockPrompt().isOpen());
     EXPECT_TRUE(shell->prompter().prompts().empty());
-    EXPECT_FALSE(shell->quickAccess().isOpen());
 }
 
 // The in-field icon pressed on a locked database (username-field.js
@@ -441,7 +439,6 @@ TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
     EXPECT_EQ(prompt->text("prompt:site"), session->fileName());
     EXPECT_TRUE(prompt->shows("prompt:password"));
     EXPECT_TRUE(prompt->hasFocus("prompt:password"));
-    EXPECT_FALSE(shell->quickAccess().isOpen());
     EXPECT_TRUE(shell->prompter().prompts().empty());
 
     // Wrong: it stays, says so, and is ready again.
@@ -460,8 +457,6 @@ TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
     prompt->typeKey(key::Return);
     ASSERT_TRUE(waitForState(app::State::Unlocked));
     EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
-    // The window stays as it was: behind, and nothing of quick access.
-    EXPECT_FALSE(shell->quickAccess().isOpen());
     reply = receive();
     ASSERT_TRUE(reply);
     EXPECT_EQ((*reply)["action"].toString(), "database-unlocked");

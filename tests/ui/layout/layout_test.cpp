@@ -5,12 +5,10 @@
 #include "support/sampledatabase.h"
 #include "ui/browserview.h"
 #include "ui/dialogs.h"
-#include "ui/entryrows.h"
 #include "ui/entrydetail.h"
 #include "ui/generatorview.h"
 #include "ui/passwordswindow.h"
 #include "ui/settingswindow.h"
-#include "ui/quickaccess.h"
 #include "ui/sidebaritems.h"
 #include "ui/style.h"
 #include "ui/unlockview.h"
@@ -650,65 +648,6 @@ TEST(Layout, GroupNameDialog)
         other.expectSnapped("group:accept", "group:name");
         other.expectSnapped("group:cancel", "group:name");
         TestInput::presentFrame(*dialog.window());
-    }
-}
-
-TEST(Layout, QuickAccess)
-{
-    for (const double scale : kScales) {
-        QuickAccess quick;
-        std::vector<EntryRow> rows;
-        const model::Database database = sampleDatabase();
-        for (const model::Entry* entry : allEntries(database)) {
-            if (rows.size() < 5)
-                rows.push_back(entryRowFor(*entry));
-        }
-        quick.setState(QuickAccessView::State::Unlocked);
-        quick.setRows(rows);
-        quick.open();
-        ASSERT_NE(quick.window(), nullptr);
-        Other other(*quick.window(), scale);
-        const double width = quick.window()->size().width;
-        EXPECT_EQ(width, QuickAccessView::width);
-        EXPECT_NEAR(quick.window()->size().height, quick.view().heightForWidth(width), 1);
-        const RectF search = other.frame("quick:search");
-        EXPECT_NEAR(search.x, width - search.right(), 1 / scale);
-        for (size_t i = 0; i < rows.size(); ++i) {
-            const std::string name = "quick:row:" + std::to_string(i);
-            EXPECT_NEAR(other.frame(name).height, metrics::rowHeight, 1 / scale);
-            EXPECT_NEAR(other.frame(name).x, 5, 1 / scale);
-            other.expectSnapped(name);
-        }
-        double right = 0;
-        for (const char* name : {"quick:hint:password", "quick:hint:userName", "quick:hint:code", "quick:hint:open"}) {
-            if (!other.driver.shows(name))
-                continue;
-            const RectF hint = other.frame(name);
-            EXPECT_GE(hint.x, right) << name;
-            right = hint.right();
-            EXPECT_LE(hint.bottom(), quick.window()->size().height);
-        }
-        EXPECT_LE(right, width - 10 + 1e-6);
-        TestInput::presentFrame(*quick.window());
-
-        quick.setState(QuickAccessView::State::Locked);
-        other.driver.layout();
-        EXPECT_NEAR(quick.window()->size().height, quick.view().heightForWidth(width), 1);
-        const RectF password = other.frame("quick:password");
-        const RectF submit = other.frame("quick:submit");
-        EXPECT_NEAR(password.x, 16, 1 / scale);
-        EXPECT_NEAR(submit.right(), width - 16, 1 / scale);
-        EXPECT_LE(submit.bottom(), quick.window()->size().height - 16 + 1e-6);
-        other.expectSnapped("quick:password");
-        TestInput::presentFrame(*quick.window());
-
-        quick.setState(QuickAccessView::State::NoDatabase);
-        other.driver.layout();
-        const RectF open = other.frame("quick:openApp");
-        EXPECT_NEAR(open.right(), width - 16, 1 / scale);
-        EXPECT_LE(other.frame("quick:noDatabase").right(), open.x + 1e-6);
-        other.expectSnapped("quick:openApp");
-        quick.close();
     }
 }
 

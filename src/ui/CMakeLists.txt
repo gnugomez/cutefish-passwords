@@ -44,8 +44,6 @@ add_library(passwords-ui STATIC
     keyringview.cpp
     newdatabasedialog.cpp
     passwordswindow.cpp
-    quickaccess.cpp
-    quickaccessview.cpp
     securitypage.cpp
     settingsrows.cpp
     settingswindow.cpp
