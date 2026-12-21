@@ -285,7 +285,7 @@ TEST(UnlockScenario, TheSystemsPasswordInTheFormsPlace)
     EXPECT_EQ(scenario.driver.text("unlock:path"), "Unlock “Household” with your system password to continue.");
     EXPECT_FALSE(scenario.driver.shows("unlock:password"));
     EXPECT_FALSE(scenario.driver.shows("unlock:hardwareKey"));
-    EXPECT_EQ(scenario.driver.text("unlock:quick"), "Unlock…");
+    EXPECT_EQ(scenario.driver.text("unlock:quick"), "Unlock");
     EXPECT_EQ(scenario.driver.text("unlock:usePassword"), "Use Password Instead");
     // Nothing else.
     for (const char* name : {"unlock:moreOptions", "unlock:keyFile", "unlock:other", "unlock:submit"})

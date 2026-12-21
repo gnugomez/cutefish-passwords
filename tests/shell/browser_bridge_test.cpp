@@ -310,7 +310,7 @@ TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnTheNextGestureAfterAWhil
     EXPECT_EQ(session->state(), app::State::Locked);
 }
 
-// With a kept key the prompt names the browser and offers Unlock…, which
+// With a kept key the prompt names the browser and offers Unlock, which
 // alone asks the system; the system's cancel is a dismissed prompt, its
 // denial or absence brings the password prompt.
 TEST_F(BrowserBridgeTest, WithAKeptKeyTheSystemAsksInThePromptsPlace)

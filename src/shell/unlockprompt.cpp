@@ -116,7 +116,7 @@ ui::PromptContent UnlockPrompt::content(const UnlockReason& reason, bool quick) 
 void UnlockPrompt::showQuickCard(const UnlockReason& reason)
 {
     ui::PromptContent card = content(reason, true);
-    card.confirmText = tr("Unlock…");
+    card.confirmText = tr("Unlock");
     // Without a field to type into, Return alone would raise the system's
     // dialog.
     card.guardsInput = true;

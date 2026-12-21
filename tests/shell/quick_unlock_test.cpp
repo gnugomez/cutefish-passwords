@@ -51,7 +51,7 @@ TEST_F(QuickUnlockShellTest, LockedTheWindowOffersUnlockAndThenItsPassword)
     EXPECT_EQ(window().content(), Content::Unlock);
     EXPECT_TRUE(showsQuickUnlock());
     EXPECT_TRUE(driver().shows("unlock:usePassword"));
-    EXPECT_EQ(driver().text("unlock:quick"), "Unlock…");
+    EXPECT_EQ(driver().text("unlock:quick"), "Unlock");
     // The window stayed open: nothing asks by itself.
     EXPECT_EQ(authorizer->asked, 0);
 
@@ -95,7 +95,7 @@ TEST_F(QuickUnlockShellTest, ACancelLeavesUnlockThereAndAsksNoMore)
     answer(Authorization::Cancelled);
     EXPECT_TRUE(showsQuickUnlock());
     EXPECT_FALSE(driver().shows("unlock:error"));
-    EXPECT_EQ(driver().text("unlock:quick"), "Unlock…");
+    EXPECT_EQ(driver().text("unlock:quick"), "Unlock");
     EXPECT_FALSE(TestDriver::waitFor([this] { return authorizer->asked > 1; }, std::chrono::milliseconds(100)));
     ASSERT_TRUE(driver().click("unlock:quick"));
     EXPECT_EQ(authorizer->asked, 2);
@@ -160,7 +160,7 @@ TEST_F(QuickUnlockShellTest, ExpiredWhileLockedTheFormComesBack)
 }
 
 // Opening or raising the window asks the system nothing by itself: any
-// program of the user can open it. Unlock… or Return in it asks.
+// program of the user can open it. Unlock or Return in it asks.
 TEST_F(QuickUnlockShellTest, OpeningTheWindowAsksNothingUntilUnlockIsChosen)
 {
     keepRunningForBrowsers();
