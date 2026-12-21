@@ -26,6 +26,7 @@
 #include "shell/windowcontroller.h"
 #include "ui/browserprompt.h"
 #include "ui/changepassworddialog.h"
+#include "ui/currentpassworddialog.h"
 #include "ui/hardwarekeydialog.h"
 #include "ui/importdialog.h"
 #include "ui/newdatabasedialog.h"
@@ -329,8 +330,8 @@ int main(int argc, char** argv)
         if (std::optional<ui::EntryDetailData> chat = window.entryDetail().entry()) {
             chat->appsWithAccess = std::vector<ui::EntryDetailData::AppAccess>{
                 {"a", "mail-reader", "/usr/bin/mail-reader"},
-                {"b", "sync.py", "/home/sam/bin/sync.py"},
-                {"c", "org.example.Notes", ""}};
+                {"b", "sync.py", "/home/sam/bin/sync.py", true},
+                {"c", "org.example.Notes", "", true}};
             window.entryDetail().setEntry(*chat);
             driver->layout();
             saver.save(window.window(), "detail-apps");
@@ -486,6 +487,21 @@ int main(int argc, char** argv)
             section(ui::SettingsSection::DatabaseSecurity, "database-settings-security");
             std::unique_ptr<TestDriver> settings = driverFor(*dialog);
             settings->click("preferences:changeHardwareKey");
+            // Asked for the password first, then with a wrong one.
+            if (ui::CurrentPasswordDialog* asked = shell.settings()->currentPasswordDialog();
+                asked && asked->window()) {
+                cutefish::ui::Window* window = asked->window();
+                window->setScale(scale);
+                std::unique_ptr<TestDriver> form = driverFor(*window);
+                saver.save(*window, "current-password");
+                form->typeText("not the password");
+                form->typeKey(cutefish::ui::key::Return);
+                form->layout();
+                saver.save(*window, "current-password-wrong");
+                form->typeKey(cutefish::ui::key::letter('a'), cutefish::ui::ControlModifier);
+                form->typeText(password);
+                form->typeKey(cutefish::ui::key::Return);
+            }
             if (ui::HardwareKeyDialog* keys = shell.settings()->hardwareKeyDialog(); keys && keys->window()) {
                 keys->window()->setScale(scale);
                 std::unique_ptr<TestDriver> keyDriver = driverFor(*keys->window());

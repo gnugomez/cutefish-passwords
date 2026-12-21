@@ -224,6 +224,16 @@ TextFormRow::TextFormRow(std::string label, std::string text)
     m_field = addFramelessField<SecretField>(this, std::move(text));
 }
 
+TextFormRow* addPasswordRow(FormCard* card, const std::string& name)
+{
+    auto* row = card->addChild<TextFormRow>(std::string());
+    row->field()->setName(name);
+    row->field()->setEchoMode(TextField::EchoMode::Password);
+    row->field()->setInputPurpose(TextPurpose::Password);
+    row->field()->setSecret(true);
+    return row;
+}
+
 GlyphButton* TextFormRow::addTrailing(std::string glyph)
 {
     GlyphButton* button = addChild<GlyphButton>(std::move(glyph));

@@ -12,6 +12,7 @@
 #include "app/preferences.h"
 #include "app/session.h"
 #include "ui/changepassworddialog.h"
+#include "ui/currentpassworddialog.h"
 #include "ui/dialog_window.h"
 #include "ui/dialogs.h"
 #include "ui/hardwarekeydialog.h"

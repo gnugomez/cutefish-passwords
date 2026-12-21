@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <mutex>
@@ -394,6 +395,102 @@ TEST_F(SyncTest, ACopyThatDoesNotOpenStopsTheSync)
     EXPECT_EQ(results.back().error->unlockError, UnlockError::UnsupportedFormat);
     EXPECT_EQ(transfer->count("put"), puts);
     EXPECT_EQ(titles(session->database()), (std::vector<std::string>{"first", "local"}));
+}
+
+namespace {
+
+// Another device's copy, with an entry added and a key derivation of five
+// times the memory: far heavier than the open database's.
+bool rewriteHeavier(const std::string& file, const std::string& title, model::Time when)
+{
+    std::optional<model::Database> database = OtherProgram(file, "password").open();
+    if (!database)
+        return false;
+    vault::addEntry(*database, database->root.uuid, entryTitled(title), when);
+    kdbx::KdfParameters heavy = fastKdf();
+    heavy.memoryBytes *= 5;
+    const kdbx::Result<kdbx::TransformedKey> key = kdbx::deriveKey(passwordKey("password"), heavy);
+    return key && bool(vault::saveDatabase(file, *database, *key.value));
+}
+
+bool contains(const std::vector<std::string>& titles, const std::string& title)
+{
+    return std::find(titles.begin(), titles.end(), title) != titles.end();
+}
+
+} // namespace
+
+TEST_F(SessionTest, AFileFarHeavierIsReadAfterLockingAndUnlocking)
+{
+    createUnlocked();
+    int refused = 0;
+    const cutefish::base::Subscription told = session->heavierCopyRefused.connect([&refused] { ++refused; });
+    ASSERT_TRUE(rewriteHeavier(path, "elsewhere", now));
+    ASSERT_TRUE(watches.notify());
+    ASSERT_TRUE(reloadTimer().fire());
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ(refused, 1);
+    EXPECT_FALSE(contains(titles(session->database()), "elsewhere"));
+
+    // A save meets it too, and says so.
+    ASSERT_TRUE(session->addEntry(session->database().root.uuid, entryTitled("here")));
+    saveNow();
+    EXPECT_EQ(session->saveState(), SaveState::Failed);
+    EXPECT_TRUE(session->saveFailure().heavierCopy);
+
+    // Locked (the edit goes to a copy beside the file) and unlocked by
+    // hand: it opens with the reader's limits.
+    session->lock();
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ(conflictCopies.size(), 1u);
+    ASSERT_TRUE(session->unlock(Credentials(std::string("password"), {})));
+    ASSERT_TRUE(waitForState(State::Unlocked));
+    EXPECT_TRUE(contains(titles(session->database()), "elsewhere"));
+    EXPECT_EQ(session->kdfParameters()->memoryBytes, fastKdf().memoryBytes * 5);
+
+    // Its next change reads as any other.
+    ASSERT_TRUE(rewriteHeavier(path, "again", now));
+    ASSERT_TRUE(watches.notify());
+    ASSERT_TRUE(reloadTimer().fire());
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_TRUE(contains(titles(session->database()), "again"));
+    EXPECT_EQ(refused, 1);
+}
+
+TEST_F(SyncTest, ACopyFarHeavierSyncsAgainAfterLockingAndUnlocking)
+{
+    setUp();
+    syncOnce();
+    const size_t puts = transfer->count("put");
+    ASSERT_TRUE(rewriteHeavier(remote, "remote", now));
+    ASSERT_TRUE(syncer->syncNow());
+    ASSERT_TRUE(finishSync());
+    ASSERT_TRUE(results.back().error);
+    EXPECT_EQ(results.back().error->kind, SyncError::Kind::Unreadable);
+    EXPECT_EQ(results.back().error->unlockError, UnlockError::HeavierCopy);
+    EXPECT_EQ(transfer->count("put"), puts);
+    EXPECT_FALSE(contains(titles(session->database()), "remote"));
+
+    session->lock();
+    ASSERT_TRUE(waitUntilIdle());
+    ASSERT_TRUE(session->unlock(Credentials(std::string("password"), {})));
+    ASSERT_TRUE(waitForState(State::Unlocked));
+    ASSERT_TRUE(syncer->syncNow());
+    ASSERT_TRUE(finishSync());
+    EXPECT_FALSE(results.back().error);
+    EXPECT_TRUE(contains(titles(session->database()), "remote"));
+    EXPECT_TRUE(contains(localFileTitles(), "remote"));
+
+    // Until the next lock only: then the open database's limits again.
+    session->lock();
+    ASSERT_TRUE(waitUntilIdle());
+    ASSERT_TRUE(session->unlock(Credentials(std::string("password"), {})));
+    ASSERT_TRUE(waitForState(State::Unlocked));
+    ASSERT_TRUE(rewriteHeavier(remote, "later", now));
+    ASSERT_TRUE(syncer->syncNow());
+    ASSERT_TRUE(finishSync());
+    ASSERT_TRUE(results.back().error);
+    EXPECT_EQ(results.back().error->unlockError, UnlockError::HeavierCopy);
 }
 
 TEST_F(SyncTest, AFailedUploadRecordsNothing)

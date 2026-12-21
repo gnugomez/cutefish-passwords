@@ -57,6 +57,11 @@ protected:
         EXPECT_EQ(prompt->text("prompt:title"), "Unlock for an App");
         EXPECT_FALSE(prompt->text("prompt:client").empty());
         EXPECT_FALSE(prompt->shows("prompt:password"));
+        EXPECT_TRUE(shell->unlockPrompt().prompt()->isGuarded());
+        prompt->typeKey(cutefish::ui::key::Return);
+        EXPECT_FALSE(authorizer->isAsking());
+        passGuard();
+        prompt->layout();
         if (!prompt->click("prompt:confirm"))
             return false;
         prompt.reset();

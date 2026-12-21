@@ -194,12 +194,13 @@ private:
     GlyphButton* m_save;
 };
 
-// An app that may use a keyring item: its name over its path, and a
-// button that takes the access away.
+// An app that may use a keyring item: its name over its path, a quiet
+// "Read only" when it may not change the item, and a button that takes
+// the access away.
 class AppAccessRow : public CardRow
 {
 public:
-    AppAccessRow(size_t index, std::string name, std::string detail);
+    AppAccessRow(size_t index, std::string name, std::string detail, bool readOnly = false);
 
     GlyphButton* removeButton() const { return m_remove; }
     std::function<void()> onRemove;
@@ -212,6 +213,7 @@ protected:
 private:
     cutefish::ui::Label* m_name;
     cutefish::ui::Label* m_detail;
+    cutefish::ui::Label* m_readOnly;
     GlyphButton* m_remove;
 };
 

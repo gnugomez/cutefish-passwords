@@ -144,10 +144,12 @@ void ClientSession::passkeysRegister(const Request& request)
                     return;
                 }
                 const model::Database& database = *m_context.store.database();
+                const model::Uuid excluded = excludedGroup();
                 bool stored = false;
                 if (decision.into) {
                     const vault::ConstEntryLocation target = vault::findEntry(database, *decision.into);
-                    if (target && !vault::isInRecycleBin(database, *decision.into)) {
+                    if (target && !vault::isInRecycleBin(database, *decision.into)
+                        && !isExcluded(database, *decision.into, excluded)) {
                         model::Entry edited = *target.item;
                         writePasskey(edited, registration->credential);
                         stored = m_context.store.updateEntry(*decision.into, edited);
@@ -155,7 +157,8 @@ void ClientSession::passkeysRegister(const Request& request)
                 } else {
                     std::optional<model::Uuid> group;
                     for (const model::Group& child : database.root.groups) {
-                        if (child.name == groupName && child.uuid != database.meta.recycleBinUuid) {
+                        if (child.name == groupName && child.uuid != database.meta.recycleBinUuid
+                            && (excluded.isNull() || child.uuid != excluded)) {
                             group = child.uuid;
                             break;
                         }

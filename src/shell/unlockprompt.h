@@ -46,7 +46,8 @@ struct UnlockReason
 // a touch, or for being plugged in, the prompt says so.
 //
 // While a key is kept for the system's authentication, the same card names
-// who asks and offers Unlock… in place of the password field; the system's
+// who asks and offers Unlock… in place of the password field, which works
+// only after the prompts' guard time; the system's
 // dialog, which cannot say who asked, is raised only by that click. Then
 // dismissing the system's dialog counts as declining, and a denial, or a
 // system that cannot ask, brings the password prompt. A question the

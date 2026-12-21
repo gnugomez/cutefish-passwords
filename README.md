@@ -118,7 +118,8 @@ stop it. "Import from the Current Keyring…" copies the other keyring's
 items first; that keyring keeps its own. While the database is unlocked,
 programs read their items without a prompt, as with other keyrings; while
 it is locked, the first request shows an unlock prompt naming the
-program.
+program. While the keyring is on, the browser extension is never offered
+anything from its group and never saves into it.
 
 ### Importing
 
@@ -156,7 +157,9 @@ key, the browsers paired with it, and importing and saving a copy.
 
 Change Password asks for the current password and the new one twice. A key
 file can be added (an existing file, or a new one Passwords makes),
-replaced or removed; that asks for no password. Each change is saved at
+replaced or removed, and a hardware key added or removed; each of these,
+and Strengthen, first asks for the current password, unless the database
+has none. Each change is saved at
 once, and is kept only if the save succeeds; otherwise the database still
 opens as before, or, when that is not certain (the database locked while
 the change was being written and the last save failed), the message says

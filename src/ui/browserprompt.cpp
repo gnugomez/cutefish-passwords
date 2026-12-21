@@ -309,7 +309,11 @@ public:
         return rows.empty() || !chosen().empty();
     }
 
-    void updateConfirm() { confirm->setEnabled(canConfirm()); }
+    void updateConfirm()
+    {
+        confirm->setEnabled(canConfirm());
+        alternative->setEnabled(!busy && !m_dialog.m_guarded);
+    }
 
     void setBusy(bool waiting)
     {

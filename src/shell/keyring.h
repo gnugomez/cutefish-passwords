@@ -110,6 +110,9 @@ public:
     // In the group served, whether serving or not: its access list
     // applies (secrets/access.h).
     bool isServedEntry(const model::Uuid& uuid) const;
+    // The group served while the Keyring setting is on and the database
+    // is unlocked; a null UUID otherwise.
+    model::Uuid servedGroup() const;
     secrets::Server* server() const { return m_server.get(); }
     std::string activationFile() const;
     HandOverSteps handOverSteps() const;

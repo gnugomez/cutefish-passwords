@@ -5,7 +5,7 @@
 
 #include "browser/client_pending.h"
 #include "browser/codec.h"
-#include "browser/display_text.h"
+#include "app/display_text.h"
 #include "browser/framing.h"
 
 #include <algorithm>
@@ -342,7 +342,13 @@ Visibility ClientSession::visibility(std::vector<std::string> associations) cons
     visibility.associations = std::move(associations);
     visibility.now = m_context.store.now();
     visibility.includeExpired = m_context.policy.allowExpiredEntries;
+    visibility.excludedGroup = excludedGroup();
     return visibility;
+}
+
+model::Uuid ClientSession::excludedGroup() const
+{
+    return m_context.policy.excludedGroup ? m_context.policy.excludedGroup() : model::Uuid();
 }
 
 void ClientSession::finishPending(bool unanswered)
@@ -458,7 +464,7 @@ void ClientSession::associate(const Request& request)
                 if (!decision.accepted)
                     associationTurnedDown();
                 // Shown in later prompts as the browser asking.
-                decision.name = displayText(decision.name, kMaxAssociationName);
+                decision.name = app::displayText(decision.name, kMaxAssociationName);
                 const model::Database* current = m_context.store.database();
                 if (!decision.accepted || !current || databaseHash(m_context.store) != hash
                     || !isAcceptableName(decision.name)) {

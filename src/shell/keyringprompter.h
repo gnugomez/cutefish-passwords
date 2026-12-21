@@ -31,8 +31,9 @@ struct Services;
 //
 // A program's access to items it did not store is a card of its own of the
 // same kind, shown whether the window is in front or not: Deny, Allow Once
-// and, for a program that can be told, Always Allow. Escape, a close by
-// the compositor and the way out deny.
+// and, for a program that can be told, Always Allow, none of them working
+// for the prompts' guard time. Escape, a close by the compositor and the
+// way out deny.
 class KeyringPrompter final : public secrets::Prompter
 {
 public:
@@ -63,13 +64,13 @@ private:
 
 // The name the card shows for a caller: the sandboxed app's id when the
 // desktop portal gave one, or its sandbox did (unverified), else its
-// executable's file name; "" unknown. Made fit to show (shownText()).
+// executable's file name; "" unknown. Made fit to show (app::displayText()).
 std::string askerName(const secrets::UnlockRequest& request);
 
 // How a program is named to the user: its name, prominent, and the small
 // lines under it (the full path, what it ran). A program can pick its own
 // file name; the path tells more. "An app" when unknown. Every part is
-// made fit to show (shownText()).
+// made fit to show (app::displayText()).
 struct ProgramName
 {
     std::string name;

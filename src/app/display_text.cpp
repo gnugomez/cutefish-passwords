@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "browser/display_text.h"
+#include "app/display_text.h"
 
 #include <cstdint>
 #include <vector>
 
-namespace passwords::browser {
+namespace passwords::app {
 
 static constexpr char32_t kReplacement = 0xFFFD;
 
@@ -111,4 +111,4 @@ std::string displayText(std::string_view text, size_t maxCharacters)
     return out;
 }
 
-} // namespace passwords::browser
+} // namespace passwords::app

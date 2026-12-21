@@ -42,7 +42,8 @@ class FieldRow;
 // "detail:label:" and "detail:value:" parts, "detail:field:otp",
 // "detail:info:group", "detail:recommendation", "detail:changePassword",
 // "detail:notes", "detail:attachment:<name>", "detail:apps",
-// "detail:app:<n>" with its "detail:app:<n>:remove", "detail:appsNote",
+// "detail:app:<n>" with its "detail:app:<n>:readOnly" and
+// "detail:app:<n>:remove", "detail:appsNote",
 // "detail:delete",
 // "detail:empty" with its "detail:emptyIcon", "detail:emptyTitle" and
 // "detail:emptyText", "detail:favourite",

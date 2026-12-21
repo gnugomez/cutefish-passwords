@@ -224,6 +224,15 @@ protected:
         EXPECT_FALSE(authorizer->isAsking());
         EXPECT_EQ(prompt->text("prompt:confirm"), "Unlock…");
         EXPECT_FALSE(prompt->shows("prompt:password"));
+        // Nothing to type into, so it is guarded: Return and a click do
+        // nothing until the guard time is over.
+        EXPECT_TRUE(shell->unlockPrompt().prompt()->isGuarded());
+        prompt->typeKey(key::Return);
+        prompt->click("prompt:confirm");
+        EXPECT_FALSE(authorizer->isAsking());
+        EXPECT_TRUE(shell->unlockPrompt().isQuickCard());
+        passGuard();
+        prompt->layout();
         if (!prompt->click("prompt:confirm"))
             return false;
         // The card has closed: its window goes on the next pass.

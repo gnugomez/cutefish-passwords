@@ -5,9 +5,11 @@
 
 #include "browser/known_database.h"
 #include "browser/manifest.h"
+#include "model/model.h"
 
 #include "base/signal.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -84,6 +86,9 @@ public:
     bool hasSuffixList() const { return m_suffixes != nullptr; }
     const browser::PublicSuffixList* suffixList() const { return m_suffixes.get(); }
     browser::Server* server() const { return m_server.get(); }
+    // The group the browsers never see nor save into: the keyring's
+    // (browser::ClientPolicy::excludedGroup). Null: none.
+    std::function<model::Uuid()> excludedGroup;
 
     // What the server answers from while the database is locked: what was
     // known of it at its last unlock, in this run or an earlier one; null

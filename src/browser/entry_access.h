@@ -75,11 +75,18 @@ struct Visibility
     std::vector<std::string> associations;
     model::Time now = 0;
     bool includeExpired = false;
+    // A group whose entries, at any depth, the browser never sees: the
+    // keyring's, where any program with keyring access can write a URL and
+    // a user name. Null: none.
+    model::Uuid excludedGroup;
 };
 
-// Entries outside the recycle bin that the browser may see at all: not
-// hidden (by either program's option), not restricted to another
-// association, not expired.
+// True when `uuid` is the excluded group, or a group or entry within it.
+bool isExcluded(const model::Database& database, const model::Uuid& uuid, const model::Uuid& excludedGroup);
+
+// Entries outside the recycle bin and the excluded group that the browser
+// may see at all: not hidden (by either program's option), not restricted
+// to another association, not expired.
 bool isVisible(const model::Database& database, const model::Entry& entry, std::span<const model::Group* const> path,
                const Visibility& visibility);
 

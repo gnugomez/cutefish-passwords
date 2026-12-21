@@ -294,6 +294,7 @@ TEST_F(QuickUnlockTest, ANewPasswordForgets)
     ASSERT_EQ(session->state(), State::Unlocked);
 
     KeyChange change;
+    change.currentPassword = "password";
     change.replacesPassword = true;
     change.password = "new password";
     std::optional<KeyChangeResult> outcome;

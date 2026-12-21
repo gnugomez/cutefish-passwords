@@ -31,6 +31,7 @@ class Syncer;
 
 namespace passwords::ui {
 class ChangePasswordDialog;
+class CurrentPasswordDialog;
 class HardwareKeyDialog;
 class PasswordsWindow;
 class SettingsWindow;
@@ -79,6 +80,8 @@ public:
     void showSyncSettings();
     ui::HardwareKeyDialog* hardwareKeyDialog() const { return m_keyDialog.get(); }
     ui::ChangePasswordDialog* changePasswordDialog() const { return m_passwordDialog.get(); }
+    // While it asks for the password before another change of the key.
+    ui::CurrentPasswordDialog* currentPasswordDialog() const;
     cutefish::ui::ConfirmDialog* confirmation() const { return m_confirmation.get(); }
     // Over the Settings window while shown, else the main window.
     cutefish::ui::Window* dialogParent() const;
@@ -92,6 +95,10 @@ public:
     std::function<void()> onSaveCopy;
 
 private:
+    // What a change of the key needs of the password the database opens
+    // with now, kept until the change has it and wiped when it goes.
+    struct HeldPassword;
+
     void changed(const ui::PreferencesData& data);
     void changeDatabase();
     void changeBackupFolder();
@@ -105,12 +112,19 @@ private:
     void closeDatabaseSettings();
     void forgetPairing(const std::string& name);
     void chooseHardwareKey();
-    void confirmHardwareKey(std::optional<hardware::KeySlot> key);
+    void showHardwareKeyDialog(std::shared_ptr<HeldPassword> current);
+    void confirmHardwareKey(std::optional<hardware::KeySlot> key, std::shared_ptr<HeldPassword> current);
     void listKeys();
     void changePassword();
     void strengthenKdf();
+    // Asks for the password the database opens with now and, once it is
+    // the right one, calls `then` with it; a database without one calls it
+    // at once. A cancel calls nothing.
+    void withCurrentPassword(std::string title, std::string message, std::string confirmText,
+                             std::function<void(std::shared_ptr<HeldPassword>)> then);
     void keyFileRequested(ui::KeyFileAction action);
-    void confirmKeyFile(const std::string& path, bool created);
+    void keyFileChosen(ui::KeyFileAction action, std::shared_ptr<HeldPassword> current);
+    void confirmKeyFile(const std::string& path, bool created, std::shared_ptr<HeldPassword> current);
     // Starts the change, `done` called with its outcome while this lives.
     bool changeKey(app::KeyChange change, std::function<void(const app::KeyChangeResult&)> done);
     // Once new credentials are on disk: the backups from before still open
@@ -140,6 +154,7 @@ private:
     bool m_databaseConfirmation = false;
     std::unique_ptr<ui::HardwareKeyDialog> m_keyDialog;
     std::unique_ptr<ui::ChangePasswordDialog> m_passwordDialog;
+    std::unique_ptr<ui::CurrentPasswordDialog> m_currentPasswordDialog;
     // The key a change in progress puts on, remembered once it worked.
     std::optional<std::optional<hardware::KeySlot>> m_changingTo;
     bool m_offerBackupCleanup = false;

@@ -129,6 +129,22 @@ void Session::setSaveState(SaveState state)
     saveStateChanged.emit(state);
 }
 
+void Session::setSaveFailure(SaveFailure failure)
+{
+    if (failure.heavierCopy)
+        m_heavierCopyRefused = true;
+    if (!failure.keptCopy.empty())
+        m_keptCopy = failure.keptCopy;
+    failure.keptCopy = m_keptCopy;
+    m_saveFailure = std::move(failure);
+}
+
+void Session::dismissKeptCopy()
+{
+    m_keptCopy.clear();
+    m_saveFailure.keptCopy.clear();
+}
+
 bool Session::isBusy() const
 {
     return m_jobKind != Job::None;
@@ -140,6 +156,8 @@ bool Session::setDatabasePath(const std::string& path)
         lock();
     if (path != m_path) {
         m_toldReplacementRefused = false;
+        m_keptCopy.clear();
+        m_heavierCopyRefused = false;
         forgetQuickUnlock();
     }
     m_path = path;
@@ -154,15 +172,16 @@ bool Session::createDatabase(const std::string& path, std::string name, Credenti
         return false;
     const State before = m_state;
     forgetQuickUnlock();
+    m_keptCopy.clear();
     m_path = path;
     model::Database database = vault::createDatabase(std::move(name), m_environment.clock());
-    const kdbx::KdfParameters parameters = m_environment.newKdfParameters();
     setState(State::Unlocking);
     m_jobKind = Job::Create;
+    // Calibrating the parameters takes a while: it is a step of the job.
     m_job = m_environment.pool->run(
-        [path, database = std::move(database), credentials = std::move(credentials), parameters,
-         access = keyAccess(true)]() mutable {
-            work::CreateResult result = work::create(path, std::move(database), credentials, parameters, &access);
+        [path, database = std::move(database), credentials = std::move(credentials),
+         parameters = m_environment.newKdfParameters, access = keyAccess(true)]() mutable {
+            work::CreateResult result = work::create(path, std::move(database), credentials, parameters(), &access);
             credentials = Credentials();
             return result;
         },
@@ -233,6 +252,10 @@ void Session::unlockDone(work::UnlockResult result)
         runPending();
         return;
     }
+    // Unlocked by hand after a copy was refused for its key derivation:
+    // the user has been told and asked for it.
+    if (std::exchange(m_heavierCopyRefused, false))
+        m_copyLimit = work::CopyLimit::ReaderOnly;
     becomeUnlocked(*result.opened);
 }
 
@@ -296,6 +319,7 @@ void Session::lock()
     if (m_state != State::Unlocked)
         return;
 
+    m_copyLimit = work::CopyLimit::Relative;
     m_saveTimer->stop();
     m_reloadTimer->stop();
     m_idleTimer->stop();
@@ -476,6 +500,8 @@ work::SaveRequest Session::saveRequest(bool final)
     request.backupDirectory = backupDirectory();
     request.backupsToKeep = m_fileOptions.backupsToKeep;
     request.writeInPlace = m_fileOptions.writeInPlace;
+    request.writeOver = m_environment.writeOver;
+    request.copyLimit = m_copyLimit;
     request.final = final;
     return request;
 }
@@ -545,6 +571,7 @@ void Session::saveDone(work::SaveOutcome outcome)
     switch (outcome.kind) {
     case work::SaveOutcome::Kind::Saved:
         m_notReadyAttempts = 0;
+        m_keptCopy.clear();
         if (outcome.fellBackToInPlace && !std::exchange(m_toldReplacementRefused, true))
             replacementRefused.emit();
         m_identity = outcome.identity;
@@ -579,7 +606,7 @@ void Session::saveDone(work::SaveOutcome outcome)
         // Not a failure yet: the edits wait while the other program writes.
         if (outcome.notReady && retryNotReady(*m_saveTimer))
             break;
-        m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure, outcome.keptCopy};
+        setSaveFailure(SaveFailure{outcome.error, outcome.detail, outcome.keyFailure, outcome.keptCopy, outcome.heavierCopy});
         // The file still takes what opened the database: that stays.
         const bool keyChangeFailed = keyChangeUnsaved();
         if (keyChangeFailed && m_previousKey)
@@ -607,6 +634,8 @@ void Session::saveDone(work::SaveOutcome outcome)
 void Session::finalSaveDone(work::SaveOutcome& outcome, bool final)
 {
     const bool saved = outcome.kind == work::SaveOutcome::Kind::Saved;
+    if (saved && !m_runningCopyOnly)
+        m_keptCopy.clear();
     if (outcome.kind == work::SaveOutcome::Kind::KeyChanged && !m_runningCopyOnly)
         keyChangedElsewhere.emit();
 
@@ -649,7 +678,7 @@ void Session::finalSaveDone(work::SaveOutcome& outcome, bool final)
         if (saved || !outcome.conflictCopy.empty()) {
             setSaveState(m_unwritten.empty() ? SaveState::Idle : SaveState::Failed);
         } else {
-            m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure, outcome.keptCopy};
+            setSaveFailure(SaveFailure{outcome.error, outcome.detail, outcome.keyFailure, outcome.keptCopy, outcome.heavierCopy});
             setSaveState(SaveState::Failed);
         }
     } else if (saved) {
@@ -738,8 +767,8 @@ void Session::startReload()
     if (m_key->hardware)
         access = keyAccess(true);
     m_job = m_environment.pool->run(
-        [path = m_path, known = m_identity, keys = *m_key, access = std::move(access)]() {
-            return work::reload(path, known, keys, access ? &*access : nullptr);
+        [path = m_path, known = m_identity, keys = *m_key, access = std::move(access), limit = m_copyLimit]() {
+            return work::reload(path, known, keys, access ? &*access : nullptr, limit);
         },
         [this](work::ReloadOutcome outcome) { reloadDone(std::move(outcome)); });
 }
@@ -758,6 +787,10 @@ void Session::reloadDone(work::ReloadOutcome outcome)
         break;
     case work::ReloadOutcome::Kind::Unchanged:
     case work::ReloadOutcome::Kind::Unreadable:
+        break;
+    case work::ReloadOutcome::Kind::HeavierCopy:
+        m_heavierCopyRefused = true;
+        heavierCopyRefused.emit();
         break;
     case work::ReloadOutcome::Kind::SameContent:
         m_identity = outcome.identity;

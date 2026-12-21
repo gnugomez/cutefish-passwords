@@ -98,6 +98,7 @@ void BrowserIntegration::start()
     options.socketPath = m_options.socketPath;
     options.policy.suffixes = m_suffixes.get();
     options.policy.timers = m_services.timers;
+    options.policy.excludedGroup = [this] { return excludedGroup ? excludedGroup() : model::Uuid(); };
     options.knownDatabase = [this] { return knownDatabase(); };
     options.hostRelayPath = m_options.hostPath;
     m_server = std::make_unique<browser::Server>(*m_store, m_prompter, std::move(options));

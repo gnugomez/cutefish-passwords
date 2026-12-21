@@ -322,9 +322,12 @@ void BrowserController::showSelected()
         }
         if (keyringItem && !data.inRecentlyDeleted && keyringItem(uuid)) {
             std::vector<ui::EntryDetailData::AppAccess> apps;
-            for (const secrets::Program& program : secrets::accessListOf(*entry).programs) {
+            const secrets::AccessList list = secrets::accessListOf(*entry);
+            for (const secrets::Program& program : list.programs) {
                 const ProgramName name = programName(program);
-                apps.push_back({secrets::programKey(program), name.name, name.notes.empty() ? std::string() : name.notes.front()});
+                const bool readOnly = std::find(list.readOnly.begin(), list.readOnly.end(), program) != list.readOnly.end();
+                apps.push_back({secrets::programKey(program), name.name,
+                                name.notes.empty() ? std::string() : name.notes.front(), readOnly});
             }
             data.appsWithAccess = std::move(apps);
         }

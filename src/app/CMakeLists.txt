@@ -8,9 +8,11 @@ add_library(passwords-app STATIC
     command_runner.cpp
     commands.cpp
     copies.cpp
+    display_text.cpp
     environment.cpp
     kernel_keyring.cpp
     preferences.cpp
+    process_descriptor.cpp
     service.cpp
     session.cpp
     session_database.cpp

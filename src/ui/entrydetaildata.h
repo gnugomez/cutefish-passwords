@@ -68,6 +68,8 @@ struct EntryDetailData
         std::string name;
         // The path, small, under the name.
         std::string detail;
+        // It may read the item but not change or delete it.
+        bool readOnly = false;
     };
 
     bool operator==(const EntryDetailData&) const = default;

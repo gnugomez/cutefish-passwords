@@ -47,6 +47,9 @@ std::string unlockErrorText(app::UnlockError error, bool hardwareKey)
         return tr("This copy of Passwords can’t use hardware keys.");
     case app::UnlockError::HardwareKeyOther:
         return tr("This hardware key doesn’t belong to the database.");
+    case app::UnlockError::HeavierCopy:
+        return tr("This copy was saved with much stronger key settings than the open database. Lock the database "
+                  "and unlock it to read it.");
     }
     return tr("The database can’t be opened.");
 }
@@ -99,6 +102,9 @@ std::string saveFailureText(const app::SaveFailure& failure)
     }
     if (failure.error == vault::StorageError::TooLarge)
         return tr("Changes can’t be saved: the database would be too large to open again.");
+    if (failure.heavierCopy)
+        return tr("Changes can’t be saved: the database file was saved elsewhere with much stronger key settings. "
+                  "Lock the database and unlock it to read them.");
     if (!failure.keyFailure)
         return saveFailureText(failure.error);
     switch (*failure.keyFailure) {
@@ -130,6 +136,9 @@ std::string syncErrorText(const app::SyncError& error)
         if (error.unlockError == app::UnlockError::WrongKey)
             return tr("The downloaded copy doesn’t open with this database’s password and key. Nothing was "
                       "uploaded.");
+        if (error.unlockError == app::UnlockError::HeavierCopy)
+            return tr("The downloaded copy was saved with much stronger key settings than this database. Lock the "
+                      "database and unlock it, then sync again. Nothing was uploaded.");
         return tr("The downloaded file isn’t a database this app can open. Nothing was uploaded.");
     case app::SyncError::Kind::OtherDatabase:
         return tr("The downloaded copy is another database, though it opens with this one’s password. Nothing was "
@@ -183,6 +192,8 @@ std::string commandProblemText(app::CommandProblem problem)
 
 std::string keyChangeFailureText(const app::KeyChangeResult& result)
 {
+    if (result.wrongPassword)
+        return tr("This is not the password the database opens with now. Nothing was changed.");
     if (result.keyError)
         return unlockErrorText(*result.keyError, app::isHardwareKeyError(*result.keyError));
     if (!result.previousKeyHolds) {

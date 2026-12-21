@@ -66,6 +66,14 @@ bool Keyring::isServedEntry(const model::Uuid& uuid) const
     return m_store && m_store->entry(uuid).has_value();
 }
 
+model::Uuid Keyring::servedGroup() const
+{
+    if (!isAvailable() || !m_store || !m_services.preferences.keyring())
+        return {};
+    const model::Group* group = m_store->servedGroup();
+    return group ? group->uuid : model::Uuid();
+}
+
 std::string Keyring::activationFile() const
 {
     return activationFilePath(m_options.dataHome, secrets::protocol::BusName);

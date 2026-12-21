@@ -27,7 +27,7 @@ namespace passwords::shell {
 // closed when the question is withdrawn. A secret never shows. Each
 // ignores what would confirm it for a moment after it shows; pairing is
 // confirmed only by the button, never by Return. Every string from the
-// browser, the page or the database is shown through browser::displayText.
+// browser, the page or the database is shown through app::displayText.
 class BrowserPrompter final : public browser::Prompter
 {
 public:

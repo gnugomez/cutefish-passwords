@@ -444,7 +444,7 @@ TEST_F(HardwareSessionTest, AddingAndRemovingTheKey)
     createUnlocked();
     EXPECT_FALSE(session->hardwareKey());
 
-    ASSERT_TRUE(session->changeHardwareKey(hardware::KeySlot{kSerial, 2}));
+    ASSERT_TRUE(session->changeHardwareKey(hardware::KeySlot{kSerial, 2}, "password"));
     ASSERT_TRUE(waitUntilIdle());
     ASSERT_TRUE(runUntil(loop, [this] { return !session->hasUnsavedEdits() && !session->isBusy(); }));
     EXPECT_EQ(credentialResults, std::vector<bool>{true});
@@ -454,13 +454,13 @@ TEST_F(HardwareSessionTest, AddingAndRemovingTheKey)
 
     // Taking it off needs it there.
     keys->unplug(kSerial);
-    ASSERT_TRUE(session->changeHardwareKey(std::nullopt));
+    ASSERT_TRUE(session->changeHardwareKey(std::nullopt, "password"));
     ASSERT_TRUE(waitUntilIdle());
     EXPECT_EQ(credentialResults, (std::vector<bool>{true, false}));
     EXPECT_EQ(session->credentialFailure(), UnlockError::HardwareKeyMissing);
 
     keys->plug(softwareKey(kSerial));
-    ASSERT_TRUE(session->changeHardwareKey(std::nullopt));
+    ASSERT_TRUE(session->changeHardwareKey(std::nullopt, "password"));
     ASSERT_TRUE(runUntil(loop, [this] { return credentialResults.size() == 3 && !session->isBusy(); }));
     ASSERT_TRUE(runUntil(loop, [this] { return !session->hasUnsavedEdits() && !session->isBusy(); }));
     EXPECT_FALSE(session->hardwareKey());
@@ -487,6 +487,7 @@ TEST_F(HardwareSessionTest, ANewPasswordKeepsTheKeyAndNeedsIt)
     createWithKey();
     keys->unplug(kSerial);
     KeyChange change;
+    change.currentPassword = "password";
     change.replacesPassword = true;
     change.password = "new password";
     std::optional<KeyChangeResult> outcome;
@@ -500,6 +501,7 @@ TEST_F(HardwareSessionTest, ANewPasswordKeepsTheKeyAndNeedsIt)
 
     keys->plug(softwareKey(kSerial));
     KeyChange again;
+    again.currentPassword = "password";
     again.replacesPassword = true;
     again.password = "new password";
     outcome.reset();

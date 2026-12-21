@@ -6,7 +6,9 @@
 #include "vault/search.h"
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -102,6 +104,66 @@ TEST_F(SessionTest, AFailedSaveKeepsTheEditsAndRetries)
     session->retrySave();
     ASSERT_TRUE(waitUntilIdle());
     EXPECT_EQ(session->saveState(), SaveState::Idle);
+    EXPECT_EQ(titlesOnDisk(path), (std::vector<std::string>{"first", "second", "third"}));
+}
+
+TEST_F(SessionTest, ACopyKeptByAFailedWriteInPlaceStaysNamedUntilASaveSucceeds)
+{
+    // Writes in place that stop halfway, the restore's too, while set.
+    auto failing = std::make_shared<std::atomic<bool>>(false);
+    writeOver = [failing](const std::string& target, std::string_view bytes) {
+        std::ofstream stream(target, std::ios::binary | std::ios::trunc);
+        stream << (*failing ? bytes.substr(0, bytes.size() / 2) : bytes);
+        stream.flush();
+        return !*failing && bool(stream);
+    };
+    session.reset();
+    timers.clear();
+    session = makeSession();
+    session->setFileOptions(FileOptions{true, 1, {}});
+    createUnlocked();
+    const std::string before = contents(path);
+    *failing = true;
+    ASSERT_TRUE(session->addEntry(session->database().root.uuid, entryTitled("second")));
+    saveNow();
+    ASSERT_EQ(session->saveFailure().error, vault::StorageError::NotRestored);
+    const std::string kept = session->saveFailure().keptCopy;
+    ASSERT_FALSE(kept.empty());
+    EXPECT_EQ(contents(kept), before);
+    EXPECT_EQ(session->keptCopy(), kept);
+
+    // The next failure has another cause (the damaged file does not read,
+    // tried again a few times as one another program is still writing),
+    // and still names the copy.
+    ASSERT_TRUE(session->addEntry(session->database().root.uuid, entryTitled("third")));
+    saveNow();
+    while (session->saveState() == SaveState::Saving && saveTimer().isActive()) {
+        EXPECT_EQ(session->keptCopy(), kept);
+        saveNow();
+    }
+    EXPECT_EQ(session->saveState(), SaveState::Failed);
+    EXPECT_NE(session->saveFailure().error, vault::StorageError::NotRestored);
+    EXPECT_EQ(session->saveFailure().keptCopy, kept);
+    EXPECT_EQ(session->keptCopy(), kept);
+
+    // Dismissed, it is no longer named; a new one is.
+    session->dismissKeptCopy();
+    EXPECT_TRUE(session->keptCopy().empty());
+    EXPECT_TRUE(session->saveFailure().keptCopy.empty());
+    session->retrySave();
+    ASSERT_TRUE(waitUntilIdle());
+    while (session->saveState() == SaveState::Saving && saveTimer().isActive())
+        saveNow();
+    EXPECT_EQ(session->saveState(), SaveState::Failed);
+    EXPECT_TRUE(session->saveFailure().keptCopy.empty());
+
+    // The user puts the copy back: the save goes through, and forgets it.
+    std::filesystem::copy_file(kept, path, std::filesystem::copy_options::overwrite_existing);
+    *failing = false;
+    session->retrySave();
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ(session->saveState(), SaveState::Idle);
+    EXPECT_TRUE(session->keptCopy().empty());
     EXPECT_EQ(titlesOnDisk(path), (std::vector<std::string>{"first", "second", "third"}));
 }
 

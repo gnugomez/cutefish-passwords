@@ -499,7 +499,7 @@ void EntryDetail::rebuild()
             AppAccessRow* last = nullptr;
             for (size_t i = 0; i < entry.appsWithAccess->size(); ++i) {
                 const EntryDetailData::AppAccess& app = (*entry.appsWithAccess)[i];
-                last = apps->addChild<AppAccessRow>(i, app.name, app.detail);
+                last = apps->addChild<AppAccessRow>(i, app.name, app.detail, app.readOnly);
                 const std::string key = app.key;
                 last->onRemove = [this, key] { removeAppAccessRequested.emit(key); };
             }

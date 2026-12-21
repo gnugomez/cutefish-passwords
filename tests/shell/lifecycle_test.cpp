@@ -311,6 +311,37 @@ TEST_F(ShellTest, AFailedSaveOffersToRetry)
     EXPECT_EQ(vault::findEntry(*onDisk, edited.uuid).item->value(model::fields::Notes), "kept until it can be written");
 }
 
+TEST_F(ShellTest, ACopyKeptByAFailedSaveIsNamedUntilShown)
+{
+    preferences->setWriteInPlace(true);
+    startUnlocked();
+    *writesInPlaceFail = true;
+    model::Entry edited = *session->findEntry(uuidOf("Chat"));
+    edited.setValue(model::fields::Notes, "first try");
+    ASSERT_TRUE(session->updateEntry(edited.uuid, edited));
+    saveNow();
+    const std::string kept = session->keptCopy();
+    ASSERT_FALSE(kept.empty());
+    driver().layout();
+    EXPECT_TRUE(driver().showsText("Changes can’t be saved, and the database file may be damaged. Its previous "
+                                   "version is kept at " + kept + "."));
+
+    // The next failure has another cause, and the copy is named again.
+    edited.setValue(model::fields::Notes, "second try");
+    ASSERT_TRUE(session->updateEntry(edited.uuid, edited));
+    saveNow();
+    while (session->saveState() == app::SaveState::Saving && saveTimer().isActive())
+        saveNow();
+    ASSERT_EQ(session->saveState(), app::SaveState::Failed);
+    ASSERT_NE(session->saveFailure().error, vault::StorageError::NotRestored);
+    driver().layout();
+    const std::string named = "The database file’s previous version is still kept at " + kept + ".";
+    EXPECT_TRUE(driver().showsText(named));
+    EXPECT_TRUE(driver().clickText("Show in Files"));
+    EXPECT_EQ(urls.revealedFiles, std::vector<std::string>{kept});
+    EXPECT_TRUE(session->keptCopy().empty());
+}
+
 TEST_F(ShellTest, AKeyChangedElsewhereAsksForTheNewOne)
 {
     startUnlocked();
