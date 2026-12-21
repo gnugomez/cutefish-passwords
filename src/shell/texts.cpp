@@ -38,7 +38,7 @@ std::string unlockErrorText(app::UnlockError error, bool hardwareKey)
     case app::UnlockError::HardwareKeyNotTouched:
         return tr("The hardware key wasn’t touched in time.");
     case app::UnlockError::HardwareKeyCancelled:
-        return tr("Unlocking was cancelled.");
+        return tr("Unlocking was canceled.");
     case app::UnlockError::HardwareKeyDenied:
         return tr("Passwords isn’t allowed to use the hardware key.");
     case app::UnlockError::HardwareKeyFailed:

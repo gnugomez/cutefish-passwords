@@ -11,6 +11,7 @@
 #include "browser/manifest.h"
 #include "browser/public_suffix.h"
 #include "browser/socket_location.h"
+#include "hardening.h"
 #include "hardware/keys.h"
 #include "shell/desktopservices.h"
 #include "shell/services.h"
@@ -44,6 +45,9 @@ static constexpr const char* kIcon = "system-lock-screen";
 
 int main(int argc, char** argv)
 {
+    // Not hardening::refuseTracing(): see there.
+    hardening::disableCoreDumps();
+
     base::CommandLineParser parser;
     parser.setApplicationDescription("Cutefish Passwords");
     parser.setApplicationVersion(PASSWORDS_VERSION);

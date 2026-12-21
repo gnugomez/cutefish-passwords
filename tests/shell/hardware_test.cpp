@@ -16,6 +16,8 @@
 #include "ui/keys.h"
 #include "ui/text_field.h"
 
+#include <fstream>
+
 using namespace passwords;
 using namespace passwords::shell;
 using namespace passwords::shell::test;
@@ -204,6 +206,68 @@ TEST_F(HardwareShellTest, SettingsAddsAndRemovesTheKey)
     ASSERT_TRUE(TestDriver::waitFor([this] { return !session->hardwareKey() && !session->isBusy(); }));
     saveNow();
     EXPECT_FALSE(preferences->hardwareKey(databasePath));
+    EXPECT_TRUE(readBack());
+}
+
+// The backups from before a change of protection still open the old way:
+// deleting them is offered once the change is saved, and only once.
+TEST_F(HardwareShellTest, DeletingTheOlderBackupsIsOfferedOnceAfterTheChange)
+{
+    writeSampleDatabase(databasePath);
+    hardwareKeys->plug(softwareKey());
+    startUnlocked();
+    // A backup from an earlier save, and one beside the file from before a
+    // backup folder was chosen.
+    ASSERT_TRUE(session->setCustomData("note", "1"));
+    saveNow();
+    { std::ofstream(databasePath + ".bak") << "old"; }
+    std::vector<std::string> before = vault::existingBackups(databasePath, session->backupDirectory());
+    ASSERT_EQ(before.size(), 2u);
+
+    SettingsController& settings = *shell->settings();
+    settings.open();
+    std::unique_ptr<TestDriver> dialog = driverFor(settings.dialog().window());
+    ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
+    chooseFirstKey(settings.hardwareKeyDialog());
+    cutefish::ui::ConfirmDialog* protect = settings.confirmation();
+    ASSERT_NE(protect, nullptr);
+    // Nothing is offered before the change is on disk.
+    std::optional<bool> offeredEarly;
+    cutefish::base::Subscription watch = session->credentialsChanged.connect(
+        [&](bool) { offeredEarly = settings.confirmation() != protect; });
+    EXPECT_TRUE(driverFor(protect->window())->clickText("Protect"));
+    ASSERT_TRUE(TestDriver::waitFor([this] { return session->hardwareKey().has_value() && !session->isBusy(); }));
+    EXPECT_EQ(offeredEarly, std::optional<bool>(false));
+    saveNow();
+    ASSERT_TRUE(opensWithKey());
+    ASSERT_NE(settings.confirmation(), protect);
+    ASSERT_NE(settings.confirmation(), nullptr);
+    std::unique_ptr<TestDriver> offer = driverFor(settings.confirmation()->window());
+    ASSERT_NE(offer, nullptr);
+    EXPECT_TRUE(offer->showsText("Delete the Older Backups?"));
+    // The save just made kept the version from before as a backup too.
+    const std::vector<std::string> older = vault::existingBackups(databasePath, session->backupDirectory());
+    EXPECT_EQ(older.size(), 3u);
+    EXPECT_TRUE(offer->clickText("Keep"));
+    EXPECT_EQ(vault::existingBackups(databasePath, session->backupDirectory()), older);
+
+    // Later saves offer nothing.
+    cutefish::ui::ConfirmDialog* kept = settings.confirmation();
+    ASSERT_TRUE(session->setCustomData("note", "2"));
+    saveNow();
+    EXPECT_EQ(settings.confirmation(), kept);
+
+    // Taking the key off offers again; deleting leaves the database alone.
+    ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
+    std::unique_ptr<TestDriver> keyDriver = driverFor(settings.hardwareKeyDialog()->window());
+    ASSERT_TRUE(keyDriver->click("hardwareKey:remove"));
+    EXPECT_TRUE(driverFor(settings.confirmation()->window())->clickText("Remove Key"));
+    ASSERT_TRUE(TestDriver::waitFor([this] { return !session->hardwareKey() && !session->isBusy(); }));
+    saveNow();
+    std::unique_ptr<TestDriver> again = driverFor(settings.confirmation()->window());
+    ASSERT_NE(again, nullptr);
+    EXPECT_TRUE(again->clickText("Delete Backups"));
+    EXPECT_TRUE(vault::existingBackups(databasePath, session->backupDirectory()).empty());
     EXPECT_TRUE(readBack());
 }
 

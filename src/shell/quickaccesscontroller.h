@@ -20,7 +20,7 @@ namespace passwords::shell {
 
 struct Services;
 
-// The menu bar's popup over the session: its own search over the whole
+// The quick access window over the session: its own search over the whole
 // database, whatever the window's filter, copying as the window does, and
 // unlocking with the key file remembered for the database. Its rows are
 // worked out only while it is open.
@@ -36,7 +36,8 @@ public:
     // "Show in Passwords": the window, raised, with the entry selected.
     std::function<void(const model::Uuid&)> onShowEntry;
     std::function<void()> onOpenApplication;
-    // The popup's New Password: the window, with a new entry in its editor.
+    // Quick access's New Password: the window, with a new entry in its
+    // editor.
     std::function<void()> onNewEntry;
 
 private:

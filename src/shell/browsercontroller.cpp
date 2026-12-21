@@ -271,7 +271,7 @@ void BrowserController::updateHeading(size_t count)
             title = tr("All");
             break;
         case ui::SidebarItem::Kind::Favourites:
-            title = tr("Favourites");
+            title = tr("Favorites");
             break;
         case ui::SidebarItem::Kind::Passkeys:
             title = tr("Passkeys");

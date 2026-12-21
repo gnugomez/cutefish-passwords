@@ -38,14 +38,15 @@ static bool containsConflict(std::string_view text)
     return lowered.find("conflict") != std::string::npos;
 }
 
-// The names sync clients give the copy they keep when two devices changed
-// the file, as of 2026:
-// - "<stem> (<anything with "conflict">)<ext>": Dropbox ("Sam's conflicted
-//   copy 2026-12-01", "Case Conflict", "Selective Sync Conflict"),
-//   Nextcloud and current ownCloud ("conflicted copy 2026-12-01 101010"),
-//   Seafile ("SFConflict sam@example.org 2026-12-01-10-10-10").
-// - "<stem>.sync-conflict-<date>-<time>-<device><ext>": Syncthing.
-// - "<stem>_conflict-<date>-<time><ext>": older ownCloud and Nextcloud.
+// The names file sync clients give the copy they keep when two devices
+// changed the file, as of 2026:
+// - "<stem> (<anything with "conflict">)<ext>", as "Sam's conflicted copy
+//   2026-12-01", "Case Conflict", "Selective Sync Conflict", "conflicted
+//   copy 2026-12-01 101010" or "SFConflict sam@example.org
+//   2026-12-01-10-10-10": the commonest form, in several clients.
+// - "<stem>.sync-conflict-<date>-<time>-<device><ext>": peer-to-peer sync.
+// - "<stem>_conflict-<date>-<time><ext>": older versions of two
+//   self-hosted clients.
 // - "<stem>-safeBackup-<n><ext>": the copy some phone password apps keep
 //   before they replace a synced file.
 // - "<stem>.unmerged-<time><ext>": this application (see

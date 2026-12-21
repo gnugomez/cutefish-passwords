@@ -731,6 +731,47 @@ std::string backupPath(const std::string& path, const std::string& backupDirecto
     return backupFor(resolveLinks(path, error), backupDirectory);
 }
 
+// More than any count of backups to keep offered: older numbers left from
+// a larger count are found too.
+constexpr int kMostBackupsLooked = 100;
+
+static bool isBackupFile(const std::string& path)
+{
+    struct stat status{};
+    return ::lstat(path.c_str(), &status) == 0 && S_ISREG(status.st_mode);
+}
+
+std::vector<std::string> existingBackups(const std::string& path, const std::string& backupDirectory)
+{
+    int error = 0;
+    const std::string target = resolveLinks(path, error);
+    std::vector<std::string> bases;
+    if (!backupDirectory.empty())
+        bases.push_back(backupFor(target, backupDirectory));
+    bases.push_back(backupFor(target, {}));
+    std::vector<std::string> found;
+    for (const std::string& base : bases) {
+        if (isBackupFile(base))
+            found.push_back(base);
+        for (int n = 1; n <= kMostBackupsLooked; ++n) {
+            const std::string numbered = base + "." + std::to_string(n);
+            if (isBackupFile(numbered))
+                found.push_back(numbered);
+        }
+    }
+    return found;
+}
+
+std::vector<std::string> removeBackups(const std::vector<std::string>& backups)
+{
+    std::vector<std::string> failed;
+    for (const std::string& backup : backups) {
+        if (isBackupFile(backup) && ::unlink(backup.c_str()) != 0 && errno != ENOENT)
+            failed.push_back(backup);
+    }
+    return failed;
+}
+
 std::string conflictCopyPath(const std::string& path, model::Time now, int attempt)
 {
     const std::string directory = directoryOf(path);

@@ -7,6 +7,8 @@
 
 #include "psl_fixture.h"
 
+#include "common/scratch_dir.h"
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -278,9 +280,8 @@ TEST(PublicSuffix, Rules)
 
 TEST(PublicSuffix, LoadsFromAPathAndRefusesNothingUseful)
 {
-    const std::filesystem::path directory = std::filesystem::temp_directory_path()
-            / ("passwords-browser-psl-" + std::to_string(::getpid()));
-    std::filesystem::create_directories(directory);
+    const passwords::test::ScratchDir scratch("passwords-browser-psl");
+    const std::filesystem::path directory = scratch.path();
     const std::string good = (directory / "list.dat").string();
     const std::string empty = (directory / "empty.dat").string();
     std::ofstream(good) << kSuffixFixture;
@@ -288,5 +289,4 @@ TEST(PublicSuffix, LoadsFromAPathAndRefusesNothingUseful)
     EXPECT_TRUE(PublicSuffixList::load(good));
     EXPECT_FALSE(PublicSuffixList::load(empty));
     EXPECT_FALSE(PublicSuffixList::load((directory / "missing.dat").string()));
-    std::filesystem::remove_all(directory);
 }

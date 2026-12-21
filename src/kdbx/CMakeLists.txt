@@ -1,11 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(Botan REQUIRED IMPORTED_TARGET GLOBAL botan-3)
-find_package(EXPAT REQUIRED)
-find_package(ZLIB REQUIRED)
-
 add_library(passwords-kdbx STATIC
     block_stream.cpp
     bytes.cpp

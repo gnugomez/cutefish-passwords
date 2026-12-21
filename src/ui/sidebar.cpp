@@ -32,7 +32,7 @@ static std::string shownTitle(const SidebarItem& item)
     case SidebarItem::Kind::AllItems:
         return tr("All");
     case SidebarItem::Kind::Favourites:
-        return tr("Favourites");
+        return tr("Favorites");
     case SidebarItem::Kind::Passkeys:
         return tr("Passkeys");
     case SidebarItem::Kind::OneTimeCodes:

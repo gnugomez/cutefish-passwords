@@ -25,9 +25,10 @@ class GlyphButton;
 class QuickAccessRow;
 class UnlockForm;
 
-// What the menu bar's popup shows: while unlocked its name with New Password
-// and Open Passwords, a search field over the matching entries (under a
-// section title while they are not a search's results), while locked a small unlock form, and without a
+// What the quick access window (cutefish-passwords --quick) shows: while
+// unlocked its name with New Password and Open Passwords, a search field
+// over the matching entries (under a section title while they are not a
+// search's results), while locked a small unlock form, and without a
 // database a line that leads to the application. The search field has the
 // keyboard: Up and Down move the selection, Return copies the selected
 // entry's password, Control+B its user name, Control+T its code and

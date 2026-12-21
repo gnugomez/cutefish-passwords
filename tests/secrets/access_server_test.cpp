@@ -50,6 +50,7 @@ protected:
         options.askBeforeAccess = true;
         options.accessWait = 3s;
         options.allowOnceGrace = 2s;
+        fakeTime.use(options);
         options.quietAfterDeny = 1s;
         options.identify = [this](const std::string& name, std::function<void(Caller)> done) {
             Caller caller;
@@ -152,6 +153,7 @@ protected:
         return store.putExternally(std::move(entry));
     }
 
+    FakeTime fakeTime;
     cutefish::base::EventLoop loop;
     std::unique_ptr<dbus::Connection> bus;
     MemoryStore store;
@@ -196,7 +198,7 @@ TEST_F(AccessTest, AnotherProgramIsAskedAndEachAnswerHoldsAsSaid)
     prompter.answerAccess(AccessDecision::Deny);
     ASSERT_TRUE(runUntil(loop, [&reply] { return reply.has_value(); }));
     EXPECT_EQ(valueOf(*chat, reply), std::string("error ") + protocol::errors::IsLocked);
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
 
     // Allow Once: this read, and the same connection for a while.
     prompter.accessAnswer = AccessDecision::AllowOnce;
@@ -211,11 +213,11 @@ TEST_F(AccessTest, AnotherProgramIsAskedAndEachAnswerHoldsAsSaid)
     EXPECT_EQ(read(*again, again->openPlain(), item), std::string("error ") + protocol::errors::IsLocked);
     EXPECT_EQ(prompter.accessRequests.size(), 3u);
     // The grace ends.
-    runFor(loop, 2100ms);
+    fakeTime.pass(2100ms);
     EXPECT_EQ(read(*chat, session, item), std::string("error ") + protocol::errors::IsLocked);
 
     // Always Allow: on the list, for every later process of the program.
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     prompter.accessAnswer = AccessDecision::AlwaysAllow;
     EXPECT_EQ(read(*chat, session, item), "hunter2");
     EXPECT_EQ(listOf(item), (std::vector<Program>{kChat, kMail}));
@@ -297,7 +299,7 @@ TEST_F(AccessTest, ADenialKeepsTheProgramQuietForAWhile)
     auto again = as(kChat);
     EXPECT_EQ(read(*again, again->openPlain(), item), std::string("error ") + protocol::errors::IsLocked);
     EXPECT_EQ(prompter.accessRequests.size(), 1u);
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     prompter.accessAnswer = AccessDecision::AllowOnce;
     EXPECT_EQ(read(*chat, session, item), "hunter2");
     EXPECT_EQ(prompter.accessRequests.size(), 2u);
@@ -335,7 +337,7 @@ TEST_F(AccessTest, TwoProgramsAreAskedOneAfterTheOther)
     EXPECT_EQ(valueOf(*backup, fromBackup), std::string("error ") + protocol::errors::IsLocked);
 }
 
-// The way libsecret goes: search, unlock what is locked through a prompt,
+// The way the reference client library goes: search, unlock what is locked through a prompt,
 // then read. Locked first, so the unlock card comes before the access card.
 TEST_F(AccessTest, LockedThenUnlockedThenAskedThroughThePrompt)
 {
@@ -415,11 +417,11 @@ TEST_F(AccessTest, ChangingOrRemovingAnotherProgramsItemAsksFirst)
     EXPECT_EQ(set.error().name, protocol::errors::AccessDenied);
     ASSERT_EQ(prompter.accessRequests.size(), 1u);
     EXPECT_EQ(prompter.accessRequests[0].purpose, AccessRequest::Purpose::Change);
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     const dbus::Reply removed = chat->call(item, protocol::ItemInterface, "Delete");
     EXPECT_EQ(removed.error().name, protocol::errors::AccessDenied);
     EXPECT_EQ(prompter.accessRequests.back().purpose, AccessRequest::Purpose::Delete);
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     // Storing over it with the same attributes is a change too.
     EXPECT_EQ(create(*chat, session, "Mail", {{"service", "mail"}}, "evil"),
               std::string("error ") + protocol::errors::AccessDenied);
@@ -430,7 +432,7 @@ TEST_F(AccessTest, ChangingOrRemovingAnotherProgramsItemAsksFirst)
     EXPECT_EQ(mail->property(item, protocol::ItemInterface, "Label")->get<std::string>(), "Mail");
     EXPECT_FALSE(mail->setProperty(item, protocol::ItemInterface, "Label", dbus::Variant(std::string("Mail 2"))).isError());
 
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     prompter.accessAnswer = AccessDecision::AllowOnce;
     EXPECT_EQ(create(*chat, session, "Mail", {{"service", "mail"}}, "replaced"), item);
     EXPECT_EQ(read(*mail, mailSession, item), "replaced");
@@ -460,6 +462,7 @@ TEST_F(AccessTest, APortalSecretIsItsAppsAndAskedForByOthers)
     putItem("Application key for org.example.Notes", {{"app_id", "org.example.Notes"}}, "app-secret");
     runFor(loop, 50ms);
     Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
     int ends[2];
     ASSERT_EQ(::pipe2(ends, O_CLOEXEC), 0);
     const dbus::Reply reply = portal.call(protocol::PortalPath, protocol::PortalSecretInterface, "RetrieveSecret",
@@ -516,7 +519,13 @@ TEST_F(AccessTest, NoAnswerInTimeFailsAndTheAnswerCountsNextTime)
     const std::string item = create(*mail, mail->openPlain(), "Mail", {{"service", "mail"}}, "hunter2");
     auto chat = as(kChat);
     const std::string session = chat->openPlain();
-    EXPECT_EQ(read(*chat, session, item), std::string("error ") + protocol::errors::IsLocked);
+    std::optional<dbus::Reply> reply;
+    dbus::PendingCall call = startRead(*chat, session, item, reply);
+    ASSERT_TRUE(runUntil(loop, [this] { return prompter.isAccessOpen(); }));
+    EXPECT_FALSE(reply.has_value());
+    EXPECT_EQ(fakeTime.timers.fire(3s), 1u);
+    ASSERT_TRUE(runUntil(loop, [&reply] { return reply.has_value(); }));
+    EXPECT_EQ(valueOf(*chat, reply), std::string("error ") + protocol::errors::IsLocked);
     EXPECT_TRUE(prompter.isAccessOpen());
     EXPECT_TRUE(server->isAskingForAccess());
     // The program went meanwhile: a known program's card stays.

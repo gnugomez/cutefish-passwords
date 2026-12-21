@@ -110,7 +110,7 @@ browser::PromptHandle BrowserPrompter::associate(const browser::AssociationReque
     content.site = request.databaseName;
     content.message = tr("A browser extension asks to connect to this database. Once connected, it can ask for "
                          "the logins and passkeys of the sites you visit, and each site still asks you first. "
-                         "Name the browser to recognise it later.");
+                         "Name the browser to recognize it later.");
     content.hasName = true;
     content.name = name;
     content.namePlaceholder = tr("Browser Name");

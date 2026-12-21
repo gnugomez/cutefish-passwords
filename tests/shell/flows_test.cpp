@@ -164,7 +164,7 @@ TEST_F(ShellTest, OtherCopiesOfTheDatabaseAreOfferedAndMerged)
     const std::string copy = scratch.file("db (conflicted copy 2026-12-01).kdbx");
     writeDatabase(copy, {{"", {{"Laptop only", "sam", "laptop secret", "", {}, {}}}}});
     const std::string foreign = scratch.file("db.sync-conflict-20261201.kdbx");
-    ASSERT_TRUE(test::writeDatabase(foreign, "another password", now, {{"", {{"x", "", "", "", {}, {}}}}}));
+    ASSERT_TRUE(shell::test::writeDatabase(foreign, "another password", now, {{"", {{"x", "", "", "", {}, {}}}}}));
     preferences->setDatabasePath(databasePath);
     start();
     unlockWith(kPassword);

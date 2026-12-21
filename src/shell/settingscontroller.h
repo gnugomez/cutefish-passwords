@@ -71,6 +71,9 @@ private:
     void chooseHardwareKey();
     void confirmHardwareKey(std::optional<hardware::KeySlot> key);
     void listKeys();
+    // Once the new credentials are on disk: the backups from before still
+    // open with the old ones, so deleting them is offered, once.
+    void offerBackupCleanup();
     ui::PreferencesData currentData() const;
     void refresh();
 
@@ -82,6 +85,7 @@ private:
     std::unique_ptr<ui::HardwareKeyDialog> m_keyDialog;
     // The key a change in progress puts on, remembered once it worked.
     std::optional<std::optional<hardware::KeySlot>> m_changingTo;
+    bool m_offerBackupCleanup = false;
     std::shared_ptr<char> m_alive = std::make_shared<char>();
     std::vector<cutefish::base::Subscription> m_subscriptions;
 };

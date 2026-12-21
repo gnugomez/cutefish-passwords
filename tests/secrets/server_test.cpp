@@ -42,6 +42,7 @@ protected:
         ServerOptions options;
         options.lookupWait = 3s;
         options.quietAfterDismiss = 1s;
+        fakeTime.use(options);
         options.saveWait = 2s;
         if (adjust)
             adjust(options);
@@ -104,6 +105,7 @@ protected:
         });
     }
 
+    FakeTime fakeTime;
     cutefish::base::EventLoop loop;
     MemoryStore store;
     FakePrompter prompter{&store};
@@ -390,7 +392,7 @@ TEST_F(ServerTest, DismissingAnswersIsLockedAndStaysQuiet)
     EXPECT_EQ(prompter.asked, 1);
 
     // Afterwards it asks again.
-    runFor(loop, 1200ms);
+    fakeTime.pass(1200ms);
     std::optional<dbus::Reply> later;
     dbus::PendingCall callLater = client.start(later, protocol::ServicePath, protocol::ServiceInterface, "SearchItems",
                                                protocol::Attributes{{"a", "1"}});
@@ -408,9 +410,14 @@ TEST_F(ServerTest, LockedSearchGivesUpAfterItsWait)
     startServer();
     store.setUnlocked(false);
     Client client(loop);
-    const dbus::Reply reply = client.call(protocol::ServicePath, protocol::ServiceInterface, "SearchItems",
+    std::optional<dbus::Reply> reply;
+    dbus::PendingCall call = client.start(reply, protocol::ServicePath, protocol::ServiceInterface, "SearchItems",
                                           protocol::Attributes{});
-    EXPECT_EQ(reply.error().name, protocol::errors::IsLocked);
+    ASSERT_TRUE(runUntil(loop, [this] { return prompter.isOpen(); }));
+    EXPECT_FALSE(reply.has_value());
+    EXPECT_EQ(fakeTime.timers.fire(300ms), 1u);
+    ASSERT_TRUE(runUntil(loop, [&] { return reply.has_value(); }));
+    EXPECT_EQ(reply->error().name, protocol::errors::IsLocked);
     EXPECT_EQ(server->waitingCallCount(), 0u);
     // The card stays for the user, and its answer still counts.
     EXPECT_TRUE(prompter.isOpen());
@@ -616,7 +623,10 @@ TEST_F(ServerTest, WritesWaitForTheSave)
     store.stateAfterWrite = WriteState{WriteState::Kind::Failed, "still full"};
     std::optional<dbus::Reply> slow;
     dbus::PendingCall third = client.start(slow, item, protocol::ItemInterface, "SetSecret", client.secret(session, "z"));
-    ASSERT_TRUE(runUntil(loop, [&] { return slow.has_value(); }, 5s));
+    ASSERT_TRUE(runUntil(loop, [&] { return store.writes == 3 && fakeTime.timers.running(2s) == 1; }));
+    EXPECT_FALSE(slow.has_value());
+    EXPECT_EQ(fakeTime.timers.fire(2s), 1u);
+    ASSERT_TRUE(runUntil(loop, [&] { return slow.has_value(); }));
     EXPECT_EQ(slow->error().name, protocol::errors::Failed);
     EXPECT_EQ(store.retries, 1);
 }

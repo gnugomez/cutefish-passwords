@@ -82,6 +82,10 @@ std::unique_ptr<cutefish::ui::ConfirmDialog> addHardwareKeyConfirmation(cutefish
                                                                         const std::string& keyName);
 // Before the hardware key is taken off: the password alone opens it then.
 std::unique_ptr<cutefish::ui::ConfirmDialog> removeHardwareKeyConfirmation(cutefish::ui::Window* parent);
+// After new credentials were saved: the `count` backups kept before still
+// open with the old ones.
+std::unique_ptr<cutefish::ui::ConfirmDialog> deleteOlderBackupsConfirmation(cutefish::ui::Window* parent,
+                                                                             size_t count);
 // Another program's connection to the browser is there: taking it over
 // leaves that program unreachable from the browser.
 std::unique_ptr<cutefish::ui::ConfirmDialog> replaceBrowserConnectionConfirmation(cutefish::ui::Window* parent,

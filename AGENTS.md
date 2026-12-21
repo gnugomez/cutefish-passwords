@@ -14,9 +14,16 @@ apply here. This file adds what is particular to Passwords.
   USB device. Every file a test uses lives in a temporary directory it
   creates; bus tests run on a private `dbus-daemon` started from the
   test's own configuration.
+- Register a test binary with `passwords_add_test(<target> <kind> ...)` in
+  its layer's `tests/<layer>/CMakeLists.txt`. Pure logic tests never go
+  into a scenario or layout binary. Mark a binary that opens a bus
+  connection `BUS`: it then refuses to run on any bus but a private one.
+- Take scratch directories from `tests/common/scratch_dir.h`, never a
+  hard-coded `/tmp` path, and fake timers from
+  `tests/common/fake_timers.h`: a test never waits for real time to pass.
 - Library code takes every path, bus and device list as a parameter and
-  never computes one from the user's home. Only `src/main.cpp` asks for
-  real locations.
+  never computes one from the user's home. Only the entry points,
+  `src/main.cpp` and `src/browser/host_main.cpp`, ask for real locations.
 - To run the application beside the installed one, give it
   `--config <file>`: it is then a separate instance with its own bus
   name, socket and backups, and it writes no keyring activation file.
@@ -45,7 +52,7 @@ apply here. This file adds what is particular to Passwords.
 ## Names
 
 Never name a third-party application, product or vendor in code,
-comments, tests, file names or commit messages; describe the behaviour
+comments, tests, file names or commit messages; describe the behavior
 instead. Format and standard names (KDBX, Argon2, RFC 6238, otpauth,
 Secret Service) are fine. The exception is an identifier a deliberate
 integration cannot work without, such as the browser extension's host

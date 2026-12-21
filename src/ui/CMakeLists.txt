@@ -1,10 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-find_package(CutefishToolkit REQUIRED)
-
-include(${PROJECT_SOURCE_DIR}/src/browser/fields.cmake)
-
 # What the views show, worked out from the model: no toolkit, so the logic
 # tests reach it without a window.
 add_library(passwords-ui-data STATIC

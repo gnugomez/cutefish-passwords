@@ -12,6 +12,9 @@
 #include "vault/editing.h"
 #include "vault/storage.h"
 
+#include "common/fake_timers.h"
+#include "common/scratch_dir.h"
+
 #include "base/event_loop.h"
 #include "base/thread_pool.h"
 
@@ -28,88 +31,9 @@
 
 namespace passwords::app::test {
 
-// A folder of its own under the system's temporary folder, removed with it.
-class ScratchDir
-{
-public:
-    ScratchDir()
-    {
-        std::string pattern = (std::filesystem::temp_directory_path() / "passwords-app-XXXXXX").string();
-        if (mkdtemp(pattern.data()))
-            m_path = pattern;
-    }
-    ~ScratchDir()
-    {
-        std::error_code error;
-        if (m_path.empty())
-            return;
-        std::filesystem::permissions(m_path, std::filesystem::perms::owner_all, error);
-        std::filesystem::remove_all(m_path, error);
-    }
-
-    ScratchDir(const ScratchDir&) = delete;
-    ScratchDir& operator=(const ScratchDir&) = delete;
-
-    const std::string& path() const { return m_path; }
-    std::string file(const std::string& name) const { return m_path + "/" + name; }
-
-private:
-    std::string m_path;
-};
-
-// Fires only when a test says so.
-class FakeTimer final : public Timer
-{
-public:
-    void start(std::chrono::milliseconds interval) override
-    {
-        m_interval = interval;
-        m_active = true;
-        ++starts;
-    }
-    void stop() override { m_active = false; }
-    bool isActive() const override { return m_active; }
-
-    std::chrono::milliseconds interval() const { return m_interval; }
-    // Runs the timeout as the loop would; false when not running.
-    bool fire()
-    {
-        if (!m_active)
-            return false;
-        m_active = false;
-        if (onTimeout)
-            onTimeout();
-        return true;
-    }
-
-    int starts = 0;
-
-private:
-    std::chrono::milliseconds m_interval{0};
-    bool m_active = false;
-};
-
-// Every timer made, in the order they were made.
-class FakeTimers
-{
-public:
-    TimerFactory factory()
-    {
-        return [this]() -> std::unique_ptr<Timer> {
-            auto timer = std::make_unique<FakeTimer>();
-            m_timers.push_back(timer.get());
-            return timer;
-        };
-    }
-
-    FakeTimer& at(size_t index) { return *m_timers.at(index); }
-    size_t size() const { return m_timers.size(); }
-    // Forgets them, once what made them is gone.
-    void clear() { m_timers.clear(); }
-
-private:
-    std::vector<FakeTimer*> m_timers;
-};
+using passwords::test::FakeTimer;
+using passwords::test::FakeTimers;
+using passwords::test::ScratchDir;
 
 class FakeWatches
 {

@@ -48,6 +48,7 @@ protected:
         ServerOptions options;
         options.lookupWait = 5s;
         options.quietAfterDismiss = 1s;
+        fakeTime.use(options);
         server = std::make_unique<Server>(store, prompter, bus.get(), options, &loop);
         ASSERT_TRUE(server->publish());
         ASSERT_EQ(server->claim(), Server::Claim::Owned);
@@ -130,11 +131,13 @@ protected:
         options.askBeforeAccess = true;
         options.quietAfterDeny = 1s;
         options.allowOnceGrace = 1s;
+        fakeTime.use(options);
         server = std::make_unique<Server>(store, prompter, bus.get(), options, &loop);
         ASSERT_TRUE(server->publish());
         ASSERT_EQ(server->claim(), Server::Claim::Owned);
     }
 
+    FakeTime fakeTime;
     cutefish::base::EventLoop loop;
     ScratchDir scratch;
     MemoryStore store;
@@ -291,7 +294,7 @@ TEST_F(ClientTest, EachProgramThroughTheClientHasItsOwnAccess)
     EXPECT_NE(runThrough(chat, "lookup service mail").exitCode, 0);
     EXPECT_EQ(prompter.accessRequests.size(), 1u);
 
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     prompter.accessAnswer = AccessDecision::AlwaysAllow;
     ClientRun allowed = runThrough(chat, "lookup service mail");
     ASSERT_EQ(allowed.exitCode, 0) << allowed.error;
@@ -312,7 +315,7 @@ TEST_F(ClientTest, EachProgramThroughTheClientHasItsOwnAccess)
 
     // Storing over another program's item asks too.
     prompter.accessAnswer = AccessDecision::Deny;
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     EXPECT_NE(run({"store", "--label=Mail", "service", "mail"}, "evil").exitCode, 0);
     EXPECT_EQ(store.entries().front().entry->value(model::fields::Password), "hunter2");
 }

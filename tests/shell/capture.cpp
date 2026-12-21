@@ -530,7 +530,7 @@ int main(int argc, char** argv)
             shell.unlockPrompt().close();
         }
         // A program asks the keyring while it is locked.
-        if (shell.unlockPrompt().show(shell::UnlockReason{shell::UnlockReason::Asker::App, "mail-sync"})
+        if (shell.unlockPrompt().show(shell::UnlockReason{shell::UnlockReason::Asker::App, "mail-sync", "/usr/bin/mail-sync"})
             && shell.unlockPrompt().prompt()->window()) {
             ui::PromptDialog* unlock = shell.unlockPrompt().prompt();
             unlock->window()->setScale(scale);

@@ -43,6 +43,8 @@ inline constexpr const char* PortalPath = "/org/freedesktop/portal/desktop";
 inline constexpr const char* PortalSecretInterface = "org.freedesktop.impl.portal.Secret";
 inline constexpr const char* PortalRequestInterface = "org.freedesktop.impl.portal.Request";
 inline constexpr const char* PortalRequestPrefix = "/org/freedesktop/portal/desktop/request/";
+// The desktop portal itself: only its owner may ask for an app's secret.
+inline constexpr const char* PortalFrontendName = "org.freedesktop.portal.Desktop";
 // The attribute naming the app a portal secret belongs to, and the schema
 // it is stored under, as the reference provider keeps them, so that an
 // imported per-app secret keeps opening the app's data.

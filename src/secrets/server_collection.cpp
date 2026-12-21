@@ -170,7 +170,7 @@ bool Server::Impl::storeItem(const std::optional<std::string>& label,
         return false;
     }
     if (!owner.empty() && (!creator || programKey(creator->program).empty()))
-        grants[{owner, *created}] = Clock::now() + options.allowOnceGrace;
+        grants[{owner, *created}] = options.clock() + options.allowOnceGrace;
     path = itemPathFor(*created);
     return true;
 }

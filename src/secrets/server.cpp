@@ -68,6 +68,11 @@ Server::Impl::~Impl()
     portalRequests.clear();
     for (PortalRequest& request : requests)
         request.call->reply(uint32_t(2), dbus::VariantMap{});
+    portalWatch = {};
+    std::vector<std::shared_ptr<dbus::MethodCall>> unverified = std::move(unverifiedPortalCalls);
+    unverifiedPortalCalls.clear();
+    for (const std::shared_ptr<dbus::MethodCall>& call : unverified)
+        call->replyError(protocol::errors::Failed, "The provider stopped");
     portalObject.reset();
     prompts.clear();
     sessions.clear();
@@ -358,6 +363,7 @@ bool Server::publish()
     if (d->published)
         return true;
     if (!d->publishService() || !d->publishCollection() || (d->options.servePortal && !d->publishPortal())) {
+        d->portalWatch = {};
         d->portalObject.reset();
         d->collectionObjects.clear();
         d->serviceObject.reset();

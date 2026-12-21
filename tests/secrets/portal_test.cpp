@@ -31,6 +31,7 @@ protected:
         ASSERT_TRUE(bus);
         ServerOptions options;
         options.quietAfterDismiss = 1s;
+        fakeTime.use(options);
         options.saveWait = 2s;
         server = std::make_unique<Server>(store, prompter, bus.get(), options, &loop);
         ASSERT_TRUE(server->publish());
@@ -80,6 +81,7 @@ protected:
         return finish(readEnd);
     }
 
+    FakeTime fakeTime;
     cutefish::base::EventLoop loop;
     std::unique_ptr<dbus::Connection> bus;
     MemoryStore store;
@@ -92,6 +94,7 @@ protected:
 TEST_F(PortalTest, ANewAppGetsASecretThatStaysTheSame)
 {
     Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
     const Answer first = retrieve(portal, "org.example.Notes");
     EXPECT_EQ(first.response, 0u);
     EXPECT_EQ(first.bytes.size(), 64u);
@@ -124,6 +127,7 @@ TEST_F(PortalTest, AnImportedSecretIsHandedOutAsItIs)
     store.putExternally(imported);
 
     Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
     const Answer answer = retrieve(portal, "org.example.Notes");
     EXPECT_EQ(answer.response, 0u);
     EXPECT_EQ(answer.bytes, std::string("\x01\x02\xff\x00\x10", 5));
@@ -134,6 +138,7 @@ TEST_F(PortalTest, LockedWaitsForTheUnlockAndNamesTheApp)
 {
     store.setUnlocked(false);
     Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
     int readEnd = -1;
     start(portal, "org.example.Notes", readEnd);
     ASSERT_TRUE(runUntil(loop, [this] { return prompter.isOpen(); }));
@@ -151,6 +156,7 @@ TEST_F(PortalTest, DismissedOrClosedIsCancelled)
 {
     store.setUnlocked(false);
     Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
     int readEnd = -1;
     start(portal, "org.example.Notes", readEnd);
     ASSERT_TRUE(runUntil(loop, [this] { return prompter.isOpen(); }));
@@ -161,7 +167,7 @@ TEST_F(PortalTest, DismissedOrClosedIsCancelled)
     EXPECT_TRUE(store.entries().empty());
 
     // After the quiet time: the portal closes the request itself.
-    runFor(loop, 1100ms);
+    fakeTime.pass(1100ms);
     start(portal, "org.example.Notes", readEnd);
     ASSERT_TRUE(runUntil(loop, [this] { return prompter.isOpen(); }));
     EXPECT_TRUE(portal.call(kRequest, protocol::PortalRequestInterface, "Close"));
@@ -172,6 +178,7 @@ TEST_F(PortalTest, DismissedOrClosedIsCancelled)
 TEST_F(PortalTest, AnAppWithoutAnIdIsRefused)
 {
     Client portal(loop);
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
     const Answer answer = retrieve(portal, "");
     EXPECT_EQ(answer.response, 2u);
     EXPECT_TRUE(store.entries().empty());
@@ -181,9 +188,60 @@ TEST_F(PortalTest, AFailedSaveHandsNothingOut)
 {
     store.stateAfterWrite = WriteState{WriteState::Kind::Failed, "disk full"};
     Client portal(loop);
-    const Answer answer = retrieve(portal, "org.example.Notes");
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
+    int readEnd = -1;
+    start(portal, "org.example.Notes", readEnd);
+    // The save fails, is tried again, and is waited for no longer.
+    ASSERT_TRUE(runUntil(loop, [this] { return fakeTime.timers.running(2s) == 1; }));
+    EXPECT_FALSE(reply.has_value());
+    EXPECT_EQ(fakeTime.timers.fire(2s), 1u);
+    const Answer answer = finish(readEnd);
     EXPECT_EQ(answer.response, 2u);
     EXPECT_TRUE(answer.bytes.empty());
+}
+
+TEST_F(PortalTest, AnyoneButThePortalIsRefusedWithoutACard)
+{
+    Client other(loop);
+    int readEnd = -1;
+    start(other, "org.example.Notes", readEnd);
+    ASSERT_TRUE(runUntil(loop, [this] { return reply.has_value(); }));
+    EXPECT_EQ(reply->error().name, protocol::errors::AccessDenied);
+    reply.reset();
+    pending.reset();
+    ::close(readEnd);
+    EXPECT_TRUE(store.entries().empty());
+
+    // Locked, nothing asks either.
+    store.setUnlocked(false);
+    start(other, "org.example.Notes", readEnd);
+    ASSERT_TRUE(runUntil(loop, [this] { return reply.has_value(); }));
+    EXPECT_EQ(reply->error().name, protocol::errors::AccessDenied);
+    ::close(readEnd);
+    EXPECT_EQ(prompter.asked, 0);
+    EXPECT_EQ(server->portalRequestCount(), 0u);
+}
+
+TEST_F(PortalTest, OnlyThePortalsCurrentOwnerIsAnswered)
+{
+    Client first(loop);
+    ASSERT_TRUE(first.own(protocol::PortalFrontendName));
+    EXPECT_EQ(retrieve(first, "org.example.Notes").response, 0u);
+
+    // The portal restarts under another connection.
+    first.release(protocol::PortalFrontendName);
+    Client second(loop);
+    ASSERT_TRUE(second.own(protocol::PortalFrontendName));
+    int readEnd = -1;
+    start(first, "org.example.Notes", readEnd);
+    ASSERT_TRUE(runUntil(loop, [this] { return reply.has_value(); }));
+    EXPECT_EQ(reply->error().name, protocol::errors::AccessDenied);
+    reply.reset();
+    pending.reset();
+    ::close(readEnd);
+    const Answer answer = retrieve(second, "org.example.Notes");
+    EXPECT_EQ(answer.response, 0u);
+    EXPECT_EQ(answer.bytes.size(), 64u);
 }
 
 } // namespace

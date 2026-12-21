@@ -28,6 +28,7 @@ class Card;
 class Footnote;
 class LinkLabel;
 class NavigationRow;
+class SettingRow;
 
 // The preferences' content in Settings' cards: the database file with
 // Change…, when to lock, when to clear the clipboard, the open database's
@@ -89,8 +90,11 @@ private:
     DatabaseRow* m_hardwareKey;
     Footnote* m_keyNote;
     Card* m_filesCard;
+    SettingRow* m_saveMethodRow;
     cutefish::ui::RowComboBox* m_saveMethod;
+    SettingRow* m_keepBackupsRow;
     cutefish::ui::Switch* m_keepBackups;
+    SettingRow* m_backupCountRow;
     cutefish::ui::RowComboBox* m_backupCount;
     DatabaseRow* m_backups;
     Footnote* m_filesNote;
@@ -99,14 +103,19 @@ private:
     Card* m_browserCard;
     Footnote* m_browserNote;
     Footnote* m_browserStatus;
+    SettingRow* m_browserSwitchRow;
     cutefish::ui::Switch* m_browserSwitch;
     std::vector<PreferencesData::Browser> m_shownBrowsers;
+    std::vector<SettingRow*> m_browserRows;
     std::vector<cutefish::ui::Switch*> m_browserSwitches;
     Card* m_keyringCard;
     NavigationRow* m_keyringRow;
     DatabaseRow* m_database;
+    SettingRow* m_lockAfterRow;
     cutefish::ui::RowComboBox* m_lockAfter;
+    SettingRow* m_lockWithScreenRow;
     cutefish::ui::Switch* m_lockWithScreen;
+    SettingRow* m_clearClipboardRow;
     cutefish::ui::RowComboBox* m_clearClipboard;
 };
 

@@ -4,12 +4,15 @@
 #include "vault/editing.h"
 #include "vault/storage.h"
 
+#include "common/scratch_dir.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -25,9 +28,8 @@ class StorageTest : public testing::Test
 protected:
     void SetUp() override
     {
-        std::string pattern = (fs::temp_directory_path() / "passwords-storage-XXXXXX").string();
-        ASSERT_NE(mkdtemp(pattern.data()), nullptr);
-        m_directory = pattern;
+        m_scratch = std::make_unique<passwords::test::ScratchDir>("passwords-storage");
+        m_directory = m_scratch->path();
 
         kdbx::KdfParameters parameters = kdbx::KdfParameters::createDefault();
         parameters.iterations = 1;
@@ -38,13 +40,6 @@ protected:
         const kdbx::Result<kdbx::TransformedKey> derived = kdbx::deriveKey(composite, parameters);
         ASSERT_TRUE(derived) << derived.error.detail;
         m_key = *derived.value;
-    }
-
-    void TearDown() override
-    {
-        std::error_code error;
-        fs::permissions(m_directory, fs::perms::owner_all, error);
-        fs::remove_all(m_directory, error);
     }
 
     std::string file(const std::string& name) const { return m_directory + "/" + name; }
@@ -106,6 +101,7 @@ protected:
         return result.identity;
     }
 
+    std::unique_ptr<passwords::test::ScratchDir> m_scratch;
     std::string m_directory;
     kdbx::TransformedKey m_key;
 };
@@ -129,6 +125,34 @@ TEST_F(StorageTest, CreatesAFileThatReadsBackWithItsIdentity)
     ASSERT_TRUE(opened);
     EXPECT_TRUE(*opened.value == original);
     EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"});
+}
+
+TEST_F(StorageTest, TheBackupsKeptAreListedAndRemoved)
+{
+    const std::string path = file("db.kdbx");
+    const std::string directory = file("backups");
+    std::filesystem::create_directories(directory);
+    EXPECT_TRUE(existingBackups(path, directory).empty());
+
+    const std::string kept = backupPath(path, directory);
+    for (const std::string& name : {kept, kept + ".1", kept + ".3", path + ".bak", path + ".bak.2"})
+        std::ofstream(name) << "old";
+    // Only the file's own, and no link.
+    std::ofstream(file("other.kdbx.bak")) << "x";
+    std::filesystem::create_symlink(file("other.kdbx.bak"), kept + ".2");
+    std::filesystem::create_directory(path + ".bak.1");
+
+    const std::vector<std::string> found = existingBackups(path, directory);
+    EXPECT_EQ(found, (std::vector<std::string>{kept, kept + ".1", kept + ".3", path + ".bak", path + ".bak.2"}));
+    EXPECT_EQ(existingBackups(path, {}), (std::vector<std::string>{path + ".bak", path + ".bak.2"}));
+
+    EXPECT_TRUE(removeBackups(found).empty());
+    EXPECT_TRUE(existingBackups(path, directory).empty());
+    EXPECT_TRUE(std::filesystem::exists(file("other.kdbx.bak")));
+    EXPECT_TRUE(std::filesystem::is_symlink(kept + ".2"));
+    EXPECT_TRUE(std::filesystem::is_directory(path + ".bak.1"));
+    // Gone meanwhile is no failure.
+    EXPECT_TRUE(removeBackups(found).empty());
 }
 
 TEST_F(StorageTest, AbsentRefusesAnExistingFile)

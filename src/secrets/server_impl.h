@@ -200,6 +200,9 @@ struct Server::Impl
     // server_portal.cpp
     bool publishPortal();
     void retrieveSecret(dbus::MethodCall& call);
+    // The portal's owner changed (empty: none); calls held until it was
+    // known are answered.
+    void portalOwnerChanged(const std::string& owner);
     void answerPortal(uint64_t id);
     // Replies and forgets the request: 0 done, 1 cancelled, 2 failed.
     void finishPortal(uint64_t id, uint32_t response);
@@ -312,6 +315,11 @@ struct Server::Impl
     std::map<std::pair<std::string, model::Uuid>, Clock::time_point> denials;
 
     std::unique_ptr<dbus::Object> portalObject;
+    // The connection that owns the portal's name, once the bus said.
+    std::optional<std::string> portalOwner;
+    dbus::NameWatch portalWatch;
+    // RetrieveSecret calls that came before the bus said who the portal is.
+    std::vector<std::shared_ptr<dbus::MethodCall>> unverifiedPortalCalls;
     std::vector<PortalRequest> portalRequests;
     uint64_t nextPortalRequest = 1;
 

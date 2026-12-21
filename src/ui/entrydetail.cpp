@@ -137,7 +137,7 @@ public:
         m_subtitle->setVisible(!m_subtitle->text().empty());
         m_favourite = addChild<GlyphButton>(entry.favourite ? "favourite-filled" : "favourite");
         m_favourite->setName("detail:favourite");
-        m_favourite->setToolTip(entry.favourite ? tr("Remove from Favourites") : tr("Add to Favourites"));
+        m_favourite->setToolTip(entry.favourite ? tr("Remove from Favorites") : tr("Add to Favorites"));
         m_favourite->setColor(entry.favourite ? std::optional<ColorRecipe>(PasswordsColor::CategoryFavourites)
                                               : std::optional<ColorRecipe>(ColorId::DisabledText));
         m_favourite->setVisible(!entry.inRecentlyDeleted);

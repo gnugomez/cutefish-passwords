@@ -40,6 +40,7 @@ Keyring::Keyring(Services& services, secrets::Prompter& prompter, KeyringOptions
     : m_services(services)
     , m_prompter(prompter)
     , m_options(std::move(options))
+    , m_loop(cutefish::base::EventLoop::current())
 {
     if (!isAvailable())
         return;
@@ -95,6 +96,16 @@ void Keyring::apply()
         m_server->setAskBeforeAccess(m_services.preferences.keyringAsksBeforeAccess());
 }
 
+void Keyring::later(std::function<void()> task)
+{
+    cutefish::base::EventLoop* loop = m_loop ? m_loop : cutefish::base::EventLoop::current();
+    // Without a loop nothing else runs meanwhile: now is as late as it gets.
+    if (loop)
+        loop->post(std::move(task));
+    else
+        task();
+}
+
 void Keyring::start()
 {
     secrets::ServerOptions options;
@@ -113,13 +124,11 @@ void Keyring::start()
     claim();
     std::weak_ptr<bool> alive = m_alive;
     m_watch = m_options.bus->watchName(secrets::protocol::BusName, [this, alive](const std::string& owner) {
-        // Not from within the watch's own call.
-        if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current()) {
-            loop->post([this, alive, owner] {
-                if (!alive.expired())
-                    ownerChanged(owner);
-            });
-        }
+        // Not from within the watch's own call, which ownerChanged() may end.
+        later([this, alive, owner] {
+            if (!alive.expired())
+                ownerChanged(owner);
+        });
     });
     writeActivationFile(true);
 }
@@ -293,8 +302,7 @@ bool Keyring::startImport()
         auto subscriptions =
             std::make_shared<std::vector<cutefish::base::Subscription>>(std::move(m_importSubscriptions));
         m_importSubscriptions.clear();
-        if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
-            loop->post([going, subscriptions] {});
+        later([going, subscriptions] {});
         changed.emit();
     }));
     changed.emit();

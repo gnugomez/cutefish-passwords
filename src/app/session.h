@@ -267,6 +267,9 @@ public:
     // a key on the database now must answer first, and the new one must be
     // plugged in. Then as changeCredentials().
     bool changeHardwareKey(std::optional<hardware::KeySlot> key);
+    // New credentials are in use but the file on disk is still encrypted
+    // with the ones before: their save has not got through yet.
+    bool hasUnsavedCredentials() const { return m_previousKey.has_value(); }
     // Why the last change of credentials failed; nullopt when it did not.
     std::optional<UnlockError> credentialFailure() const { return m_credentialFailure; }
 

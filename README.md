@@ -7,7 +7,7 @@ on any device, and a sync folder of your choice carries it between them.
 
 <img src="screenshots/passwords.png" alt="Passwords" width="920">
 
-- Categories (All, Favourites, Passkeys, Codes, Security, Recently
+- Categories (All, Favorites, Passkeys, Codes, Security, Recently
   Deleted), the database's groups and tags, search and sorting.
 - One-time codes (RFC 6238) from `otpauth://` URIs and the older field
   forms; a password generator; a security view of weak and reused
@@ -57,9 +57,12 @@ cmake --build build-tests
 ctest --test-dir build-tests --output-on-failure
 ```
 
-Run the tests only through `ctest`: it starts the private bus some of
-them need. `-DPASSWORDS_CAPTURE_DIRECTORY=<dir>` adds tests that render
-the windows to pictures in that directory.
+Run the tests only through `ctest`: it runs each test in namespaces of
+its own with a scratch home and `/tmp`, and starts the private bus some of
+them need (the toolkit's `isolate.py`, in `tests/common/`, needs
+unprivileged user namespaces). `-DPASSWORDS_CAPTURE_DIRECTORY=<dir>` adds
+tests that render the windows to pictures in that directory, and
+`-DPASSWORDS_BENCHMARKS=ON` adds the vault benchmark.
 
 ## Use
 

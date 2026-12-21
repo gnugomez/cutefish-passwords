@@ -4,8 +4,13 @@
 #pragma once
 
 #include "secrets/prompter.h"
+#include "secrets/server.h"
 #include "secrets/protocol.h"
 #include "secrets/store.h"
+
+#include "common/fake_timers.h"
+#include "common/private_bus.h"
+#include "common/scratch_dir.h"
 
 #include "base/dbus.h"
 #include "base/event_loop.h"
@@ -30,28 +35,27 @@ bool runUntil(cutefish::base::EventLoop& loop, const std::function<bool()>& cond
 // Runs the loop for a while, for what must not happen.
 void runFor(cutefish::base::EventLoop& loop, std::chrono::milliseconds time);
 
-// Empty when the bus the tests reach is one of their own, started for this
-// run by the launcher with the configuration beside the tests (no service
-// directory, so nothing installed can be started on it): otherwise the
-// reason it may be the user's real session bus. Every test that touches a
-// bus asserts this first.
-std::string privateBusProblem();
+using passwords::test::privateBusProblem;
+using passwords::test::ScratchDir;
 
-// A folder of its own under the system's temporary folder, removed with it.
-class ScratchDir
+// The server's timers and clock, moved on by the test instead of waiting.
+struct FakeTime
 {
-public:
-    ScratchDir();
-    ~ScratchDir();
+    void use(ServerOptions& options)
+    {
+        options.timers = timers.factory();
+        options.clock = [this] { return now; };
+    }
+    // Lets `time` pass; what that sets off is delivered by the loop as the
+    // test goes on.
+    void pass(std::chrono::milliseconds time)
+    {
+        now += time;
+        timers.elapse(time);
+    }
 
-    ScratchDir(const ScratchDir&) = delete;
-    ScratchDir& operator=(const ScratchDir&) = delete;
-
-    const std::string& path() const { return m_path; }
-    std::string file(const std::string& name) const { return m_path + "/" + name; }
-
-private:
-    std::string m_path;
+    passwords::test::FakeTimers timers;
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 };
 
 // A store in memory: entries of one group, a lock state and a write state
@@ -161,6 +165,9 @@ public:
     std::string name() const { return m_connection ? m_connection->uniqueName() : std::string(); }
     // Drops the connection, as a program that exits.
     void disconnect() { m_connection.reset(); }
+    // Takes a well-known name, as the desktop portal holds its own.
+    bool own(const std::string& name) { return m_connection && m_connection->requestName(name); }
+    void release(const std::string& name) { m_connection->releaseName(name); }
 
     template<typename... Args>
     dbus::Reply call(const std::string& path, const std::string& interface, const std::string& method,

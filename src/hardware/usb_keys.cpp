@@ -68,6 +68,10 @@ private:
 
 // A key opened with its keyboard interface claimed; released and closed
 // when it goes, which gives the interface back to the kernel's driver.
+// libusb reattaches the driver it detached on release; where that did not
+// happen (release failed, or auto-detach is not supported) the driver is
+// attached here, so that the key keeps typing its one-time codes. Not
+// covered by tests: that needs a key plugged in.
 class OpenKey
 {
 public:
@@ -78,7 +82,9 @@ public:
             m_handle = nullptr;
             return;
         }
-        libusb_set_auto_detach_kernel_driver(m_handle, 1);
+        m_driverWasActive = libusb_kernel_driver_active(m_handle, kInterface) == 1;
+        if (libusb_set_auto_detach_kernel_driver(m_handle, 1) != LIBUSB_SUCCESS && m_driverWasActive)
+            libusb_detach_kernel_driver(m_handle, kInterface);
         error = libusb_claim_interface(m_handle, kInterface);
         m_claimed = error == 0;
     }
@@ -86,6 +92,8 @@ public:
     {
         if (m_claimed)
             libusb_release_interface(m_handle, kInterface);
+        if (m_handle && m_driverWasActive && libusb_kernel_driver_active(m_handle, kInterface) == 0)
+            libusb_attach_kernel_driver(m_handle, kInterface);
         if (m_handle)
             libusb_close(m_handle);
     }
@@ -99,6 +107,7 @@ public:
 private:
     libusb_device_handle* m_handle = nullptr;
     bool m_claimed = false;
+    bool m_driverWasActive = false;
 };
 
 class UsbKeys final : public HardwareKeys

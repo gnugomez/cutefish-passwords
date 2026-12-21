@@ -38,14 +38,14 @@ ProgramName programName(const secrets::Program& program)
     case Kind::Unknown:
         shown.name = tr("An app");
         if (!helper.empty())
-            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", helper}}));
+            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", program.helper}}));
         break;
     case Kind::Executable:
     case Kind::Script:
         shown.name = baseName(program.path);
         shown.notes.push_back(program.path);
         if (!helper.empty())
-            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", helper}}));
+            shown.notes.push_back(format(tr("Through {helper}"), {{"helper", program.helper}}));
         break;
     case Kind::Terminal:
         shown.name = format(tr("{helper} (run from {terminal})"),
@@ -218,7 +218,8 @@ secrets::PromptHandle KeyringPrompter::unlock(const secrets::UnlockRequest& requ
     if (!windowAsks) {
         if (!m_card.isOpen())
             pending->ownsCard = true;
-        if (!m_card.show(UnlockReason{UnlockReason::Asker::App, name})) {
+        const std::string path = request.appId.empty() ? request.caller.executable : std::string();
+        if (!m_card.show(UnlockReason{UnlockReason::Asker::App, name, path})) {
             answer(false);
             return {};
         }
