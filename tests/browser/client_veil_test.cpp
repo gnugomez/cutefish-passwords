@@ -190,9 +190,12 @@ TEST_F(VeiledClientTest, LogInsAskedForByAPageLoadAskNothing)
 TEST_F(VeiledClientTest, AGestureAsksOnceAndTheLoginsFollowTheUnlock)
 {
     pairAndLock();
+    // The pairing is tested again after the lock: the unlock is asked once
+    // it passes.
     ASSERT_TRUE(client.open(send(hashRequest(true))));
-    EXPECT_EQ(unlocks, 1);
+    EXPECT_EQ(unlocks, 0);
     ASSERT_TRUE(testAssociate());
+    EXPECT_EQ(unlocks, 1);
     const size_t before = replies.size();
     post(loginRequest());
     EXPECT_EQ(replies.size(), before);
@@ -208,6 +211,60 @@ TEST_F(VeiledClientTest, AGestureAsksOnceAndTheLoginsFollowTheUnlock)
     ASSERT_TRUE(logins) << replies.back().serialize();
     ASSERT_EQ((*logins)["entries"].size(), 1u);
     EXPECT_EQ((*logins)["entries"][0]["login"].toString(), "alice");
+}
+
+// triggerUnlock is outside the sealed message: a process that is not a
+// paired browser cannot use it, nor anything else, to bring up the unlock.
+TEST_F(VeiledClientTest, AnUnpairedClientCannotAskForTheUnlock)
+{
+    store.setCustomData("KPXC_BROWSER_Laptop", envelope::toBase64(envelope::generateKeyPair().publicKey));
+    known = knownDatabase(store.data, "/db.kdbx");
+    ASSERT_TRUE(known);
+    store.setUnlocked(false);
+    ASSERT_TRUE(client.acceptKeys(send(client.changePublicKeys())));
+
+    ASSERT_TRUE(client.open(send(hashRequest(true))));
+    EXPECT_FALSE(testAssociate());
+    EXPECT_EQ(errorCode(send(loginRequest())), int(Error::AssociationFailed));
+    Value inner = Value::object();
+    inner.insert("url", "https://example.com/");
+    inner.insert("login", "bob");
+    inner.insert("password", "x");
+    EXPECT_EQ(errorCode(send(client.request(actions::SetLogin, inner))), int(Error::AssociationFailed));
+    EXPECT_EQ(errorCode(send(passkeyRequest())), int(Error::AssociationFailed));
+    send(hashRequest(true));
+    EXPECT_EQ(unlocks, 0);
+    EXPECT_EQ(session->heldRequests(), 0u);
+}
+
+// Pairing while locked is answered as the locked database answers, and asks
+// nothing: else the pairing question could follow the user's own unlock.
+TEST_F(VeiledClientTest, PairingWhileLockedAsksNothing)
+{
+    pairAndLock();
+    ASSERT_TRUE(testAssociate());
+    const size_t asked = prompter.associations.size();
+    TestClient stranger("client-2");
+    client = stranger;
+    ASSERT_TRUE(client.acceptKeys(send(client.changePublicKeys())));
+    Value inner = Value::object();
+    inner.insert("key", envelope::toBase64(client.keys.publicKey));
+    inner.insert("idKey", envelope::toBase64(client.idKeys.publicKey));
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_FALSE(call(actions::Associate, inner));
+        EXPECT_EQ(errorCode(last), int(Error::DatabaseNotOpened));
+    }
+    EXPECT_EQ(unlocks, 0);
+    EXPECT_EQ(session->heldRequests(), 0u);
+    EXPECT_EQ(prompter.associations.size(), asked);
+}
+
+TEST_F(VeiledClientTest, AGestureOfATestedPairingAsksAtOnce)
+{
+    pairAndLock();
+    ASSERT_TRUE(testAssociate());
+    ASSERT_TRUE(client.open(send(hashRequest(true))));
+    EXPECT_EQ(unlocks, 1);
 }
 
 TEST_F(VeiledClientTest, ADismissedUnlockDeclinesAndStaysQuiet)

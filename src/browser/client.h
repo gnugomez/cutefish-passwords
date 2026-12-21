@@ -44,23 +44,44 @@ struct ClientPolicy
     std::chrono::milliseconds promptTimeout{120000};
     // After an unlock or a pairing question ends without a yes (dismissed,
     // denied, unanswered, or withdrawn by the browser), nothing asks it
-    // again for any browser for the first time, and for the connection
-    // that asked for the second: requests meanwhile are answered at once,
-    // so that no client can bring a question back in a loop.
+    // again for any browser for the first time, and for the second for
+    // every connection of the program that asked (the same user and
+    // executable, so that connecting again does not get round it):
+    // requests meanwhile are answered at once, so that no client can bring
+    // a question back in a loop.
     std::chrono::milliseconds quietAfterDismiss{10000};
     std::chrono::milliseconds connectionQuietAfterDismiss{60000};
-    // Questions waiting for the user at once, across all clients.
+    // Questions waiting for the user at once, across all clients, and for
+    // the clients of one peer process.
     size_t maxPendingPrompts = 4;
+    size_t maxPendingPromptsPerPeer = 2;
     // The server's loop's timers when unset.
     app::TimerFactory timers;
 };
 
-// The quiet times of one connection to the server, which its clients
-// share (ClientPolicy::connectionQuietAfterDismiss).
+// The quiet times of one program connected to the server, which the
+// clients of all its connections share
+// (ClientPolicy::connectionQuietAfterDismiss).
 struct ConnectionQuiet
 {
     std::unique_ptr<app::Timer> unlock;
     std::unique_ptr<app::Timer> associate;
+};
+
+// The process at the other end of a connection, as its pairing question
+// names it, and what the clients of its connections share.
+struct ConnectionPeer
+{
+    // The executable's path and its parent's name; empty when unknown.
+    // They name who asks and prove nothing.
+    std::string executable;
+    std::string parentName;
+    // The executable is the host relay the manifests name.
+    bool isHostRelay = false;
+    // Shared with every connection of the same user and executable.
+    std::shared_ptr<ConnectionQuiet> quiet = std::make_shared<ConnectionQuiet>();
+    // Questions waiting for the clients of this process's connections.
+    std::shared_ptr<size_t> pendingPrompts = std::make_shared<size_t>(0);
 };
 
 // What the clients of one server share.
@@ -75,7 +96,7 @@ struct ClientContext
     bool unlockRequested = false;
     // The quiet times for every connection (ClientPolicy::quietAfterDismiss).
     ConnectionQuiet quiet;
-    // The connection whose request asked for the unlock.
+    // The quiet times of the program whose request asked for the unlock.
     std::weak_ptr<ConnectionQuiet> unlockAsker;
     // What is known of the database while it is locked; null, or a null
     // result: nothing, and every request is told it is not open.
@@ -104,8 +125,8 @@ class ClientSession
 public:
     using Send = std::function<void(const cutefish::base::json::Value&)>;
 
-    // `quiet` is the connection's; null: one of this client's own.
-    ClientSession(ClientContext& context, Send send, std::shared_ptr<ConnectionQuiet> quiet = nullptr);
+    // `peer` is the connection's; null: one of this client's own, unknown.
+    ClientSession(ClientContext& context, Send send, std::shared_ptr<const ConnectionPeer> peer = nullptr);
     // Withdraws a question still waiting; its request is not answered.
     ~ClientSession();
 
@@ -225,6 +246,10 @@ private:
     // Requests waiting for the database to unlock, oldest first.
     std::vector<Request> m_held;
     std::unique_ptr<app::Timer> m_heldTimer;
+    // A get-databasehash with triggerUnlock came before the pairing was
+    // tested: the unlock is asked once a test passes.
+    bool m_unlockWanted = false;
+    std::shared_ptr<const ConnectionPeer> m_peer;
     std::shared_ptr<ConnectionQuiet> m_quiet;
     uint64_t m_promptGeneration = 0;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

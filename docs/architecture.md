@@ -59,7 +59,11 @@ ignores the limit when the system pipes cores to a collector (`core(5)`):
 the common collector honours the limit, another may not. The browser host
 also makes itself non-dumpable (`PR_SET_DUMPABLE` 0), which stops every
 core in the kernel and keeps other processes of the user from attaching
-to it or reading its memory through `/proc`. The application does not: its
+to it or reading its memory through `/proc`, once the application's first
+answer comes: until then the application must be able to read its
+executable to name it in the pairing prompt, and the host holds only the
+browser's first messages, a public key or sealed ones. The application
+does not: its
 file dialogs go through the desktop portal (`FileChooser`'s `OpenFile` and
 `SaveFile`, from the toolkit's `ui::FileChooser`), which opens
 `/proc/<pid>/root` of the caller to place it and refuses a process whose
@@ -641,11 +645,50 @@ kept above other windows, because the compositor focuses a window as it
 maps and gives no other way to take the focus from the browser. Its body
 is the menus' translucent glass with the compositor's blur behind the
 rounded card only; nothing in it moves while it waits. It shows the
-application's icon, the question, the site's registrable domain large with
-the full host under it, and the name the asking browser was paired under.
-Return confirms; Escape, Cancel and a close by the compositor answer no, so
-a prompt is never left without an answer. A question the browser withdraws
-closes its window.
+application's icon and the question; the site questions show the site's
+registrable domain large with the full host under it and the name the
+asking browser was paired under, the passkey questions the relying party's
+ID with the page's host under it, and the pairing question the database's
+name and the program that asks (below).
+
+Because a prompt takes the focus as it maps, keys and clicks meant for
+another window land in it. Every `BrowserPrompter` question therefore
+ignores everything that would confirm it for `PromptDialog::kInputGuard`
+(800 ms) from when its window shows, measured by a timer on the loop's
+monotonic clock; its confirming button is disabled until then, and nothing
+has the focus that Space could press. Escape, Cancel and a close by the
+compositor answer no at any time, so a prompt is never left without an
+answer. After the guard Return confirms, except for pairing: the pairing
+question is confirmed only by a click on Connect, or Space once the user
+moved the focus to it, and the name field's Return does nothing. No login
+is ticked in "Allow Access", even when it is the only one: allowing takes
+a click on it. A question the browser withdraws closes its window. The
+unlock prompt needs the password typed and has no guard; the keyring's
+cards are not browser questions and keep Return without a guard.
+
+Every string a prompt shows that comes from a browser, a page or the
+database (titles, user names, passkey user names, group names, the
+pairing's name, hosts and relying party IDs) goes through
+`browser::displayText`: one line, control characters and line separators as
+spaces, bidirectional controls removed, invalid UTF-8 replaced, at most
+120 characters with an ellipsis. Stored values are left as they are, except
+the pairing's name, which is cleaned the same way before it is stored.
+
+The pairing question names who asks. As a connection comes the server
+reads the peer process from `SO_PEERCRED`, holds it with a pidfd
+(`SO_PEERPIDFD`, else `pidfd_open`), and reads its executable in `/proc`,
+checking after the read that the descriptor still holds that process, as
+the keyring's caller identification does (`browser/peer_process.h`
+duplicates its few lines rather than reach into `secrets`). The parent's
+executable name (its command name when that is hidden) is read the same
+way. When the executable is the host path the manifests name, the prompt
+says "Through the browser relay, started by" the parent, which is the
+browser; otherwise it names the program and its path, and says in the
+warning color that it is not the browser relay installed with Passwords.
+This is information, not verification: any process of the user can run
+the relay with input of its own, and the prompt never says the browser
+was verified. Reading it costs a few small `/proc` reads per connection,
+on the loop; they never block.
 
 ### While locked
 
@@ -666,10 +709,10 @@ is left, and replaced after an unlock that finds another database or
 other pairings. It holds nothing derived from an entry. Kept outside the
 encrypted file it tells a reader which database is paired, as the
 extension's own storage does, and lets anyone who can reach the socket
-pass the hash and pairing tests; that only makes the application ask the
-user to unlock. Nothing is released, saved or paired before a real unlock
-and the pairing's check against the database itself, and the keys are
-kept as digests, so the file cannot be used to pair.
+pass the hash test; the pairing test needs the identity key itself, which
+the file keeps only as a digest. Nothing is released, saved or paired
+before a real unlock and the pairing's check against the database itself,
+so the file cannot be used to pair.
 
 While the database is locked and known (`ClientSession::handleVeiled`):
 
@@ -679,21 +722,34 @@ While the database is locked and known (`ClientSession::handleVeiled`):
   and then takes itself as disconnected.
 - `generate-password` is answered, `lock-database` answers that it is
   locked, `get-totp` is refused (nothing was released since the lock).
-- `get-logins`, `set-login`, `get-database-groups`, `create-new-group`,
-  the passkey requests and `associate` wait for the unlock, which the
-  extension allows: it sends them without a timeout (`sendMessage` without
-  `enableTimeout` in `background/client.js`). Every one but `get-logins`
-  comes from the user (a save from the banner, a passkey ceremony of the
-  page, Connect) and asks for the unlock itself. A `get-logins` asks only
-  after a gesture: the extension's page load
-  (`kpxc.retrieveCredentials` from `initCredentialFields`) sends
-  `get-databasehash` without `triggerUnlock`, while the in-field icon, a
-  fill from the menu or a shortcut, the banner and the popup go through
+- `associate` is answered that the database is not open, at once, and
+  asks for nothing: not the pairing, not the unlock. Otherwise any process
+  of the user could have the pairing question follow straight on the
+  user's own unlock. The extension shows the database as closed; Connect
+  works once it is unlocked.
+- Every other request needs the pairing proved by `test-associate`
+  against the digests (`ClientSession::isVeilAssociated`) before anything
+  else is done for it, an unlock asked for included.
+- `get-logins`, `set-login`, `get-database-groups`, `create-new-group`
+  and the passkey requests wait for the unlock, which the extension allows:
+  it sends them without a timeout (`sendMessage` without `enableTimeout`
+  in `background/client.js`). Every one but `get-logins` is taken as coming
+  from the user (a save from the banner, a passkey ceremony of the page)
+  and asks for the unlock itself; nothing can check that, only that the
+  client is paired. A `get-logins` asks only after a gesture: the
+  extension's page load (`kpxc.retrieveCredentials` from
+  `initCredentialFields`) sends `get-databasehash` without
+  `triggerUnlock`, while the in-field icon, a fill from the menu or a
+  shortcut, the banner and the popup go through
   `receiveCredentialsIfNecessary` or a forced retrieval, which set it
-  (`page.retrieveCredentials`'s third argument). A `get-databasehash` with
-  `triggerUnlock` asks for the unlock; a `get-logins` with no unlock asked
-  for is answered that there are none, and asks nothing. Passkeys with
-  `mediation: 'conditional'` never reach the application.
+  (`page.retrieveCredentials`'s third argument). `triggerUnlock` is outside
+  the sealed message, so a `get-databasehash` with it asks for the unlock
+  only from a client whose pairing was proved; from one that has not tested
+  it yet (as after a key exchange or the lock) the unlock is asked once its
+  next `test-associate` passes, and never when it fails. A `get-logins`
+  with no unlock asked for is answered that there are none, and asks
+  nothing. Passkeys with `mediation: 'conditional'` never reach the
+  application.
 - The unlock is the one `shell::UnlockPrompt` asks for everyone: the
   card naming the browser with Unlock…, which asks the system's
   authentication with a kept key (see
@@ -736,7 +792,9 @@ nothing is opened or answered from memory. The extension then shows the
 database as locked: a request that carries `triggerUnlock` (Reopen, the
 in-field icon, a fill from the menu or a shortcut) shows one unlock
 prompt, unless the main window is in front, where the unlock form already
-is. Further requests while it is open change nothing. A wrong password
+is. With no pairing to check, any client can ask for it here, as any
+process of the user can open the window and its unlock through
+`org.cutefish.Passwords`; nothing is released by it. Further requests while it is open change nothing. A wrong password
 stays in the prompt with the error under it; a key file remembered for the
 database is used with the password. On unlock the server pushes
 `database-unlocked` to every browser, on which the extension tests the
@@ -747,9 +805,11 @@ again until the next gesture. Locking withdraws every waiting question.
 A page cannot bring a dismissed question back in a loop: after the user
 dismisses the unlock prompt or the system's question, or turns down,
 abandons or lets a pairing be withdrawn, nothing asks the same again for
-10 seconds for every browser, and for a minute for the connection that
-asked (`ClientPolicy`'s `quietAfterDismiss` and
-`connectionQuietAfterDismiss`). Meanwhile a request that would unlock is
+10 seconds for every browser, and for a minute for every connection of the
+program that asked, by its user and executable, so that connecting again
+does not get round it (`ClientPolicy`'s `quietAfterDismiss` and
+`connectionQuietAfterDismiss`; the server keeps a program's quiet times
+while one of its connections is open or they run). Meanwhile a request that would unlock is
 answered as declined, or, when nothing is known, that the database is not
 open, and a pairing is refused as canceled. Unlocking or locking ends the
 unlock's quiet time.
@@ -763,6 +823,53 @@ nothing at lock. Per request while locked, one SHA-256 for a pairing test.
 that reaches the socket cannot lock the database. `get-databasehash` is
 not: the extension asks for it before it pairs and before it tests a
 pairing, and takes an error as a closed database.
+
+### What the socket shares
+
+The socket is shared by every process of the user: at most 16 connections
+and 4 questions waiting at once. One process gets at most 4 of the
+connections (`ServerOptions::maxConnectionsPerProcess`) and its clients at
+most 2 of the questions (`ClientPolicy::maxPendingPromptsPerPeer`), so one
+process cannot take them all; many processes still can. The toolkit's
+socket reads everything that is there on each wake-up, which the
+application cannot cap without changing the toolkit; a message is still
+cut off at 1 MiB and a connection that sends one is dropped.
+
+A pairing is a bearer key. The extension proves a pairing by sending the
+identity key `associate` stored (`test-associate` compares it, nothing
+more), and sends it to whoever answers the socket. A process of the user
+that removes the socket from the user's runtime directory and listens in
+its place collects the key from the next relay that connects, and can then
+use it as that browser: get the logins of every site with a remembered
+Allow for any pairing (remembered choices are per entry and site, shared
+by all pairings) and ask the rest through the prompts. Nothing in the
+protocol prevents it; the relay does not check who listens.
+
+### Passkeys
+
+The authenticator data of every registration and assertion carries
+user present and user verified. The prompt's click is a test of presence,
+not a verification of the user; the database being unlocked is the only
+authentication behind it, and it may have been long before. The flag is
+kept all the same: relying parties that ask for `userVerification:
+"required"` refuse a credential or an assertion without it, and the
+reference implementation of the protocol sets it on every request. A
+relying party therefore takes a click for a second factor.
+
+`crossOrigin` in the client data is always false, which is true of every
+request that reaches the application: the extension's page script refuses
+a call from a frame that is not same-origin with its ancestors and sends
+no frame information.
+
+A credential the page excludes (`excludeCredentials`) that the database
+holds is told to the page only after the user has seen a question for that
+site ("Passkey Already Saved") and answered it, as WebAuthn asks of an
+authenticator; nothing is saved either way. "No usable passkey" for a
+sign-in is still answered at once: the extension falls back to the
+browser's own passkeys on any error, so a question there would come
+before every sign-in with a passkey kept elsewhere. A page can therefore
+still learn whether the database holds a passkey for its site whose
+credential ID it names.
 
 ## Keyring
 

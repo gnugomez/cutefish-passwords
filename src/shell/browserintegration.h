@@ -35,7 +35,8 @@ struct BrowserOptions
     std::string publicSuffixListPath;
     // The home directory the browsers' manifest directories are under.
     std::string home;
-    // The host program the manifests name.
+    // The host program the manifests name, and the one a pairing question
+    // expects to be asked through.
     std::string hostPath;
     // Where what is known of the paired database is kept between runs;
     // empty: only while running.

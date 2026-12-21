@@ -54,6 +54,7 @@ protected:
         ui::PromptDialog* access = waitForPrompt();
         ASSERT_NE(access, nullptr);
         EXPECT_EQ(access->content().title, "Allow Access");
+        EXPECT_TRUE(prompt->click("prompt:choice:0"));
         EXPECT_TRUE(prompt->click("prompt:confirm"));
         const std::optional<Value> reply = receive();
         ASSERT_TRUE(reply);
@@ -223,6 +224,7 @@ TEST_F(BrowserVeilTest, TwoRequestsAtOnceShareOneAuthentication)
     associate();
     send(loginRequest("https://example.com/login"));
     ASSERT_NE(waitForPrompt(), nullptr);
+    EXPECT_TRUE(prompt->click("prompt:choice:0"));
     EXPECT_TRUE(prompt->click("prompt:remember"));
     EXPECT_TRUE(prompt->click("prompt:confirm"));
     ASSERT_TRUE(receive());

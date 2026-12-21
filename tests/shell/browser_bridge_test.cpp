@@ -24,6 +24,12 @@ TEST_F(BrowserBridgeTest, PairsAllowsRemembersAndSaves)
     // Never a secret in the prompt.
     for (const std::string& text : prompt->texts("prompt"))
         EXPECT_EQ(text.find("pw"), std::string::npos) << text;
+    // The only login is not ticked: allowing it takes a click on it.
+    EXPECT_FALSE(dialog->content().choices.at(0).checked);
+    EXPECT_FALSE(prompt->find("prompt:confirm")->isEnabled());
+    prompt->typeKey(key::Return);
+    EXPECT_FALSE(shell->prompter().prompts().empty());
+    EXPECT_TRUE(prompt->click("prompt:choice:0"));
     EXPECT_TRUE(prompt->click("prompt:remember"));
     EXPECT_TRUE(prompt->click("prompt:confirm"));
     std::optional<Value> reply = receive();
@@ -255,6 +261,7 @@ TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
     ui::PromptDialog* access = waitForPrompt();
     ASSERT_NE(access, nullptr);
     EXPECT_EQ(access->content().title, "Allow Access");
+    EXPECT_TRUE(prompt->click("prompt:choice:0"));
     EXPECT_TRUE(prompt->click("prompt:confirm"));
     reply = receive();
     ASSERT_TRUE(reply);
@@ -435,6 +442,7 @@ TEST_F(BrowserBridgeTest, LockingWithdrawsAWaitingQuestion)
     reply = receive();
     ASSERT_TRUE(reply);
     EXPECT_EQ((*reply)["action"].toString(), "database-locked");
+    testAssociation();
     // An unlock prompt that waits goes when the database is unlocked
     // elsewhere, as from the window.
     driver().setActive(false);
@@ -499,6 +507,7 @@ TEST_F(BrowserBridgeTest, PromptsShowWithTheWindowClosed)
     ui::PromptDialog* dialog = waitForPrompt();
     ASSERT_NE(dialog, nullptr);
     EXPECT_FALSE(dialog->window()->isPopup());
+    EXPECT_TRUE(prompt->click("prompt:choice:0"));
     EXPECT_TRUE(prompt->click("prompt:confirm"));
     std::optional<Value> reply = receive();
     ASSERT_TRUE(reply);
@@ -507,6 +516,7 @@ TEST_F(BrowserBridgeTest, PromptsShowWithTheWindowClosed)
     // Locked with no window: the unlock prompt alone.
     session->lock();
     ASSERT_TRUE(receive());
+    testAssociation();
     reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
     ASSERT_NE(waitForUnlock(), nullptr);
@@ -562,4 +572,118 @@ TEST_F(BrowserBridgeTest, SettingsConnectsTheBrowsersFound)
     EXPECT_FALSE(std::filesystem::exists(ours));
     EXPECT_TRUE(preferences->browserManifests().empty());
     EXPECT_NE(app::test::contents(taken).find("another-program"), std::string::npos);
+}
+
+namespace {
+
+Value associateRequest(TestClient& client)
+{
+    Value inner = Value::object();
+    inner.insert("key", browser::envelope::toBase64(client.keys.publicKey));
+    inner.insert("idKey", browser::envelope::toBase64(client.idKeys.publicKey));
+    return client.request(actions::Associate, inner);
+}
+
+std::string ownFileName()
+{
+    return std::filesystem::read_symlink("/proc/self/exe").filename().string();
+}
+
+} // namespace
+
+// Typing meant for another window never pairs: nothing confirms while the
+// prompt has just shown, and Return never does, in the name or not. The
+// prompt says which program asks, and that it is not the host relay.
+TEST_F(BrowserBridgeTest, PairingTakesAClickAfterTheGuardAndNamesTheProgram)
+{
+    exchangeKeys();
+    send(associateRequest(client));
+    ui::PromptDialog* dialog = waitForPrompt(true);
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_TRUE(dialog->isGuarded());
+    EXPECT_FALSE(prompt->find("prompt:confirm")->isEnabled());
+    EXPECT_TRUE(prompt->hasFocus("prompt:name"));
+    prompt->click("prompt:confirm");
+    prompt->typeKey(key::Return);
+    EXPECT_EQ(shell->prompter().prompts().size(), 1u);
+
+    passGuard();
+    prompt->layout();
+    EXPECT_FALSE(dialog->isGuarded());
+    EXPECT_TRUE(prompt->find("prompt:confirm")->isEnabled());
+    prompt->typeKey(key::Return);
+    prompt->typeText(" typed");
+    prompt->typeKey(key::Return);
+    EXPECT_EQ(shell->prompter().prompts().size(), 1u);
+
+    EXPECT_TRUE(prompt->text("prompt:note:0").starts_with("Asked by “" + ownFileName() + "”"))
+            << prompt->text("prompt:note:0");
+    EXPECT_EQ(prompt->text("prompt:warning"), "This is not the browser relay installed with Passwords.");
+    for (const std::string& text : prompt->texts("prompt"))
+        EXPECT_EQ(text.find("verified"), std::string::npos) << text;
+
+    EXPECT_TRUE(prompt->click("prompt:confirm"));
+    const std::optional<Value> reply = receive();
+    ASSERT_TRUE(reply);
+    const std::optional<Value> answer = client.open(*reply);
+    ASSERT_TRUE(answer) << reply->serialize();
+    // The typing replaced the selected name; trimmed as it is shown.
+    EXPECT_EQ((*answer)["id"].toString(), "typed");
+}
+
+// Declining needs no wait.
+TEST_F(BrowserBridgeTest, EscapeDeclinesAtOnce)
+{
+    exchangeKeys();
+    send(associateRequest(client));
+    ASSERT_NE(waitForPrompt(true), nullptr);
+    prompt->typeKey(key::Escape);
+    const std::optional<Value> reply = receive();
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(browser::test::errorCode(*reply), int(Error::ActionCancelledOrDenied));
+    EXPECT_TRUE(promptsGone());
+}
+
+// What a page sends shows as one clean line, whatever it holds.
+TEST_F(BrowserBridgeTest, APagesTextShowsAsOneCleanLine)
+{
+    associate();
+    Value save = Value::object();
+    save.insert("url", "https://shop.example.net/signup");
+    save.insert("login", "bob\nmallory\u202Etxt.exe" + std::string(500, 'x'));
+    save.insert("password", "new-secret");
+    save.insert("keys", client.keysMember("Browser"));
+    send(client.request(actions::SetLogin, save));
+    ASSERT_NE(waitForPrompt(), nullptr);
+    const std::string message = prompt->text("prompt:message");
+    EXPECT_NE(message.find("bob mallorytxt.exe"), std::string::npos) << message;
+    EXPECT_EQ(message.find('\n'), std::string::npos);
+    EXPECT_EQ(message.find("\u202E"), std::string::npos);
+    EXPECT_NE(message.find("\u2026"), std::string::npos);
+    EXPECT_LT(message.size(), 300u);
+    prompt->typeKey(key::Escape);
+    ASSERT_TRUE(receive());
+}
+
+namespace {
+
+// The test connects as the host relay the manifests name.
+class BrowserRelayTest : public BrowserBridgeTest
+{
+protected:
+    BrowserRelayTest() { asRelay = true; }
+};
+
+} // namespace
+
+TEST_F(BrowserRelayTest, ThePairingPromptSaysTheRelayAsks)
+{
+    exchangeKeys();
+    send(associateRequest(client));
+    ASSERT_NE(waitForPrompt(), nullptr);
+    EXPECT_TRUE(prompt->text("prompt:note:0").starts_with("Through the browser relay"))
+            << prompt->text("prompt:note:0");
+    EXPECT_FALSE(prompt->shows("prompt:warning"));
+    prompt->typeKey(key::Escape);
+    ASSERT_TRUE(receive());
 }

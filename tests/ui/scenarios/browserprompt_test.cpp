@@ -3,6 +3,8 @@
 
 #include "ui/browserprompt.h"
 
+#include "common/fake_timers.h"
+
 #include "ui/keys.h"
 #include "ui/test_driver.h"
 #include "ui/view.h"
@@ -69,11 +71,26 @@ PromptContent appAccessContent(size_t items)
     return content;
 }
 
+PromptContent pairingContent()
+{
+    PromptContent content;
+    content.title = "Connect Browser";
+    content.site = "Household";
+    content.notes = {"Asked by “helper”, started by “shell”", "/home/sam/bin/helper"};
+    content.warning = "This is not the browser relay installed with Passwords.";
+    content.message = "A program asks to connect to this database as a browser extension.";
+    content.hasName = true;
+    content.name = "Browser";
+    content.confirmText = "Connect";
+    content.confirmsByPointerOnly = true;
+    return content;
+}
+
 // A prompt shown headless, its answers and passwords counted.
 struct Prompt
 {
-    explicit Prompt(PromptContent content, double scale = 1)
-        : dialog(std::move(content), "cutefish-passwords")
+    explicit Prompt(PromptContent content, double scale = 1, passwords::app::TimerFactory timers = {})
+        : dialog(std::move(content), "cutefish-passwords", std::move(timers))
     {
         subscriptions.push_back(dialog.answered.connect([this](PromptAnswer answer) {
             ++answers;
@@ -137,6 +154,76 @@ TEST(BrowserPrompt, ReturnConfirmsOnceAChoiceIsMade)
     EXPECT_EQ(prompt.last->chosen, std::vector<size_t>{1});
     EXPECT_TRUE(prompt.last->remember);
     EXPECT_FALSE(prompt.dialog.isOpen());
+}
+
+// Keys and clicks meant for another window: nothing confirms a guarded
+// prompt until its guard time is over, and the button shows it.
+TEST(BrowserPrompt, AGuardedPromptIgnoresWhatWouldConfirmAtFirst)
+{
+    passwords::test::FakeTimers timers;
+    PromptContent content = accessContent();
+    content.guardsInput = true;
+    Prompt prompt(content, 1, timers.factory());
+    EXPECT_TRUE(prompt.dialog.isGuarded());
+    EXPECT_EQ(timers.running(PromptDialog::kInputGuard), 1u);
+    EXPECT_FALSE(prompt.driver->hasFocus("prompt:confirm"));
+    // Choosing is not confirming.
+    EXPECT_TRUE(prompt.driver->click("prompt:choice:0"));
+    EXPECT_FALSE(prompt.driver->find("prompt:confirm")->isEnabled());
+    prompt.driver->typeKey(key::Return);
+    prompt.driver->click("prompt:confirm");
+    EXPECT_EQ(prompt.answers, 0);
+
+    EXPECT_EQ(timers.fire(PromptDialog::kInputGuard), 1u);
+    EXPECT_FALSE(prompt.dialog.isGuarded());
+    EXPECT_TRUE(prompt.driver->find("prompt:confirm")->isEnabled());
+    prompt.driver->typeKey(key::Return);
+    ASSERT_EQ(prompt.answers, 1);
+    EXPECT_TRUE(prompt.last->accepted);
+    EXPECT_EQ(prompt.last->chosen, std::vector<size_t>{0});
+}
+
+TEST(BrowserPrompt, DecliningNeedsNoWait)
+{
+    passwords::test::FakeTimers timers;
+    PromptContent content = accessContent();
+    content.guardsInput = true;
+    {
+        Prompt prompt(content, 1, timers.factory());
+        prompt.driver->typeKey(key::Escape);
+        ASSERT_EQ(prompt.answers, 1);
+        EXPECT_FALSE(prompt.last->accepted);
+    }
+    Prompt prompt(content, 1, timers.factory());
+    EXPECT_TRUE(prompt.driver->click("prompt:cancel"));
+    ASSERT_EQ(prompt.answers, 1);
+    EXPECT_FALSE(prompt.last->accepted);
+}
+
+// Pairing: Return never confirms, in the name or not, and the button is
+// not the default; a click does, or Space once the user moved the focus.
+TEST(BrowserPrompt, APointerOnlyPromptIsNeverConfirmedByReturn)
+{
+    {
+        Prompt prompt(pairingContent());
+        EXPECT_TRUE(prompt.driver->hasFocus("prompt:name"));
+        prompt.driver->typeKey(key::Return);
+        prompt.driver->typeKey(key::KeypadEnter);
+        EXPECT_EQ(prompt.answers, 0);
+        EXPECT_EQ(prompt.driver->text("prompt:warning"), "This is not the browser relay installed with Passwords.");
+        EXPECT_EQ(prompt.driver->text("prompt:note:0"), "Asked by “helper”, started by “shell”");
+        EXPECT_TRUE(prompt.driver->click("prompt:confirm"));
+        ASSERT_EQ(prompt.answers, 1);
+        EXPECT_TRUE(prompt.last->accepted);
+        EXPECT_EQ(prompt.last->name, "Browser");
+    }
+    Prompt prompt(pairingContent());
+    ASSERT_TRUE(prompt.driver->focus("prompt:confirm"));
+    prompt.driver->typeKey(key::Return);
+    EXPECT_EQ(prompt.answers, 0);
+    prompt.driver->typeKey(key::Space);
+    ASSERT_EQ(prompt.answers, 1);
+    EXPECT_TRUE(prompt.last->accepted);
 }
 
 TEST(BrowserPrompt, EscapeAndTheCompositorsCloseAnswerNoOnce)

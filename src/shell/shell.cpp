@@ -82,7 +82,7 @@ Shell::Shell(Services& services, ShellOptions options)
     m_keyringPrompter->inWindow = [this](const std::string& name) { return unlockInWindow(name); };
     m_keyring = std::make_unique<Keyring>(m_services, *m_keyringPrompter, m_options.keyring);
 
-    m_prompter = std::make_unique<BrowserPrompter>(m_options.iconSource);
+    m_prompter = std::make_unique<BrowserPrompter>(m_options.iconSource, m_services.timers);
     m_browser = std::make_unique<BrowserIntegration>(m_services, *m_prompter, m_options.browser);
     m_prompter->setSuffixList(m_browser->suffixList());
     m_subscriptions.push_back(m_browser->unlockRequested.connect([this] { showUnlock(); }));

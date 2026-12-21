@@ -3,6 +3,8 @@
 
 #include "shell/browserprompter.h"
 
+#include "browser/display_text.h"
+#include "browser/peer_process.h"
 #include "browser/public_suffix.h"
 #include "browser/url_match.h"
 #include "ui/browserprompt.h"
@@ -23,6 +25,8 @@ struct BrowserPrompter::Pending
     cutefish::base::Subscription answered;
 };
 
+using browser::displayText;
+
 static std::string hostOf(const std::string& url)
 {
     const std::optional<browser::Url> parsed = browser::parseUrl(url);
@@ -31,11 +35,35 @@ static std::string hostOf(const std::string& url)
 
 static ui::PromptContent::Choice choice(const browser::EntrySummary& entry)
 {
-    return {entry.title, entry.userName, false};
+    return {displayText(entry.title), displayText(entry.userName), false};
 }
 
-BrowserPrompter::BrowserPrompter(std::string iconName)
+// The program asking to pair, as /proc names it: lines that say who it is,
+// and a warning when it is not the host relay. Never that it is a browser.
+static void describeProgram(const browser::AssociationRequest& request, ui::PromptContent& content)
+{
+    const std::string parent = displayText(request.parentName, 60);
+    if (request.program.empty()) {
+        content.warning = tr("The program asking could not be identified.");
+        return;
+    }
+    if (request.isHostRelay) {
+        content.notes.push_back(parent.empty() ? std::string(tr("Through the browser relay"))
+                                               : format(tr("Through the browser relay, started by “{parent}”"),
+                                                        {{"parent", parent}}));
+        return;
+    }
+    const std::string program = displayText(browser::fileName(request.program), 60);
+    content.notes.push_back(parent.empty() ? format(tr("Asked by “{program}”"), {{"program", program}})
+                                           : format(tr("Asked by “{program}”, started by “{parent}”"),
+                                                    {{"program", program}, {"parent", parent}}));
+    content.notes.push_back(displayText(request.program, 200));
+    content.warning = tr("This is not the browser relay installed with Passwords.");
+}
+
+BrowserPrompter::BrowserPrompter(std::string iconName, app::TimerFactory timers)
     : m_iconName(std::move(iconName))
+    , m_timers(std::move(timers))
 {
 }
 
@@ -58,8 +86,9 @@ std::string BrowserPrompter::siteOf(const std::string& host) const
 browser::PromptHandle BrowserPrompter::ask(ui::PromptContent content,
                                            std::function<void(const ui::PromptAnswer&)> answer)
 {
+    content.guardsInput = true;
     auto pending = std::make_shared<Pending>();
-    pending->dialog = std::make_unique<ui::PromptDialog>(std::move(content), m_iconName);
+    pending->dialog = std::make_unique<ui::PromptDialog>(std::move(content), m_iconName, m_timers);
     std::weak_ptr<Pending> weak = pending;
     const auto forget = [this](const std::shared_ptr<Pending>& prompt) {
         const auto found = std::find(m_pending.begin(), m_pending.end(), prompt);
@@ -107,21 +136,25 @@ browser::PromptHandle BrowserPrompter::associate(const browser::AssociationReque
         name = format(tr("Browser {number}"), {{"number", std::to_string(number)}});
     ui::PromptContent content;
     content.title = tr("Connect Browser");
-    content.site = request.databaseName;
-    content.message = tr("A browser extension asks to connect to this database. Once connected, it can ask for "
-                         "the logins and passkeys of the sites you visit, and each site still asks you first. "
-                         "Name the browser to recognize it later.");
+    content.site = displayText(request.databaseName);
+    describeProgram(request, content);
+    content.message = tr("A program asks to connect to this database as a browser extension. Once connected, it "
+                         "can ask for the logins and passkeys of the sites you visit, and each site still asks "
+                         "you first. Name the browser to recognize it later; a name already in use replaces "
+                         "that browser.");
     content.hasName = true;
     content.name = name;
     content.namePlaceholder = tr("Browser Name");
     content.confirmText = tr("Connect");
+    // Typing meant for another window must never pair it.
+    content.confirmsByPointerOnly = true;
     std::vector<std::string> existing = request.existingNames;
     return ask(std::move(content), [done = std::move(done), existing](const ui::PromptAnswer& answer) {
         browser::AssociationDecision decision;
         decision.accepted = answer.accepted;
-        decision.name = answer.name;
-        // The message under the name says a name in use replaces that browser.
-        decision.replaceExisting = std::ranges::find(existing, answer.name) != existing.end();
+        decision.name = displayText(answer.name, 256);
+        // The message says a name in use replaces that browser.
+        decision.replaceExisting = std::ranges::find(existing, decision.name) != existing.end();
         done(std::move(decision));
     });
 }
@@ -131,18 +164,18 @@ browser::PromptHandle BrowserPrompter::allowAccess(const browser::AccessRequest&
 {
     ui::PromptContent content;
     content.title = tr("Allow Access");
-    content.client = request.client;
-    const std::string host = request.pageHost.empty() ? hostOf(request.pageUrl) : request.pageHost;
+    content.client = displayText(request.client);
+    const std::string host = displayText(request.pageHost.empty() ? hostOf(request.pageUrl) : request.pageHost);
+    const std::string formHost = displayText(request.formHost);
     content.site = siteOf(host);
-    content.host = request.formHost.empty() || request.formHost == host
+    content.host = formHost.empty() || formHost == host
                        ? host
-                       : format(tr("{page}, sending to {form}"), {{"page", host}, {"form", request.formHost}});
+                       : format(tr("{page}, sending to {form}"), {{"page", host}, {"form", formHost}});
     content.message = request.httpAuth ? tr("This site asks to sign in. Choose the logins it may use.")
                                        : tr("This site asks for your logins. Choose the ones it may fill in.");
-    for (const browser::EntrySummary& entry : request.entries) {
+    // Nothing is ticked: allowing takes a choice, even of the only one.
+    for (const browser::EntrySummary& entry : request.entries)
         content.choices.push_back(choice(entry));
-        content.choices.back().checked = request.entries.size() == 1;
-    }
     content.rememberText = tr("Remember for this site");
     content.confirmText = tr("Allow");
     content.cancelText = tr("Deny");
@@ -163,20 +196,21 @@ browser::PromptHandle BrowserPrompter::allowAccess(const browser::AccessRequest&
 browser::PromptHandle BrowserPrompter::saveLogin(const browser::SaveRequest& request, std::function<void(bool)> done)
 {
     ui::PromptContent content;
-    const std::string host = request.pageHost.empty() ? hostOf(request.pageUrl) : request.pageHost;
+    const std::string host = displayText(request.pageHost.empty() ? hostOf(request.pageUrl) : request.pageHost);
     content.site = siteOf(host);
     content.host = host;
-    content.client = request.client;
-    const std::string user = request.userName.empty() ? std::string(tr("no user name")) : request.userName;
+    content.client = displayText(request.client);
+    const std::string userName = displayText(request.userName);
+    const std::string user = userName.empty() ? std::string(tr("no user name")) : userName;
     if (request.existing) {
         content.title = tr("Update Password");
         content.message = format(tr("Update the password of “{title}” for {user} with the one just used?"),
-                                 {{"title", request.existing->title}, {"user", user}});
+                                 {{"title", displayText(request.existing->title)}, {"user", user}});
         content.confirmText = tr("Update");
     } else {
         content.title = tr("Save Password");
         content.message = format(tr("Save the password for {user} in “{group}”?"),
-                                 {{"user", user}, {"group", request.groupName}});
+                                 {{"user", user}, {"group", displayText(request.groupName)}});
         content.confirmText = tr("Save");
     }
     content.cancelText = tr("Not Now");
@@ -187,9 +221,9 @@ browser::PromptHandle BrowserPrompter::createGroup(const browser::GroupRequest& 
 {
     ui::PromptContent content;
     content.title = tr("Create Group");
-    content.client = request.client;
+    content.client = displayText(request.client);
     content.message = format(tr("The browser extension asks to create the group “{path}” for the logins it saves."),
-                             {{"path", request.path}});
+                             {{"path", displayText(request.path)}});
     content.confirmText = tr("Create");
     return ask(std::move(content), [done = std::move(done)](const ui::PromptAnswer& answer) { done(answer.accepted); });
 }
@@ -199,11 +233,22 @@ browser::PromptHandle BrowserPrompter::registerPasskey(const browser::PasskeyReg
 {
     ui::PromptContent content;
     content.title = tr("Save Passkey");
-    content.client = request.client;
-    content.site = request.rpId;
+    content.client = displayText(request.client);
+    content.site = displayText(request.rpId);
     const std::string origin = hostOf(request.origin);
-    content.host = origin.empty() ? request.origin : origin;
-    const std::string user = request.userName.empty() ? request.userDisplayName : request.userName;
+    content.host = displayText(origin.empty() ? request.origin : origin);
+    const std::string user = displayText(request.userName.empty() ? request.userDisplayName : request.userName);
+    if (request.excluded) {
+        // Either answer only tells the page; nothing is saved.
+        content.title = tr("Passkey Already Saved");
+        content.message = format(tr("A passkey for {user} on this site is already saved in this database, so "
+                                    "nothing new is saved. OK lets the site know."),
+                                 {{"user", user}});
+        content.confirmText = tr("OK");
+        return ask(std::move(content), [done = std::move(done)](const ui::PromptAnswer& answer) {
+            done({answer.accepted, std::nullopt});
+        });
+    }
     content.message = format(tr("Save a passkey for {user}? You can then sign in to this site with it, without a "
                                 "password."),
                              {{"user", user}});
@@ -212,7 +257,8 @@ browser::PromptHandle BrowserPrompter::registerPasskey(const browser::PasskeyReg
         content.choices.push_back({tr("New Entry"), {}, true});
         for (const browser::EntrySummary& entry : request.sameUser) {
             content.choices.push_back(choice(entry));
-            content.choices.back().detail = format(tr("Replaces the passkey for {user}"), {{"user", entry.userName}});
+            content.choices.back().detail =
+                    format(tr("Replaces the passkey for {user}"), {{"user", displayText(entry.userName)}});
         }
     }
     content.confirmText = tr("Save");
@@ -233,10 +279,10 @@ browser::PromptHandle BrowserPrompter::usePasskey(const browser::PasskeyAssertio
 {
     ui::PromptContent content;
     content.title = tr("Sign In with Passkey");
-    content.client = request.client;
-    content.site = request.rpId;
+    content.client = displayText(request.client);
+    content.site = displayText(request.rpId);
     const std::string origin = hostOf(request.origin);
-    content.host = origin.empty() ? request.origin : origin;
+    content.host = displayText(origin.empty() ? request.origin : origin);
     content.message = request.candidates.size() == 1 ? tr("Sign in to this site with your passkey?")
                                                      : tr("Choose the passkey to sign in to this site with.");
     content.multipleChoice = false;

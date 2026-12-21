@@ -99,12 +99,29 @@ void ClientSession::passkeysRegister(const Request& request)
     question.userName = options.userName;
     question.userDisplayName = options.userDisplayName;
     for (const Candidate& candidate : existing) {
-        if (containsId(options.excludeCredentials, passkeyCredentialId(*candidate.entry))) {
-            respondPasskeyError(request, Error::PasskeysCredentialIsExcluded);
-            return;
-        }
+        if (containsId(options.excludeCredentials, passkeyCredentialId(*candidate.entry)))
+            question.excluded = true;
         if (candidate.entry->value(passkey_fields::UserHandle) == options.userId)
             question.sameUser.push_back(passkeySummary(candidate));
+    }
+    // An excluded credential is told only after the user has seen the
+    // question, as WebAuthn asks of an authenticator, so that a page cannot
+    // find out unseen which credentials the database holds.
+    if (question.excluded) {
+        question.sameUser.clear();
+        const bool asked = ask<PasskeyRegistrationDecision>(
+                request, options.timeout,
+                [this, question](std::function<void(PasskeyRegistrationDecision)> done) {
+                    return m_context.prompter.registerPasskey(question, std::move(done));
+                },
+                [this, request](PasskeyRegistrationDecision decision) {
+                    respondPasskeyError(request, decision.accepted ? Error::PasskeysCredentialIsExcluded
+                                                                   : Error::PasskeysRequestCanceled);
+                },
+                [this, request] { respondPasskeyError(request, Error::PasskeysRequestCanceled); });
+        if (!asked)
+            respondPasskeyError(request, Error::PasskeysRequestCanceled);
+        return;
     }
 
     const bool asked = ask<PasskeyRegistrationDecision>(
@@ -210,6 +227,9 @@ void ClientSession::passkeysGet(const Request& request)
     Visibility seen = visibility(associations);
     seen.includeExpired = true;
     const std::vector<Candidate> usable = usableCandidates(*m_context.store.database(), options, seen);
+    // Answered at once, unlike an excluded credential: the extension falls
+    // back to the browser's own passkeys on any error, so a question here
+    // would come before every passkey kept elsewhere.
     if (usable.empty()) {
         respondPasskeyError(request, Error::NoLoginsFound);
         return;

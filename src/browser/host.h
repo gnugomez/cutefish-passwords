@@ -25,6 +25,10 @@ struct HostOptions
     // the browser sends meanwhile are kept and relayed once it does.
     std::chrono::milliseconds startTimeout{5000};
     std::chrono::milliseconds retryInterval{50};
+    // Called once, before the first message from the application is
+    // relayed: by then the application has read who connected (the
+    // process's executable in /proc, which a non-dumpable process hides).
+    std::function<void()> answered;
 };
 
 // Relays between `input`/`output` and the socket at `socketPath` until one

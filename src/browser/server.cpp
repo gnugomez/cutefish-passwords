@@ -11,6 +11,7 @@
 #include "base/event_loop.h"
 #include "base/local_socket.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <sys/socket.h>
@@ -38,10 +39,11 @@ bool isSameUser(int fd)
 class Server::Connection
 {
 public:
-    Connection(Server& server, int fd)
+    Connection(Server& server, int fd, uint32_t processId, std::shared_ptr<const ConnectionPeer> peer)
         : m_server(server)
         , m_socket(server.m_loop)
-        , m_quiet(std::make_shared<ConnectionQuiet>())
+        , m_processId(processId)
+        , m_peer(std::move(peer))
     {
         m_socket.adopt(fd);
         m_socket.onReadyRead = [this] { readable(); };
@@ -90,15 +92,8 @@ public:
             m_clients[i].second->unlockDeclined();
     }
 
-    // Unlocked or locked again: an unlock dismissed before is no reason to
-    // stay quiet.
-    void endUnlockQuiet()
-    {
-        if (m_quiet->unlock)
-            m_quiet->unlock->stop();
-    }
-
     bool isClosed() const { return m_closed; }
+    uint32_t processId() const { return m_processId; }
 
 private:
     void close()
@@ -181,7 +176,7 @@ private:
                     if (const std::shared_ptr<bool> live = alive.lock(); live && *live)
                         send(reply);
                 },
-                m_quiet);
+                m_peer);
             session = created.get();
             m_clients.emplace_back(id, std::move(created));
         }
@@ -193,7 +188,8 @@ private:
     FrameReader m_reader;
     // Oldest first.
     std::vector<std::pair<std::string, std::unique_ptr<ClientSession>>> m_clients;
-    std::shared_ptr<ConnectionQuiet> m_quiet;
+    uint32_t m_processId;
+    std::shared_ptr<const ConnectionPeer> m_peer;
     bool m_closed = false;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
@@ -279,7 +275,31 @@ void Server::accept(int fd)
         ::close(fd);
         return;
     }
-    m_connections.push_back(std::make_unique<Connection>(*this, fd));
+    const PeerProcess process = m_options.identifyPeer ? m_options.identifyPeer(fd) : peerOfSocket(fd);
+    const size_t fromProcess = size_t(std::ranges::count_if(m_connections, [&](const auto& connection) {
+        return connection->processId() == process.processId;
+    }));
+    if (fromProcess >= m_options.maxConnectionsPerProcess) {
+        ::close(fd);
+        return;
+    }
+    auto peer = std::make_shared<ConnectionPeer>();
+    peer->executable = process.executable;
+    peer->parentName = process.parentName;
+    peer->isHostRelay = !process.executable.empty() && process.executable == m_options.hostRelayPath;
+    peer->quiet = quietFor(process);
+    m_connections.push_back(std::make_unique<Connection>(*this, fd, process.processId, std::move(peer)));
+}
+
+std::shared_ptr<ConnectionQuiet> Server::quietFor(const PeerProcess& process)
+{
+    std::erase_if(m_quiets, [](const auto& item) {
+        return item.second.use_count() == 1 && !isQuiet(item.second->unlock) && !isQuiet(item.second->associate);
+    });
+    std::shared_ptr<ConnectionQuiet>& quiet = m_quiets[std::to_string(process.userId) + ":" + process.executable];
+    if (!quiet)
+        quiet = std::make_shared<ConnectionQuiet>();
+    return quiet;
 }
 
 void Server::remove(Connection* connection)
@@ -313,8 +333,12 @@ void Server::lockStateChanged(bool unlocked)
     m_context.unlockAsker.reset();
     if (m_context.quiet.unlock)
         m_context.quiet.unlock->stop();
-    for (const auto& connection : m_connections)
-        connection->endUnlockQuiet();
+    // Unlocked or locked again: an unlock dismissed before is no reason to
+    // stay quiet.
+    for (const auto& quiet : m_quiets) {
+        if (quiet.second->unlock)
+            quiet.second->unlock->stop();
+    }
     const Value message =
             protocol::notification(unlocked ? actions::DatabaseUnlocked : actions::DatabaseLocked);
     // Sessions may answer waiting requests, and a write may close a

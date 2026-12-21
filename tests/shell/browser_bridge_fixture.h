@@ -55,7 +55,8 @@ protected:
         browserOptions.available = true;
         browserOptions.socketPath = scratch.file("run/browser.socket");
         browserOptions.home = scratch.file("home");
-        browserOptions.hostPath = scratch.file("host");
+        // The test itself connects: as the host relay when `asRelay`.
+        browserOptions.hostPath = asRelay ? std::filesystem::read_symlink("/proc/self/exe").string() : scratch.file("host");
         browserOptions.stateDirectory = scratch.file("state");
         // A list of public suffixes of its own: sites match by registrable domain.
         browserOptions.publicSuffixListPath = scratch.file("suffixes.dat");
@@ -84,8 +85,9 @@ protected:
     void send(const Value& message) { peer->send(message); }
     std::optional<Value> receive() { return peer->receive(loop()); }
 
-    // The prompt waiting, once it shows, with a driver on its window.
-    ui::PromptDialog* waitForPrompt()
+    // The prompt waiting, once it shows, with a driver on its window; past
+    // its guard time unless `guarded`.
+    ui::PromptDialog* waitForPrompt(bool guarded = false)
     {
         TestDriver::waitFor([this] {
             peer->pump();
@@ -97,9 +99,14 @@ protected:
         prompt = std::make_unique<TestDriver>(*prompts.front()->window(), reportFailure);
         prompt->setKeyboardFocus(true);
         prompt->setActive(true);
+        if (!guarded)
+            passGuard();
         prompt->layout();
         return prompts.front();
     }
+
+    // The prompts' guard time passes.
+    void passGuard() { uiTimers.fire(ui::PromptDialog::kInputGuard); }
 
     void exchangeKeys()
     {
@@ -233,6 +240,8 @@ protected:
         const std::optional<Value> pushed = receive();
         ASSERT_TRUE(pushed);
         EXPECT_EQ((*pushed)["action"].toString(), "database-locked");
+        // The extension tests its pairing again, as it does on database-locked.
+        testAssociation();
         // The user is in the browser, not in this window.
         driver().setActive(false);
     }
@@ -251,6 +260,7 @@ protected:
         exchangeKeys();
     }
 
+    bool asRelay = false;
     TestClient client{"extension"};
     std::unique_ptr<Peer> peer;
     std::unique_ptr<TestDriver> prompt;

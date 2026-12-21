@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "app/environment.h"
 #include "browser/prompter.h"
 
 #include <memory>
@@ -23,12 +24,16 @@ namespace passwords::shell {
 
 // The browser's questions as the application's prompts: each a centred
 // card of its own, shown whether the main window is open or not, and
-// closed when the question is withdrawn. A secret never shows.
+// closed when the question is withdrawn. A secret never shows. Each
+// ignores what would confirm it for a moment after it shows; pairing is
+// confirmed only by the button, never by Return. Every string from the
+// browser, the page or the database is shown through browser::displayText.
 class BrowserPrompter final : public browser::Prompter
 {
 public:
-    // The application's themed icon, at the top of each prompt.
-    explicit BrowserPrompter(std::string iconName = {});
+    // The application's themed icon, at the top of each prompt; the
+    // prompts' guard timers from `timers` (null: the loop's).
+    explicit BrowserPrompter(std::string iconName = {}, app::TimerFactory timers = {});
     ~BrowserPrompter() override;
 
     // Sites show by their registrable domain with the list; null: the host.
@@ -55,6 +60,7 @@ private:
     std::string siteOf(const std::string& host) const;
 
     std::string m_iconName;
+    app::TimerFactory m_timers;
     const browser::PublicSuffixList* m_suffixes = nullptr;
     std::vector<std::shared_ptr<Pending>> m_pending;
 };
