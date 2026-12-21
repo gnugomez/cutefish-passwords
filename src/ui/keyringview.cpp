@@ -255,6 +255,18 @@ KeyringView::KeyringView()
     m_status->setName("keyring:status");
     m_about = addChild<Footnote>();
     m_about->setName("keyring:about");
+    m_askCard = addChild<Card>();
+    auto* ask = m_askCard->addChild<SettingRow>(std::string());
+    ask->setSeparatorVisible(false);
+    m_ask = ask->setControl<Switch>();
+    m_ask->setName("keyring:ask");
+    m_ask->onToggled = [this](bool on) {
+        m_data.askBeforeAccess = on;
+        updateControls();
+        askToggled.emit(on);
+    };
+    m_askNote = addChild<Footnote>();
+    m_askNote->setName("keyring:askNote");
 
     m_moveLabel = addChild<SectionLabel>();
     m_moveCard = addChild<Card>();
@@ -344,6 +356,12 @@ void KeyringView::updateControls()
     const bool serving = data.status == KeyringData::Status::Serving;
     m_switch->setChecked(data.enabled);
     m_group->setText(data.group);
+    m_ask->setChecked(data.askBeforeAccess);
+    m_askNote->setText(data.askBeforeAccess
+                           ? std::string(tr("Apps ask before using what another app stored. Harmful software "
+                                            "running as you can still get around this."))
+                           : std::string(tr("Any app you run can use every secret in the group while the database "
+                                            "is unlocked.")));
 
     std::string status;
     bool problem = false;
@@ -475,6 +493,8 @@ void KeyringView::updateControls()
     m_serveCard->setVisible(overview);
     m_status->setVisible(overview && !status.empty());
     m_about->setVisible(overview);
+    m_askCard->setVisible(overview && data.enabled);
+    m_askNote->setVisible(overview && data.enabled);
     m_moveLabel->setVisible(overview);
     m_moveCard->setVisible(overview);
     m_moveNote->setVisible(overview && !serving);
@@ -502,8 +522,9 @@ void KeyringView::retranslate()
     static_cast<SettingRow*>(m_switch->parent())->label()->setText(tr("Store Secrets for Other Apps"));
     static_cast<SettingRow*>(m_group->parent())->label()->setText(tr("Group"));
     m_about->setText(tr("Apps that keep passwords and keys in the desktop’s keyring keep them in this database "
-                        "instead, and the database is unlocked for them when they ask. Any app you run can read them "
-                        "while it is unlocked. While this is on, Passwords keeps running after its window closes."));
+                        "instead, and the database is unlocked for them when they ask. While this is on, Passwords "
+                        "keeps running after its window closes."));
+    static_cast<SettingRow*>(m_ask->parent())->label()->setText(tr("Ask Before an App Uses Another App’s Secret"));
     m_moveLabel->label()->setText(tr("Moving from Another Keyring"));
     static_cast<SettingRow*>(m_imported->parent())->label()->setText(tr("Imported"));
     static_cast<SettingRow*>(m_updated->parent())->label()->setText(tr("Updated"));
@@ -519,7 +540,8 @@ void KeyringView::retranslate()
 
 std::vector<View*> KeyringView::blocks() const
 {
-    return {m_serveCard,     m_status,         m_about,       m_moveLabel,     m_moveCard,     m_moveNote,
+    return {m_serveCard,     m_status,         m_about,       m_askCard,       m_askNote,      m_moveLabel,
+            m_moveCard,      m_moveNote,
             m_countsCard,    m_reportError,    m_failuresLabel, m_failures,    m_reportNote,   m_showHandOver,
             m_handOverText,  m_commands,       m_loginText,   m_loginLines,    m_backLabel,    m_backText,
             m_backCommands,  m_backNote};

@@ -194,6 +194,27 @@ private:
     GlyphButton* m_save;
 };
 
+// An app that may use a keyring item: its name over its path, and a
+// button that takes the access away.
+class AppAccessRow : public CardRow
+{
+public:
+    AppAccessRow(size_t index, std::string name, std::string detail);
+
+    GlyphButton* removeButton() const { return m_remove; }
+    std::function<void()> onRemove;
+
+    cutefish::ui::SizeF sizeHint() const override;
+
+protected:
+    void layout() override;
+
+private:
+    cutefish::ui::Label* m_name;
+    cutefish::ui::Label* m_detail;
+    GlyphButton* m_remove;
+};
+
 // The notes, wrapped, in a padded card.
 class NotesCard : public cutefish::ui::View
 {

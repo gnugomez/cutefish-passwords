@@ -4,6 +4,7 @@
 #pragma once
 
 #include "app/environment.h"
+#include "secrets/program.h"
 #include "secrets/prompter.h"
 
 #include "base/dbus.h"
@@ -64,19 +65,42 @@ class EventLoop;
 // or none within `saveWait`, answers org.freedesktop.DBus.Error.Failed,
 // saying that the change is kept in memory and written with the next save.
 //
-// Trust. Any process of the user on the session bus may call the provider,
-// and once the database is unlocked may read every served item: that is
-// the Secret Service's design, and why only one group is served. A
-// process's identity on the bus is its connection; its executable can be
-// read from /proc, pinned by the bus's process descriptor so that a reused
-// process id is not mistaken, and is shown in the unlock card. It is no
-// basis for per-program confirmation: a process of the same user can
-// ptrace another, preload code into it, run the same executable with its
-// own script or settings (every script runs as its interpreter), or write
-// into its configuration, so a confirmation keyed on the executable only
-// stops honest programs. Isolation needs a sandbox the program cannot
-// leave, whose identity the desktop portal's secret interface then
-// reports.
+// Trust. Any process of the user on the session bus may call the provider.
+// With `askBeforeAccess`, each item has an access list (secrets/access.h):
+// the programs (secrets/program.h) that may use its secret without asking.
+// The program that creates an item is on it; any other is asked about
+// through Prompter::access(), one card at a time, however many programs
+// and items wait (a call's items share one card, and a program's requests
+// queued behind another's join its card). Only what gives out or replaces
+// a secret asks; reading labels and attributes and searching never do, as
+// clients search first:
+//   - SearchItems (the service's) reports the items the caller may not use
+//     as locked, and Item.Locked says the same to that caller. Unlock of
+//     such items returns a Prompt whose Prompt() shows the card: the
+//     specification's way to unlock single items, which libsecret takes
+//     before it asks for the secret; it completes with the items allowed,
+//     dismissed when none is.
+//   - GetSecret, GetSecrets, SetSecret, Delete, and CreateItem replacing
+//     an item that is not the caller's, hold their reply while the card is
+//     up, at most `accessWait` (under a client's usual 25 second timeout).
+//     A refused or unanswered item fails with IsLocked (GetSecret),
+//     AccessDenied (changes), or is left out (GetSecrets); a card still up
+//     stays, and its answer counts for the next call.
+//   - Setting Label or Attributes is refused without asking: a property
+//     has no reply to hold.
+// Allow Once lets that connection use the items for `allowOnceGrace`, so
+// the secret read that follows a prompt, and an immediate second read, do
+// not ask again; another process of the same program still asks. Deny
+// keeps the program from asking about those items for `quietAfterDeny`;
+// its calls fail at once meanwhile. A program that cannot be told
+// (Program::Kind::Unknown) always asks and is never remembered. Locking
+// withdraws the card and forgets every Allow Once.
+//
+// None of this stops a program that means harm: any process of the same
+// user can ptrace another, preload code into it, run its executable with
+// its own script or settings, or start a helper from wherever it likes.
+// It stops one ordinary program from reading or replacing what another
+// stored. Isolation needs a sandbox, whose identity the portal reports.
 //
 // Portal. With `servePortal` the same connection serves
 // org.freedesktop.impl.portal.Secret at /org/freedesktop/portal/desktop,
@@ -87,7 +111,9 @@ class EventLoop;
 // org.freedesktop.portal.Secret when made here), as the reference provider
 // stores it, so an imported one keeps opening the app's data; a missing one
 // is made of 64 random bytes and written to disk before it is handed out.
-// While locked the call joins the shared unlock, the card naming the app;
+// That item is the app's own by its app_id attribute: the portal's call
+// never asks, while a program on the bus reading it asks as for any other
+// item. While locked the call joins the shared unlock, the card naming the app;
 // the portal's Close on the request, a dismissal or the quiet time answer
 // 1 (cancelled), anything that fails 2. An empty app id (a program that is
 // not sandboxed) is answered 2: it has the Secret Service itself. The
@@ -120,6 +146,14 @@ struct ServerOptions
     // and /proc (secrets/caller.h).
     std::function<cutefish::base::dbus::PendingCall(const std::string& busName, std::function<void(Caller)> done)>
         identify;
+    // How the default `identify` tells the program behind a helper.
+    ProgramRules programRules = ProgramRules::standard();
+    // Per-item access lists, as above. Off: every program may use every
+    // item.
+    bool askBeforeAccess = false;
+    std::chrono::milliseconds accessWait{20000};
+    std::chrono::milliseconds allowOnceGrace{30000};
+    std::chrono::milliseconds quietAfterDeny{60000};
 };
 
 class Server
@@ -166,6 +200,12 @@ public:
     bool isAskingToUnlock() const;
     // Portal requests waiting for an unlock or a save.
     size_t portalRequestCount() const;
+
+    // Turned off, every waiting call is answered as allowed.
+    void setAskBeforeAccess(bool ask);
+    bool isAskingForAccess() const;
+    // Access questions waiting, the one shown included.
+    size_t accessQueueLength() const;
 
     struct Impl;
 

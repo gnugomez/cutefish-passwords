@@ -18,6 +18,7 @@
 #include "ui/label.h"
 #include "ui/painter.h"
 #include "ui/popup_glass.h"
+#include "ui/scroll_view.h"
 #include "ui/text_field.h"
 #include "ui/theme.h"
 #include "ui/window.h"
@@ -38,6 +39,9 @@ static constexpr double kTitleSize = 15;
 static constexpr double kSiteSize = 13;
 static constexpr double kDetailSize = 12;
 static constexpr double kBlockSpacing = 16;
+// The list of items shows this many rows before it scrolls.
+// Past this many the list scrolls, half a row showing below to say so.
+static constexpr int kVisibleItems = 4;
 
 // An entry to pick: its check box or radio button, its title over its account.
 class ChoiceRow : public CardRow
@@ -104,6 +108,33 @@ protected:
     }
 };
 
+// An item an app asks for, by its name.
+class ItemRow : public CardRow
+{
+public:
+    ItemRow(size_t index, const std::string& name)
+    {
+        setName("prompt:item:" + std::to_string(index));
+        setLayoutHints(fillingWidth());
+        label = addChild<Label>(name.empty() ? std::string(tr("Untitled")) : name);
+        label->setElide(Label::Elide::Right);
+    }
+
+    Label* label;
+
+    SizeF sizeHint() const override { return {0, metrics::rowHeight}; }
+
+protected:
+    void layout() override
+    {
+        const double scale = scaleOf(this);
+        const double height = std::ceil(label->sizeHint().height);
+        label->setColor(ColorId::Text);
+        label->setGeometry({metrics::cardHorizontalPadding, snap((geometry().height - height) / 2, scale),
+                            std::max(0.0, geometry().width - 2 * metrics::cardHorizontalPadding), height});
+    }
+};
+
 static Label* centredLabel(View* parent, const std::string& name, const std::string& text, double size, int weight)
 {
     auto* label = parent->addChild<Label>(text);
@@ -136,6 +167,12 @@ public:
                                                      : cutefish::i18n::format(tr("Asked by “{browser}”"),
                                                                               {{"browser", content.client}}),
                               kDetailSize, 400);
+        for (size_t i = 0; i < content.notes.size(); ++i) {
+            Label* note = centredLabel(this, "prompt:note:" + std::to_string(i), content.notes[i], kDetailSize, 400);
+            // Paths have no spaces to wrap at.
+            note->setWrapAnywhere(true);
+            notes.push_back(note);
+        }
         message = centredLabel(this, "prompt:message", content.message, Theme::current().fontSize(), 400);
 
         name = addChild<TextField>(content.name);
@@ -175,9 +212,23 @@ public:
         }
         if (!rows.empty())
             rows.back()->setSeparatorVisible(false);
+        items = addChild<ScrollView>();
+        items->setName("prompt:items");
+        items->setScrollDirections(false, true);
+        items->setCornerRadius(Theme::current().bigRadius);
+        items->setVisible(!content.items.empty());
+        itemsCard = items->setContent<passwords::ui::Card>();
+        for (size_t i = 0; i < content.items.size(); ++i)
+            itemRows.push_back(itemsCard->addChild<ItemRow>(i, content.items[i]));
+        if (!itemRows.empty())
+            itemRows.back()->setSeparatorVisible(false);
         remember = addChild<CheckBox>(content.rememberText);
         remember->setName("prompt:remember");
         remember->setVisible(!content.rememberText.empty());
+        alternative = addChild<DialogButton>(content.alternativeText);
+        alternative->setName("prompt:alternative");
+        alternative->setVisible(content.kind == PromptContent::Kind::AppAccess && !content.alternativeText.empty());
+        alternative->onClicked = [&dialog] { dialog.finish(true, true); };
         cancel = addChild<DialogButton>(content.cancelText.empty() ? std::string(tr("Cancel")) : content.cancelText);
         cancel->setName("prompt:cancel");
         cancel->onClicked = [&dialog] { dialog.finish(false); };
@@ -193,6 +244,7 @@ public:
     Label* site;
     Label* host;
     Label* client;
+    std::vector<Label*> notes;
     Label* message;
     TextField* name;
     TextField* password;
@@ -201,7 +253,11 @@ public:
     passwords::ui::Card* choices;
     ButtonGroup group;
     std::vector<ChoiceRow*> rows;
+    ScrollView* items;
+    passwords::ui::Card* itemsCard;
+    std::vector<ItemRow*> itemRows;
     CheckBox* remember;
+    DialogButton* alternative;
     DialogButton* cancel;
     DialogButton* confirm;
     bool busy = false;
@@ -253,6 +309,8 @@ protected:
         site->setColor(ColorId::Text);
         host->setColor(ColorId::DisabledText);
         client->setColor(ColorId::DisabledText);
+        for (Label* note : notes)
+            note->setColor(ColorId::DisabledText);
         message->setColor(ColorId::Text);
         error->setColor(isNotice ? ColorRecipe(ColorId::Text) : ColorRecipe(accent::red));
         place(geometry().width, true);
@@ -284,24 +342,39 @@ private:
         text(site, 4);
         text(host, 2);
         text(client, 2);
+        for (Label* note : notes)
+            text(note, 2);
         text(message, 10);
         put(name, std::ceil(name->sizeHint().height), kBlockSpacing);
         put(password, std::ceil(password->sizeHint().height), kBlockSpacing);
         text(error, 8);
         if (choices->isVisible())
             put(choices, std::ceil(choices->heightForWidth(width)), kBlockSpacing);
+        if (items->isVisible()) {
+            const double rows = std::ceil(itemsCard->heightForWidth(width));
+            put(items, std::min(rows, (kVisibleItems + 0.5) * metrics::rowHeight), kBlockSpacing);
+        }
         if (remember->isVisible()) {
             const SizeF box = remember->sizeHint();
             put(remember, std::ceil(box.height), kBlockSpacing, 0, std::min(width, std::ceil(box.width)));
         }
-        // The two buttons share the width, the confirming one at the end.
+        // The buttons share the width, the confirming one at the end and
+        // the alternative at the start.
         const double buttonHeight = std::ceil(confirm->sizeHint().height);
         y = snap(y + (first ? 0 : kBlockSpacing + 4), scale);
         if (apply) {
-            const double half = snap((width - metrics::buttonSpacing) / 2, scale);
-            cancel->setGeometry({0, y, half, buttonHeight});
-            confirm->setGeometry({snap(half + metrics::buttonSpacing, scale), y,
-                                  width - snap(half + metrics::buttonSpacing, scale), buttonHeight});
+            std::vector<DialogButton*> buttons;
+            if (alternative->isVisible())
+                buttons.push_back(alternative);
+            buttons.push_back(cancel);
+            buttons.push_back(confirm);
+            const double count = double(buttons.size());
+            const double each = (width - (count - 1) * metrics::buttonSpacing) / count;
+            for (size_t i = 0; i < buttons.size(); ++i) {
+                const double left = i == 0 ? 0 : snap(double(i) * (each + metrics::buttonSpacing), scale);
+                const double right = i + 1 == buttons.size() ? width : snap(double(i) * (each + metrics::buttonSpacing) + each, scale);
+                buttons[i]->setGeometry({left, y, right - left, buttonHeight});
+            }
         }
         return y + buttonHeight;
     }
@@ -403,7 +476,7 @@ void PromptDialog::show()
     m_window->activate();
 }
 
-void PromptDialog::finish(bool accept)
+void PromptDialog::finish(bool accept, bool alternative)
 {
     if (!m_view || m_answered)
         return;
@@ -421,6 +494,7 @@ void PromptDialog::finish(bool accept)
         answer.name = m_view->name->text();
         answer.chosen = m_view->chosen();
         answer.remember = m_view->remember->isVisible() && m_view->remember->isChecked();
+        answer.alternative = alternative && m_view->alternative->isVisible();
     }
     m_answered = true;
     close();

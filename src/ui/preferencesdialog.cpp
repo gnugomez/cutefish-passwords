@@ -559,6 +559,10 @@ void PreferencesDialog::show()
         m_data.keyring.enabled = on;
         changed.emit(m_data);
     });
+    m_keyringAskToggled = m_keyring->askToggled.connect([this](bool on) {
+        m_data.keyring.askBeforeAccess = on;
+        changed.emit(m_data);
+    });
     m_keyringAction = m_keyring->action.connect([this](KeyringAction action, std::string text) {
         keyringAction.emit(action, std::move(text));
     });
@@ -591,6 +595,7 @@ void PreferencesDialog::show()
         m_hardwareKeyRequested.reset();
         m_keyringRequested.reset();
         m_keyringToggled.reset();
+        m_keyringAskToggled.reset();
         m_keyringAction.reset();
         m_keyringPage.reset();
         m_view = nullptr;

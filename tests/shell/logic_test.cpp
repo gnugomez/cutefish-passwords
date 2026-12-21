@@ -5,11 +5,13 @@
 
 #include "app/preferences.h"
 #include "app/service.h"
+#include "shell/keyringprompter.h"
 #include "shell/keyringsetup.h"
 #include "shell/privatefile.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
 #include "shell/texts.h"
+#include "ui/browserprompt.h"
 
 #include <gtest/gtest.h>
 
@@ -152,4 +154,52 @@ TEST(ShellLogic, LoginLinesThatStartAProgram)
     EXPECT_EQ(loginStartLines(scratch.path()),
               (std::vector<std::string>{scratch.file("a") + ":4: -session\toptional pam_y.so auto_start",
                                         scratch.file("b") + ":1: session optional pam_x.so auto_start"}));
+}
+
+TEST(ShellLogic, ProgramsAreNamedByWhatTheUserKnows)
+{
+    using Kind = secrets::Program::Kind;
+    EXPECT_EQ(programName({}).name, "An app");
+    EXPECT_TRUE(programName({}).notes.empty());
+    const ProgramName direct = programName({Kind::Executable, "/usr/bin/mail-reader", ""});
+    EXPECT_EQ(direct.name, "mail-reader");
+    EXPECT_EQ(direct.notes, (std::vector<std::string>{"/usr/bin/mail-reader"}));
+    const ProgramName through = programName({Kind::Executable, "/usr/bin/mail-reader", "/usr/bin/lookup-tool"});
+    EXPECT_EQ(through.name, "mail-reader");
+    EXPECT_EQ(through.notes, (std::vector<std::string>{"/usr/bin/mail-reader", "Through lookup-tool"}));
+    const ProgramName script = programName({Kind::Script, "/home/sam/bin/sync.py", "/usr/bin/python3"});
+    EXPECT_EQ(script.name, "sync.py");
+    const ProgramName typed = programName({Kind::Terminal, "/usr/bin/term", "/usr/bin/lookup-tool"});
+    EXPECT_EQ(typed.name, "lookup-tool (run from term)");
+    const ProgramName service = programName({Kind::Service, "backup.service", "/usr/bin/lookup-tool"});
+    EXPECT_EQ(service.name, "lookup-tool (run by backup.service)");
+    EXPECT_EQ(programName({Kind::App, "org.example.Notes", ""}).name, "org.example.Notes");
+}
+
+TEST(ShellLogic, TheAccessCardSaysWhoWantsWhat)
+{
+    secrets::AccessRequest request;
+    request.caller.program = {secrets::Program::Kind::Executable, "/usr/bin/mail-reader", ""};
+    request.items = {{{}, "Mail"}};
+    ui::PromptContent content = accessPromptContent(request);
+    EXPECT_EQ(content.kind, ui::PromptContent::Kind::AppAccess);
+    EXPECT_EQ(content.title, "mail-reader wants to use “Mail”");
+    EXPECT_TRUE(content.items.empty());
+    EXPECT_EQ(content.cancelText, "Deny");
+    EXPECT_EQ(content.confirmText, "Allow Once");
+    EXPECT_EQ(content.alternativeText, "Always Allow");
+
+    request.purpose = secrets::AccessRequest::Purpose::Delete;
+    EXPECT_EQ(accessPromptContent(request).title, "mail-reader wants to delete “Mail”");
+    request.purpose = secrets::AccessRequest::Purpose::Change;
+    request.items.push_back({{}, "Chat"});
+    content = accessPromptContent(request);
+    EXPECT_EQ(content.title, "mail-reader wants to change 2 items");
+    EXPECT_EQ(content.items, (std::vector<std::string>{"Mail", "Chat"}));
+
+    // An unknown caller can never be remembered.
+    request.caller.program = {};
+    content = accessPromptContent(request);
+    EXPECT_EQ(content.title, "An app wants to change 2 items");
+    EXPECT_TRUE(content.alternativeText.empty());
 }

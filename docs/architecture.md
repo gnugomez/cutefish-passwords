@@ -333,6 +333,71 @@ waits, and the app waits for the unlock (a browser's request is declined
 instead, as the browser cannot wait). Quitting answers every waiting app
 and releases the name before the last save.
 
+### Which app may use an item
+
+With "Ask Before an App Uses Another App's Secret" on (the default), each
+item has a list of the programs that may use it without asking
+(`secrets/access.h`), and the program that created it is put on it.
+Searching and reading an item's label and attributes are never asked
+about; reading its secret, changing it, deleting it, and replacing it
+through CreateItem are. A program not on the list gets one card
+(`shell::KeyringPrompter`, the same `ui::PromptDialog`): "<app> wants to
+use “<item>”", its path and what it ran through in small lines, and Deny,
+Allow Once and Always Allow. Always Allow writes the program into the
+list; Allow Once covers that call and the same connection for 30 seconds;
+Deny fails the call and keeps the card away for that program and item for
+a minute. Nothing is ever denied for good without a card. A batch
+(GetSecrets, or a search that unlocks several items) is one card listing
+the items. Cards come one at a time, after the unlock card, and the same
+program's requests join the card already queued.
+
+How the bus waits: a client that searches first, as the reference library
+does, finds the items it may not use in the "locked" list (Item.Locked is
+answered per caller); Unlock returns a Prompt, and its Prompt() shows the
+card, which may stay up as long as the user likes. A direct GetSecret,
+GetSecrets, SetSecret, Delete or CreateItem waits up to 20 seconds, below
+the bus's 25-second default; after that GetSecret answers IsLocked, a change
+answers AccessDenied and GetSecrets leaves the item out, while the card
+stays and its answer counts for the next call. Setting Label or Attributes
+cannot wait (a property's setter has no reply to hold) and is refused for a
+program not on the list.
+
+Who the program is (`secrets/program.h`): the executable of the process
+that owns the bus connection, pinned by the bus's process descriptor. For
+a shell, an interpreter or a launcher that only runs another program (a
+short list of file names in `secrets/compat.h`, and `/etc/shells`), it is
+the first ancestor that is none of these, each parent pinned in turn and
+the parent link checked again after pinning; the helper is kept beside it,
+so "mail client through the command-line client" and the command-line
+client run by something else are different programs. An interpreter
+running a script file is that script. A chain that ends at an interactive
+shell is "<helper> (run from <terminal>)"; one that ends at the service
+manager is "<helper> (run by <unit>)" when it was started as a service of
+its own. A parent that went away, a process that was moved to another
+parent, or anything unreadable makes the program unknown: it is always
+asked and never remembered. A sandboxed app is its app id, and the
+portal's per-app secret is its own from the start.
+
+The list is kept in the entry's custom data under
+`org.cutefish.Passwords.KeyringAccess`: a version line, then one program
+per line (`exe`, `script`, `terminal`, `service` or `app`, a tab, the path
+or id, and a tab and the helper when there is one), sorted. Changing it
+saves the database but makes no history item. Programs are named by path,
+so an update installed at the same path stays allowed, and a different
+program put at that path is allowed too. When two copies of the database
+are merged the newer list wins (no union), so a program taken off the list
+on one device stays off. Items imported from another keyring start with an
+empty list: each program asks once, when it first uses one, and Always
+Allow settles it. The entry's detail lists the programs under "Apps with
+Access", each with a button that takes it off.
+
+What this protects and what it does not: it keeps ordinary apps from
+reading each other's secrets without the user noticing. It cannot stop
+harmful software that runs as the same user: such a program can read the
+memory of Passwords or of the program it imitates, put its own executable
+at an allowed path, or run an allowed program with its own arguments. It
+names programs, not what they do with a secret once they have it.
+
 "Import from the Current Keyring…" copies every item of the keyring that
 has the name now into the group, before taking over, keeping each item's
 created and modified times; running it again copies only what changed.

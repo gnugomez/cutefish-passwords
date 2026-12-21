@@ -73,6 +73,10 @@ public:
     virtual bool updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified) = 0;
     // Into the recycle bin when the database has one.
     virtual bool removeEntry(const model::Uuid& uuid) = 0;
+    // Sets or removes one custom data item of a served entry, with no
+    // history item (the access lists, secrets/access.h).
+    virtual bool setEntryCustomData(const model::Uuid& uuid, const std::string& key,
+                                    std::optional<std::string> value) = 0;
     virtual bool setCollectionLabel(const std::string& label) = 0;
 
     virtual void lock() = 0;

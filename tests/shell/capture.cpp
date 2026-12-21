@@ -15,6 +15,7 @@
 #include "browser/entry_fields.h"
 #include "browser/manifest.h"
 #include "shell/browserprompter.h"
+#include "shell/keyringprompter.h"
 #include "shell/unlockprompt.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
@@ -25,6 +26,8 @@
 #include "ui/hardwarekeydialog.h"
 #include "ui/newdatabasedialog.h"
 #include "ui/unlockview.h"
+#include "ui/entrydetail.h"
+#include "ui/entrydetaildata.h"
 #include "ui/entrylist.h"
 #include "ui/passwordswindow.h"
 #include "ui/keyringview.h"
@@ -291,6 +294,17 @@ int main(int argc, char** argv)
         saver.save(window.window(), "favourite-email-websites");
         select("Forum");
         saver.save(window.window(), "passkey");
+        // An item of the keyring and the apps that use it without asking.
+        select("Chat");
+        if (std::optional<ui::EntryDetailData> chat = window.entryDetail().entry()) {
+            chat->appsWithAccess = std::vector<ui::EntryDetailData::AppAccess>{
+                {"a", "mail-reader", "/usr/bin/mail-reader"},
+                {"b", "sync.py", "/home/sam/bin/sync.py"},
+                {"c", "org.example.Notes", ""}};
+            window.entryDetail().setEntry(*chat);
+            driver->layout();
+            saver.save(window.window(), "detail-apps");
+        }
         select("Bank");
         hover(*driver, "detail:field:Password");
         saver.save(window.window(), "browser-hover");
@@ -450,6 +464,31 @@ int main(int argc, char** argv)
             assertion.client = "Browser";
             assertion.candidates = {entry("Forum (Passkey)", "sam"), entry("Forum", "sam.alt")};
             capturePrompt("prompt-passkey-use", shell.prompter().usePasskey(assertion, [](std::optional<model::Uuid>) {}));
+        }
+
+        // A program asks for an item it did not store.
+        {
+            const auto captureAccess = [&](const std::string& state, const secrets::AccessRequest& request) {
+                secrets::PromptHandle handle = shell.keyringPrompter().access(request, [](secrets::AccessDecision) {});
+                if (ui::PromptDialog* card = shell.keyringPrompter().accessPrompt(); card && card->window()) {
+                    card->window()->setScale(scale);
+                    saver.save(*card->window(), state);
+                }
+                handle.reset();
+            };
+            secrets::AccessRequest request;
+            request.caller.program = {secrets::Program::Kind::Executable, "/usr/bin/mail-reader",
+                                      "/usr/bin/lookup-tool"};
+            request.items = {{{}, "IMAP password for sam@example.org"}};
+            captureAccess("prompt-app-access", request);
+            request.items = {{{}, "IMAP password for sam@example.org"}, {{}, "SMTP password for sam@example.org"},
+                             {{}, "Calendar token"}, {{}, "Contacts token"}, {{}, "Chat"}, {{}, "Backup key"}};
+            captureAccess("prompt-app-access-many", request);
+            request.caller.program = {secrets::Program::Kind::Terminal, "/usr/bin/term", "/usr/bin/lookup-tool"};
+            request.items = {{{}, "Chat"}};
+            captureAccess("prompt-app-access-terminal", request);
+            request.caller.program = {};
+            captureAccess("prompt-app-access-unknown", request);
         }
 
         shell.showQuickAccess();

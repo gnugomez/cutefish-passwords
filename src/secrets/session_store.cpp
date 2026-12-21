@@ -187,6 +187,12 @@ bool SessionStore::removeEntry(const model::Uuid& uuid)
     return entry(uuid) && m_session.recycleEntry(uuid) != vault::Removal::Refused;
 }
 
+bool SessionStore::setEntryCustomData(const model::Uuid& uuid, const std::string& key,
+                                      std::optional<std::string> value)
+{
+    return entry(uuid) && m_session.setEntryCustomData(uuid, key, std::move(value));
+}
+
 bool SessionStore::setCollectionLabel(const std::string& label)
 {
     const model::Group* group = servedGroup();

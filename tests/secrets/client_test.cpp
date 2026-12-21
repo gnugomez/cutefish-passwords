@@ -6,6 +6,7 @@
 // negotiation, the default alias, CreateItem with replace, the
 // "xdg:schema" attribute, SearchItems, prompts.
 
+#include "secrets/access.h"
 #include "secrets/server.h"
 
 #include "support.h"
@@ -15,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <filesystem>
 
 using namespace passwords;
 using namespace passwords::secrets;
@@ -55,7 +57,7 @@ protected:
     // Starts the client with an environment of its own: the private bus
     // and a scratch home, nothing else of the user's.
     std::unique_ptr<cutefish::base::Process> start(ClientRun& run, const std::vector<std::string>& arguments,
-                                                   const std::string& input = {})
+                                                   const std::string& input = {}, const std::string& program = {})
     {
 #ifdef PASSWORDS_TEST_SECRET_CLIENT
         auto process = std::make_unique<cutefish::base::Process>(&loop);
@@ -76,22 +78,61 @@ protected:
             run.output = raw->standardOutput();
             run.error = raw->standardError();
         };
-        EXPECT_TRUE(process->start(PASSWORDS_TEST_SECRET_CLIENT, arguments));
+        EXPECT_TRUE(process->start(program.empty() ? std::string(PASSWORDS_TEST_SECRET_CLIENT) : program, arguments));
         return process;
 #else
         (void)run;
         (void)arguments;
         (void)input;
+        (void)program;
         return nullptr;
 #endif
     }
 
-    ClientRun run(const std::vector<std::string>& arguments, const std::string& input = {})
+    ClientRun run(const std::vector<std::string>& arguments, const std::string& input = {},
+                  const std::string& program = {})
     {
         ClientRun result;
-        auto process = start(result, arguments, input);
+        auto process = start(result, arguments, input, program);
         EXPECT_TRUE(runUntil(loop, [&result] { return result.finished; }, 30s)) << arguments.front();
         return result;
+    }
+
+    // The client run by `program` through a shell, as a program's
+    // credential command runs it.
+    ClientRun runThrough(const std::string& program, const std::string& command, const std::string& input = {})
+    {
+#ifdef PASSWORDS_TEST_SECRET_CLIENT
+        return run({"/bin/sh", "-c", std::string(PASSWORDS_TEST_SECRET_CLIENT) + " " + command}, input, program);
+#else
+        (void)program;
+        (void)command;
+        (void)input;
+        return {};
+#endif
+    }
+
+    // A copy of the launcher under another name: another program.
+    std::string program(const std::string& name)
+    {
+        const std::string path = scratch.file(name);
+        std::filesystem::copy_file(PASSWORDS_TEST_LAUNCHER, path);
+        std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+        return path;
+    }
+
+    void askBeforeAccess()
+    {
+        server.reset();
+        ServerOptions options;
+        options.lookupWait = 5s;
+        options.quietAfterDismiss = 1s;
+        options.askBeforeAccess = true;
+        options.quietAfterDeny = 1s;
+        options.allowOnceGrace = 1s;
+        server = std::make_unique<Server>(store, prompter, bus.get(), options, &loop);
+        ASSERT_TRUE(server->publish());
+        ASSERT_EQ(server->claim(), Server::Claim::Owned);
     }
 
     cutefish::base::EventLoop loop;
@@ -212,6 +253,84 @@ TEST_F(ClientTest, LockFromTheClient)
     ClientRun locked = run({"lock", "--collection=/org/freedesktop/secrets/collection/login"});
     EXPECT_EQ(locked.exitCode, 0) << locked.error;
     EXPECT_FALSE(store.isUnlocked());
+}
+
+// Two programs on the private bus are two copies of the launcher under
+// other names, each running the client through a shell.
+TEST_F(ClientTest, EachProgramThroughTheClientHasItsOwnAccess)
+{
+    askBeforeAccess();
+    const std::string mail = program("mail-reader");
+    const std::string chat = program("chat-client");
+    char* resolved = ::realpath(PASSWORDS_TEST_SECRET_CLIENT, nullptr);
+    ASSERT_TRUE(resolved);
+    const std::string helper = resolved;
+    std::free(resolved);
+    const Program mailProgram{Program::Kind::Executable, mail, helper};
+    const Program chatProgram{Program::Kind::Executable, chat, helper};
+
+    ClientRun stored = runThrough(mail, "store --label=Mail service mail", "hunter2");
+    ASSERT_EQ(stored.exitCode, 0) << stored.error;
+    ASSERT_EQ(store.entries().size(), 1u);
+    EXPECT_EQ(accessListOf(*store.entries().front().entry).programs, std::vector<Program>{mailProgram});
+    ClientRun own = runThrough(mail, "lookup service mail");
+    ASSERT_EQ(own.exitCode, 0) << own.error;
+    EXPECT_EQ(own.output.substr(0, 7), "hunter2");
+    EXPECT_TRUE(prompter.accessRequests.empty());
+
+    // Another program through the same client is asked about.
+    prompter.accessAnswer = AccessDecision::Deny;
+    ClientRun denied = runThrough(chat, "lookup service mail");
+    EXPECT_NE(denied.exitCode, 0);
+    EXPECT_TRUE(denied.output.empty());
+    ASSERT_EQ(prompter.accessRequests.size(), 1u);
+    EXPECT_EQ(prompter.accessRequests[0].caller.program, chatProgram);
+    ASSERT_EQ(prompter.accessRequests[0].items.size(), 1u);
+    EXPECT_EQ(prompter.accessRequests[0].items[0].label, "Mail");
+    // Quiet for a while after the denial.
+    EXPECT_NE(runThrough(chat, "lookup service mail").exitCode, 0);
+    EXPECT_EQ(prompter.accessRequests.size(), 1u);
+
+    runFor(loop, 1100ms);
+    prompter.accessAnswer = AccessDecision::AlwaysAllow;
+    ClientRun allowed = runThrough(chat, "lookup service mail");
+    ASSERT_EQ(allowed.exitCode, 0) << allowed.error;
+    EXPECT_EQ(allowed.output.substr(0, 7), "hunter2");
+    EXPECT_EQ(prompter.accessRequests.size(), 2u);
+    prompter.accessAnswer.reset();
+    EXPECT_EQ(runThrough(chat, "lookup service mail").output.substr(0, 7), "hunter2");
+    EXPECT_EQ(prompter.accessRequests.size(), 2u);
+
+    // Run by this test itself, the client is this program's: asked again.
+    prompter.accessAnswer = AccessDecision::AllowOnce;
+    ClientRun direct = run({"lookup", "service", "mail"});
+    ASSERT_EQ(direct.exitCode, 0) << direct.error;
+    ASSERT_EQ(prompter.accessRequests.size(), 3u);
+    EXPECT_EQ(prompter.accessRequests[2].caller.program.kind, Program::Kind::Executable);
+    EXPECT_EQ(prompter.accessRequests[2].caller.program.helper, helper);
+    EXPECT_EQ(prompter.accessRequests[2].caller.program.path, std::filesystem::read_symlink("/proc/self/exe").string());
+
+    // Storing over another program's item asks too.
+    prompter.accessAnswer = AccessDecision::Deny;
+    runFor(loop, 1100ms);
+    EXPECT_NE(run({"store", "--label=Mail", "service", "mail"}, "evil").exitCode, 0);
+    EXPECT_EQ(store.entries().front().entry->value(model::fields::Password), "hunter2");
+}
+
+TEST_F(ClientTest, AnotherProgramsSearchAsksOnceForAllItems)
+{
+    askBeforeAccess();
+    const std::string mail = program("mail-reader");
+    const std::string chat = program("chat-client");
+    ASSERT_EQ(runThrough(mail, "store --label=One group g", "1").exitCode, 0);
+    ASSERT_EQ(runThrough(mail, "store --label=Two group g n 2", "2").exitCode, 0);
+    prompter.accessAnswer = AccessDecision::AllowOnce;
+    ClientRun searched = runThrough(chat, "search --all --unlock group g");
+    ASSERT_EQ(searched.exitCode, 0) << searched.error;
+    EXPECT_NE(searched.output.find("secret = 1"), std::string::npos) << searched.output;
+    EXPECT_NE(searched.output.find("secret = 2"), std::string::npos) << searched.output;
+    ASSERT_EQ(prompter.accessRequests.size(), 1u);
+    EXPECT_EQ(prompter.accessRequests[0].items.size(), 2u);
 }
 
 } // namespace

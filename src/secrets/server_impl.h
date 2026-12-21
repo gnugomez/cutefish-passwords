@@ -13,12 +13,16 @@
 #include "base/event_loop.h"
 #include "base/signal.h"
 
+#include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The server's state, shared by server.cpp (clients, the shared unlock,
@@ -90,6 +94,45 @@ struct Server::Impl
         std::function<void(const std::optional<std::string>& failure)> finish;
         bool forSave = false;
     };
+
+    // A connection's caller, found once.
+    struct Identity
+    {
+        bool ready = false;
+        Caller caller;
+        dbus::PendingCall call;
+        std::vector<std::function<void(const Caller&)>> waiting;
+    };
+
+    // One access card, shown or waiting: one program, one purpose, the
+    // items of every request of that program that joined it.
+    struct AccessAsk
+    {
+        uint64_t id = 0;
+        // The program's key, or the connection for an unknown program.
+        std::string who;
+        Caller caller;
+        AccessRequest::Purpose purpose = AccessRequest::Purpose::Read;
+        std::vector<model::Uuid> items;
+        std::set<std::string> owners;
+        // Each checks again what its caller may use now.
+        std::vector<std::function<void()>> done;
+        bool showing = false;
+    };
+
+    // A call holding its reply for an access card.
+    struct AccessWait
+    {
+        uint64_t id = 0;
+        std::string owner;
+        std::unique_ptr<app::Timer> timer;
+        // True once answered, false when the time is up or the provider
+        // stops.
+        std::function<void(bool answered)> finish;
+    };
+
+    using Clock = std::chrono::steady_clock;
+    using Purpose = AccessRequest::Purpose;
 
     struct ItemSnapshot
     {
@@ -171,10 +214,22 @@ struct Server::Impl
     protocol::Paths search(const protocol::Attributes& query) const;
     void collectionSearch(dbus::MethodCall& call);
     void createItem(dbus::MethodCall& call);
-    // Creates or replaces an item now; the item's path, or an error.
+    // The item CreateItem with replace would replace, if any.
+    std::optional<model::Uuid> replaceTarget(const std::optional<protocol::Attributes>& attributes, bool replace) const;
+    // Creates or replaces an item now; the item's path, or an error. A new
+    // item is the creator's: on its access list when it is known, else
+    // allowed to `owner` for a while.
     bool storeItem(const std::optional<std::string>& label,
                    const std::optional<protocol::Attributes>& attributes, const SecretValue& secret, bool replace,
-                   std::string& path, std::string& error);
+                   const std::string& owner, std::string& path, std::string& error);
+    // CreateItem's work once unlocked: asks first when it replaces another
+    // program's item, holding `held` (when given) at most accessWait.
+    // `finish` gets the path, or an error name and text.
+    void createNow(const std::string& owner, const std::optional<std::string>& label,
+                   const std::optional<protocol::Attributes>& attributes, std::shared_ptr<SecretValue> value,
+                   bool replace, std::shared_ptr<dbus::MethodCall> held,
+                   std::function<void(const std::string& path, const std::string& errorName,
+                                      const std::string& errorText)> finish);
     // Brings the item objects in line with the store; `announce` sends
     // ItemCreated and ItemDeleted, which an unlock does not.
     void rescan(bool announce = true);
@@ -182,6 +237,34 @@ struct Server::Impl
     std::unique_ptr<dbus::Object> makeItemObject(const model::Uuid& uuid, const std::string& path);
     ItemSnapshot snapshotOf(const StoredEntry& stored) const;
     void emitCollectionProperties(const std::vector<std::string>& names);
+
+    // server_access.cpp
+    void withCaller(const std::string& owner, std::function<void(const Caller&)> then);
+    const Caller* knownCaller(const std::string& owner) const;
+    // The sender of the message being handled, for property handlers.
+    std::string currentSender() const;
+    bool mayUse(const std::string& owner, const model::Uuid& uuid) const;
+    std::vector<model::Uuid> lacking(const std::string& owner, const std::vector<model::Uuid>& uuids) const;
+    // Asks about the items the owner may not use; `done` once the user
+    // answered, or the question went: it checks mayUse() again itself.
+    void requestAccess(const std::string& owner, Purpose purpose, const std::vector<model::Uuid>& uuids,
+                       std::function<void()> done);
+    // requestAccess() for a method call, whose reply waits at most
+    // accessWait: `answer` once answered, `unanswered` when the time is up.
+    void holdForAccess(dbus::MethodCall& call, Purpose purpose, const std::vector<model::Uuid>& uuids,
+                       std::function<void(dbus::MethodCall&)> answer,
+                       std::function<void(dbus::MethodCall&)> unanswered);
+    void finishAccessWait(uint64_t id, bool answered);
+    void showNextAccess();
+    void accessAnswered(uint64_t id, AccessDecision decision);
+    std::string whoIs(const std::string& owner, const Caller& caller) const;
+    bool recentlyDenied(const std::string& who, const model::Uuid& uuid) const;
+    void forgetConnection(const std::string& owner);
+    // On lock and when asking is turned off: every question goes, every
+    // waiting call is told.
+    void endAccessQuestions();
+    // The service's SearchItems, the items the caller may not use locked.
+    void replySearch(std::shared_ptr<dbus::MethodCall> call, const protocol::Attributes& query);
 
     Store& store;
     Prompter& prompter;
@@ -217,6 +300,16 @@ struct Server::Impl
 
     std::vector<WaitingCall> waiting;
     uint64_t nextWaiting = 1;
+
+    std::map<std::string, Identity> identities;
+    std::deque<AccessAsk> accessAsks;
+    uint64_t nextAccessAsk = 1;
+    PromptHandle accessPrompt;
+    std::vector<AccessWait> accessWaits;
+    uint64_t nextAccessWait = 1;
+    // Allow Once, by connection and item; Deny, by program and item.
+    std::map<std::pair<std::string, model::Uuid>, Clock::time_point> grants;
+    std::map<std::pair<std::string, model::Uuid>, Clock::time_point> denials;
 
     std::unique_ptr<dbus::Object> portalObject;
     std::vector<PortalRequest> portalRequests;

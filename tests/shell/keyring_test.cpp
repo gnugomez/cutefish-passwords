@@ -8,9 +8,11 @@
 
 #include "app/clipboard_guard.h"
 #include "kdbx/kdbx.h"
+#include "secrets/access.h"
 #include "secrets/compat.h"
 #include "secrets/importer.h"
 #include "secrets/server.h"
+#include "shell/keyringprompter.h"
 #include "shell/keyringsetup.h"
 #include "shell/settingscontroller.h"
 #include "shell/unlockprompt.h"
@@ -21,11 +23,13 @@
 #include "vault/storage.h"
 
 #include "ui/application.h"
+#include "ui/keys.h"
 #include "ui/window.h"
 
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -286,6 +290,55 @@ protected:
         preferences->setDatabasePath(databasePath);
         preferences->setHardwareKey(databasePath, hardware::KeySlot{kSerial, 2});
     }
+
+    // A database whose Keyring group holds items no program stored, as
+    // after an import; the keyring on, unlocked, the user in another
+    // program.
+    void startWithKeyringItems()
+    {
+        writeDatabase(databasePath, {{"", {{"Bank", "", "bank secret", "", "", {}}}},
+                                     {"Keyring", {{"Mail", "sam", "hunter2", "", "", {}},
+                                                  {"Chat", "", "t0k3n", "", "", {}}}}});
+        preferences->setDatabasePath(databasePath);
+        preferences->setKeyring(true);
+        start();
+        unlockWith(kPassword);
+        ASSERT_EQ(session->state(), app::State::Unlocked);
+        leaveWindow();
+        ASSERT_TRUE(shell->keyring().isServing());
+    }
+
+    std::string itemPath(const std::string& title)
+    {
+        const model::Entry* entry = keyringEntry(title);
+        return entry ? shell->keyring().server()->collectionPath() + "/" + protocol::uuidToHex(entry->uuid)
+                     : std::string();
+    }
+
+    // The access card, once it shows, with a driver.
+    ui::PromptDialog* waitForAccessCard()
+    {
+        if (!TestDriver::waitFor([this] { return shell->keyringPrompter().accessPrompt() != nullptr; }))
+            return nullptr;
+        ui::PromptDialog* dialog = shell->keyringPrompter().accessPrompt();
+        if (!dialog->window())
+            return nullptr;
+        prompt = std::make_unique<TestDriver>(*dialog->window(), reportFailure);
+        prompt->setKeyboardFocus(true);
+        prompt->setActive(true);
+        prompt->layout();
+        return dialog;
+    }
+
+    std::string secretOf(secrets::test::Client& client, const std::optional<dbus::Reply>& reply)
+    {
+        protocol::Secret secret;
+        if (!reply || !reply->read(secret))
+            return reply ? "error " + reply->error().name : "no reply";
+        return client.reveal(secret).value_or("undecodable");
+    }
+
+    static std::string self() { return std::filesystem::read_symlink("/proc/self/exe").string(); }
 
     std::unique_ptr<dbus::Connection> bus;
     std::unique_ptr<TestDriver> prompt;
@@ -594,6 +647,182 @@ TEST_F(KeyringTest, QuittingWithTheCardOpenAnswersAndReleases)
     ASSERT_TRUE(TestDriver::waitFor([this] { return exits == 1; }));
     // The next start is still the bus's to make.
     EXPECT_TRUE(std::filesystem::exists(activationFile()));
+}
+
+TEST_F(KeyringTest, AnotherAppIsAskedAndAlwaysAllowListsItInTheDetail)
+{
+    startWithKeyringItems();
+    secrets::test::Client client(loop());
+    const std::string session = client.openPlain();
+    const std::string item = itemPath("Mail");
+    ASSERT_FALSE(item.empty());
+
+    std::optional<dbus::Reply> reply;
+    dbus::PendingCall call = client.start(reply, item, protocol::ItemInterface, "GetSecret", dbus::ObjectPath{session});
+    ASSERT_NE(waitForAccessCard(), nullptr);
+    const std::string name = std::filesystem::path(self()).filename().string();
+    EXPECT_EQ(prompt->text("prompt:title"), name + " wants to use “Mail”");
+    EXPECT_EQ(prompt->text("prompt:note:0"), self());
+    EXPECT_FALSE(prompt->shows("prompt:items"));
+    EXPECT_EQ(prompt->text("prompt:alternative"), "Always Allow");
+    EXPECT_EQ(prompt->text("prompt:cancel"), "Deny");
+    EXPECT_EQ(prompt->text("prompt:confirm"), "Allow Once");
+    EXPECT_FALSE(reply.has_value());
+    ASSERT_TRUE(prompt->click("prompt:alternative"));
+    ASSERT_TRUE(TestDriver::waitFor([&reply] { return reply.has_value(); }));
+    EXPECT_EQ(secretOf(client, reply), "hunter2");
+    const std::vector<secrets::Program> listed = secrets::accessListOf(*keyringEntry("Mail")).programs;
+    ASSERT_EQ(listed.size(), 1u);
+    EXPECT_EQ(listed[0], (secrets::Program{secrets::Program::Kind::Executable, self(), ""}));
+
+    // The detail lists it, and takes it away.
+    shell->activate();
+    selectTitle("Mail");
+    driver().layout();
+    EXPECT_EQ(driver().texts("detail:app:0"), (std::vector<std::string>{name, self()}));
+    ASSERT_TRUE(driver().click("detail:app:0:remove"));
+    ASSERT_TRUE(TestDriver::waitFor([this] { return secrets::accessListOf(*keyringEntry("Mail")).programs.empty(); }));
+    driver().layout();
+    EXPECT_FALSE(driver().shows("detail:app:0"));
+    EXPECT_EQ(driver().text("detail:appsNote"), "Every app asks before it uses this item.");
+    // An entry outside the group has no such section.
+    selectTitle("Bank");
+    driver().layout();
+    EXPECT_FALSE(driver().shows("detail:appsNote"));
+
+    // Taken away: asked again, and denied.
+    leaveWindow();
+    std::optional<dbus::Reply> again;
+    dbus::PendingCall second = client.start(again, item, protocol::ItemInterface, "GetSecret",
+                                            dbus::ObjectPath{client.openPlain()});
+    ASSERT_NE(waitForAccessCard(), nullptr);
+    ASSERT_TRUE(prompt->click("prompt:cancel"));
+    ASSERT_TRUE(TestDriver::waitFor([&again] { return again.has_value(); }));
+    EXPECT_EQ(again->error().name, protocol::errors::IsLocked);
+}
+
+TEST_F(KeyringTest, ABatchIsOneCardListingItsItems)
+{
+    startWithKeyringItems();
+    secrets::test::Client client(loop());
+    const std::string session = client.openPlain();
+    std::optional<dbus::Reply> reply;
+    dbus::PendingCall call = client.start(reply, protocol::ServicePath, protocol::ServiceInterface, "GetSecrets",
+                                          protocol::Paths{dbus::ObjectPath{itemPath("Mail")},
+                                                          dbus::ObjectPath{itemPath("Chat")}},
+                                          dbus::ObjectPath{session});
+    ASSERT_NE(waitForAccessCard(), nullptr);
+    const std::string name = std::filesystem::path(self()).filename().string();
+    EXPECT_EQ(prompt->text("prompt:title"), name + " wants to use 2 items");
+    EXPECT_TRUE(prompt->shows("prompt:items"));
+    const std::set<std::string> listed{prompt->text("prompt:item:0"), prompt->text("prompt:item:1")};
+    EXPECT_EQ(listed, (std::set<std::string>{"Mail", "Chat"}));
+    // Return is Allow Once.
+    prompt->typeKey(cutefish::ui::key::Return);
+    ASSERT_TRUE(TestDriver::waitFor([&reply] { return reply.has_value(); }));
+    std::map<dbus::ObjectPath, protocol::Secret> secrets;
+    ASSERT_TRUE(reply->read(secrets)) << reply->error().name;
+    EXPECT_EQ(secrets.size(), 2u);
+    EXPECT_TRUE(secrets::accessListOf(*keyringEntry("Mail")).programs.empty());
+}
+
+TEST_F(KeyringTest, AlwaysAllowIsSavedAndOutlivesLockingAndReopening)
+{
+    startWithKeyringItems();
+    {
+        secrets::test::Client client(loop());
+        std::optional<dbus::Reply> reply;
+        dbus::PendingCall call = client.start(reply, itemPath("Mail"), protocol::ItemInterface, "GetSecret",
+                                              dbus::ObjectPath{client.openPlain()});
+        ASSERT_NE(waitForAccessCard(), nullptr);
+        ASSERT_TRUE(prompt->click("prompt:alternative"));
+        ASSERT_TRUE(TestDriver::waitFor([&reply] { return reply.has_value(); }));
+    }
+    saveNow();
+    const std::optional<model::Database> written = readBack();
+    ASSERT_TRUE(written);
+    bool found = false;
+    for (const model::Group& group : written->root.groups) {
+        for (const model::Entry& entry : group.entries)
+            found = found || (entry.value(model::fields::Title) == "Mail" && !secrets::accessListOf(entry).programs.empty());
+    }
+    EXPECT_TRUE(found);
+    // Its history is unchanged: an access change is no edit of the item.
+    EXPECT_TRUE(keyringEntry("Mail")->history.empty());
+
+    session->lock();
+    ASSERT_TRUE(waitForState(app::State::Locked));
+    shell->activate();
+    unlockWith(kPassword);
+    ASSERT_EQ(session->state(), app::State::Unlocked);
+    leaveWindow();
+    secrets::test::Client later(loop());
+    const dbus::Reply reply = later.call(itemPath("Mail"), protocol::ItemInterface, "GetSecret",
+                                         dbus::ObjectPath{later.openPlain()});
+    protocol::Secret secret;
+    ASSERT_TRUE(reply.read(secret)) << reply.error().name;
+    EXPECT_EQ(later.reveal(secret), "hunter2");
+    EXPECT_EQ(shell->keyringPrompter().accessPrompt(), nullptr);
+}
+
+// Locked: the unlock card first, then, through the specification's
+// prompt, the access card.
+TEST_F(KeyringTest, LockedTheUnlockCardComesFirstThenTheAccessCard)
+{
+    startWithKeyringItems();
+    const std::string item = itemPath("Mail");
+    session->lock();
+    ASSERT_TRUE(waitForState(app::State::Locked));
+    secrets::test::Client client(loop());
+    std::optional<dbus::Reply> found;
+    dbus::PendingCall search = client.start(found, protocol::ServicePath, protocol::ServiceInterface, "SearchItems",
+                                            protocol::Attributes{{"Title", "Mail"}});
+    ASSERT_NE(waitForCard(), nullptr);
+    EXPECT_EQ(shell->keyringPrompter().accessPrompt(), nullptr);
+    typeIntoCard(kPassword);
+    ASSERT_TRUE(TestDriver::waitFor([&found] { return found.has_value(); }));
+    protocol::Paths unlocked;
+    protocol::Paths locked;
+    ASSERT_TRUE(found->read(unlocked, locked)) << found->error().name;
+    ASSERT_EQ(locked.size(), 1u);
+    EXPECT_EQ(locked[0].path, item);
+
+    const dbus::Reply unlockReply = client.call(protocol::ServicePath, protocol::ServiceInterface, "Unlock", locked);
+    protocol::Paths open;
+    dbus::ObjectPath promptPath;
+    ASSERT_TRUE(unlockReply.read(open, promptPath)) << unlockReply.error().name;
+    ASSERT_NE(promptPath.path, "/");
+    EXPECT_FALSE(client.call(promptPath.path, protocol::PromptInterface, "Prompt", std::string()).isError());
+    ASSERT_NE(waitForAccessCard(), nullptr);
+    ASSERT_TRUE(prompt->click("prompt:confirm"));
+    const dbus::Reply read = client.call(item, protocol::ItemInterface, "GetSecret", dbus::ObjectPath{client.openPlain()});
+    protocol::Secret secret;
+    ASSERT_TRUE(read.read(secret)) << read.error().name;
+    EXPECT_EQ(client.reveal(secret), "hunter2");
+}
+
+TEST_F(KeyringTest, TheSettingsSwitchTurnsAskingOff)
+{
+    startWithKeyringItems();
+    EXPECT_TRUE(preferences->keyringAsksBeforeAccess());
+    shell->activate();
+    keyringPage();
+    ASSERT_TRUE(settingsDriver);
+    EXPECT_TRUE(shownKeyring().askBeforeAccess);
+    const std::string before = settingsDriver->text("keyring:askNote");
+    ASSERT_TRUE(settingsDriver->click("keyring:ask"));
+    EXPECT_FALSE(preferences->keyringAsksBeforeAccess());
+    settingsDriver->layout();
+    EXPECT_NE(settingsDriver->text("keyring:askNote"), before);
+    leaveWindow();
+
+    secrets::test::Client client(loop());
+    const dbus::Reply reply = client.call(itemPath("Mail"), protocol::ItemInterface, "GetSecret",
+                                          dbus::ObjectPath{client.openPlain()});
+    protocol::Secret secret;
+    ASSERT_TRUE(reply.read(secret)) << reply.error().name;
+    EXPECT_EQ(client.reveal(secret), "hunter2");
+    EXPECT_EQ(shell->keyringPrompter().accessPrompt(), nullptr);
 }
 
 // Started in the background: what keeps the process without a window.

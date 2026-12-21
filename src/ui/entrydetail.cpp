@@ -481,6 +481,26 @@ void EntryDetail::rebuild()
         last->setSeparatorVisible(false);
     }
 
+    if (entry.appsWithAccess) {
+        ColumnLayout* section = addSection(m_column, tr("Apps with Access"));
+        if (!entry.appsWithAccess->empty()) {
+            Card* apps = section->addChild<Card>();
+            apps->setName("detail:apps");
+            AppAccessRow* last = nullptr;
+            for (size_t i = 0; i < entry.appsWithAccess->size(); ++i) {
+                const EntryDetailData::AppAccess& app = (*entry.appsWithAccess)[i];
+                last = apps->addChild<AppAccessRow>(i, app.name, app.detail);
+                const std::string key = app.key;
+                last->onRemove = [this, key] { removeAppAccessRequested.emit(key); };
+            }
+            last->setSeparatorVisible(false);
+        }
+        Footnote* note = section->addChild<Footnote>(entry.appsWithAccess->empty()
+                                                         ? std::string(tr("Every app asks before it uses this item."))
+                                                         : std::string(tr("Other apps ask before they use this item.")));
+        note->setName("detail:appsNote");
+    }
+
     if (entry.inRecentlyDeleted)
         m_column->addChild<DetailFooter>([this] { deleteRequested.emit(); });
     m_column->requestLayout();

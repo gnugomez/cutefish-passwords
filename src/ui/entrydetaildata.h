@@ -58,6 +58,18 @@ struct EntryDetailData
         uint64_t size = 0;
     };
 
+    // A program that may use a keyring item without asking.
+    struct AppAccess
+    {
+        bool operator==(const AppAccess&) const = default;
+
+        // What removeAppAccessRequested() hands back.
+        std::string key;
+        std::string name;
+        // The path, small, under the name.
+        std::string detail;
+    };
+
     bool operator==(const EntryDetailData&) const = default;
 
     model::Uuid uuid;
@@ -89,6 +101,9 @@ struct EntryDetailData
     size_t reusedBy = 0;
     // In the recycle bin: Recover and Delete in place of Edit.
     bool inRecentlyDeleted = false;
+    // For an item of the keyring: the apps that use it without asking.
+    // Nullopt for an entry the keyring does not serve.
+    std::optional<std::vector<AppAccess>> appsWithAccess;
 };
 
 EntryDetailData entryDetailData(const model::Entry& entry);

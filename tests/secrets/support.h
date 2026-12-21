@@ -71,6 +71,7 @@ public:
     std::optional<model::Uuid> addImportedEntry(model::Entry draft, model::Time created, model::Time modified) override;
     bool updateImportedEntry(const model::Uuid& uuid, const model::Entry& edited, model::Time modified) override;
     bool removeEntry(const model::Uuid& uuid) override;
+    bool setEntryCustomData(const model::Uuid& uuid, const std::string& key, std::optional<std::string> value) override;
     bool setCollectionLabel(const std::string& label) override;
     void lock() override { setUnlocked(false); }
     WriteState writeState() const override { return m_writeState; }
@@ -105,7 +106,7 @@ private:
     WriteState m_writeState;
 };
 
-// Answers unlock requests as the test says.
+// Answers unlock and access requests as the test says.
 class FakePrompter final : public Prompter
 {
 public:
@@ -121,10 +122,18 @@ public:
     explicit FakePrompter(MemoryStore* store = nullptr) : m_store(store) {}
 
     PromptHandle unlock(const UnlockRequest& request, std::function<void(bool)> done) override;
+    PromptHandle access(const AccessRequest& request, std::function<void(AccessDecision)> done) override;
 
     // For Hold: answers the open question.
     bool answer(bool unlocked);
     bool isOpen() const { return static_cast<bool>(m_done); }
+    // Answers the open access question.
+    bool answerAccess(AccessDecision decision);
+    bool isAccessOpen() const { return static_cast<bool>(m_accessDone); }
+    // Answered at once with this; nullopt holds the question.
+    std::optional<AccessDecision> accessAnswer;
+    std::vector<AccessRequest> accessRequests;
+    int accessWithdrawn = 0;
 
     Mode mode = Mode::Hold;
     // Unlocks this way for Unlock and answer(true); null: the store's own.
@@ -137,6 +146,8 @@ private:
     MemoryStore* m_store;
     std::function<void(bool)> m_done;
     std::shared_ptr<int> m_generation = std::make_shared<int>(0);
+    std::function<void(AccessDecision)> m_accessDone;
+    std::shared_ptr<int> m_accessGeneration = std::make_shared<int>(0);
 };
 
 // A client of the provider on a connection of its own, calling it without

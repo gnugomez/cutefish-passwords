@@ -17,6 +17,7 @@ static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
 static constexpr const char* kBrowserIntegration = "Browser/enabled";
 static constexpr const char* kKeyring = "Keyring/enabled";
+static constexpr const char* kKeyringAsks = "Keyring/askBeforeAccess";
 static constexpr const char* kBrowserManifests = "Browser/manifests";
 static constexpr const char* kWriteInPlace = "Files/writeInPlace";
 static constexpr const char* kBackupsEnabled = "Files/backups";
@@ -182,6 +183,16 @@ bool Preferences::keyring() const
 void Preferences::setKeyring(bool enabled)
 {
     storeBool(kKeyring, enabled);
+}
+
+bool Preferences::keyringAsksBeforeAccess() const
+{
+    return m_settings.boolValue(kKeyringAsks, true);
+}
+
+void Preferences::setKeyringAsksBeforeAccess(bool ask)
+{
+    storeBool(kKeyringAsks, ask);
 }
 
 std::vector<std::string> Preferences::browserManifests() const

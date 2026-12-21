@@ -4,6 +4,7 @@
 #include "secrets/server_impl.h"
 
 #include "app/wipe.h"
+#include "secrets/access.h"
 
 namespace passwords::secrets {
 
@@ -105,9 +106,21 @@ void Server::Impl::collectionSearch(dbus::MethodCall& call)
     waitForUnlock(call, [this, query](dbus::MethodCall& held) { held.reply(search(query)); });
 }
 
+std::optional<model::Uuid> Server::Impl::replaceTarget(const std::optional<protocol::Attributes>& attributes,
+                                                       bool replace) const
+{
+    if (!replace || !attributes || attributes->empty())
+        return std::nullopt;
+    for (const StoredEntry& stored : store.entries()) {
+        if (matches(attributesOf(*stored.entry, stored.groupPath), *attributes))
+            return stored.entry->uuid;
+    }
+    return std::nullopt;
+}
+
 bool Server::Impl::storeItem(const std::optional<std::string>& label,
                              const std::optional<protocol::Attributes>& attributes, const SecretValue& secret,
-                             bool replace, std::string& path, std::string& error)
+                             bool replace, const std::string& owner, std::string& path, std::string& error)
 {
     if (!store.isUnlocked()) {
         error = "The database is locked";
@@ -118,27 +131,23 @@ bool Server::Impl::storeItem(const std::optional<std::string>& label,
     change.attributes = attributes;
     change.secret = secret;
 
-    if (replace && attributes && !attributes->empty()) {
-        for (const StoredEntry& stored : store.entries()) {
-            if (!matches(attributesOf(*stored.entry, stored.groupPath), *attributes))
-                continue;
-            model::Entry edited = *stored.entry;
-            const model::Uuid uuid = edited.uuid;
-            if (std::optional<std::string> refused = applyChange(edited, change)) {
-                app::wipe(edited);
-                error = *refused;
-                return false;
-            }
-            const bool same = edited == *stored.entry;
-            const bool updated = same || store.updateEntry(uuid, edited);
+    if (const std::optional<model::Uuid> target = replaceTarget(attributes, replace)) {
+        const std::optional<StoredEntry> stored = store.entry(*target);
+        model::Entry edited = *stored->entry;
+        if (std::optional<std::string> refused = applyChange(edited, change)) {
             app::wipe(edited);
-            if (!updated) {
-                error = "The database did not take the change";
-                return false;
-            }
-            path = itemPathFor(uuid);
-            return true;
+            error = *refused;
+            return false;
         }
+        const bool same = edited == *stored->entry;
+        const bool updated = same || store.updateEntry(*target, edited);
+        app::wipe(edited);
+        if (!updated) {
+            error = "The database did not take the change";
+            return false;
+        }
+        path = itemPathFor(*target);
+        return true;
     }
 
     model::Entry draft;
@@ -149,13 +158,68 @@ bool Server::Impl::storeItem(const std::optional<std::string>& label,
         error = *refused;
         return false;
     }
+    // The creator knows the secret already: it is on the list from the start.
+    const Caller* creator = owner.empty() ? nullptr : knownCaller(owner);
+    if (creator) {
+        if (std::optional<std::string> list = encodeAccessList({creator->program}))
+            draft.customData.push_back(model::CustomDataItem{AccessKey, *list, std::nullopt});
+    }
     const std::optional<model::Uuid> created = store.addEntry(std::move(draft));
     if (!created) {
         error = "The database did not take the item";
         return false;
     }
+    if (!owner.empty() && (!creator || programKey(creator->program).empty()))
+        grants[{owner, *created}] = Clock::now() + options.allowOnceGrace;
     path = itemPathFor(*created);
     return true;
+}
+
+void Server::Impl::createNow(const std::string& owner, const std::optional<std::string>& label,
+                             const std::optional<protocol::Attributes>& attributes, std::shared_ptr<SecretValue> value,
+                             bool replace, std::shared_ptr<dbus::MethodCall> held,
+                             std::function<void(const std::string&, const std::string&, const std::string&)> finish)
+{
+    auto run = [this, owner, label, attributes, value, replace, finish] {
+        std::string path;
+        std::string error;
+        const bool stored = storeItem(label, attributes, *value, replace, owner, path, error);
+        app::wipe(value->value);
+        if (!stored)
+            finish({}, store.isUnlocked() ? protocol::errors::InvalidArgs : protocol::errors::IsLocked, error);
+        else
+            finish(path, {}, {});
+    };
+    auto refuse = [value, finish](const std::string& text) {
+        app::wipe(value->value);
+        finish({}, protocol::errors::AccessDenied, text);
+    };
+    withCaller(owner, [this, owner, attributes, replace, held, run, refuse](const Caller&) {
+        if (!store.isUnlocked()) {
+            refuse("The database is locked");
+            return;
+        }
+        const std::optional<model::Uuid> target = replaceTarget(attributes, replace);
+        if (!target || mayUse(owner, *target)) {
+            run();
+            return;
+        }
+        const model::Uuid uuid = *target;
+        auto decided = [this, owner, uuid, run, refuse] {
+            if (store.isUnlocked() && mayUse(owner, uuid))
+                run();
+            else
+                refuse("The user did not allow this program to replace the item");
+        };
+        if (held) {
+            holdForAccess(
+                *held, Purpose::Change, {uuid}, [decided](dbus::MethodCall&) { decided(); },
+                [refuse](dbus::MethodCall&) { refuse("The user has not answered yet whether this program may "
+                                                     "replace the item"); });
+        } else {
+            requestAccess(owner, Purpose::Change, {uuid}, decided);
+        }
+    });
 }
 
 void Server::Impl::createItem(dbus::MethodCall& call)
@@ -193,35 +257,34 @@ void Server::Impl::createItem(dbus::MethodCall& call)
     }
 
     if (store.isUnlocked()) {
-        std::string path;
-        std::string error;
-        const bool stored = storeItem(label, attributes, *value, replace, path, error);
-        app::wipe(value->value);
-        if (!stored) {
-            call.replyError(store.isUnlocked() ? protocol::errors::InvalidArgs : protocol::errors::IsLocked, error);
-            return;
-        }
-        afterWrite(call, [path](dbus::MethodCall& held) {
-            held.reply(dbus::ObjectPath{path}, dbus::ObjectPath{protocol::NoObject});
-        });
+        auto held = std::make_shared<dbus::MethodCall>(call);
+        createNow(sender, label, attributes, value, replace, held,
+                  [this, held](const std::string& path, const std::string& name, const std::string& text) {
+                      if (!name.empty()) {
+                          held->replyError(name, text);
+                          return;
+                      }
+                      afterWrite(*held, [path](dbus::MethodCall& reply) {
+                          reply.reply(dbus::ObjectPath{path}, dbus::ObjectPath{protocol::NoObject});
+                      });
+                  });
         return;
     }
 
     const std::string prompt = newPrompt(
         sender,
         [this, sender, label, attributes, value, replace](std::function<void(bool, dbus::Variant)> complete) {
-            std::string path;
-            std::string error;
-            const bool stored = storeItem(label, attributes, *value, replace, path, error);
-            app::wipe(value->value);
-            if (!stored) {
-                complete(true, dbus::Variant(dbus::ObjectPath{protocol::NoObject}));
-                return;
-            }
-            afterWrite(sender, [complete, path](const std::optional<std::string>& failure) {
-                complete(failure.has_value(), dbus::Variant(dbus::ObjectPath{failure ? std::string(protocol::NoObject)
-                                                                                     : path}));
-            });
+            createNow(sender, label, attributes, value, replace, nullptr,
+                      [this, sender, complete](const std::string& path, const std::string& name, const std::string&) {
+                          if (!name.empty()) {
+                              complete(true, dbus::Variant(dbus::ObjectPath{protocol::NoObject}));
+                              return;
+                          }
+                          afterWrite(sender, [complete, path](const std::optional<std::string>& failure) {
+                              complete(failure.has_value(),
+                                       dbus::Variant(dbus::ObjectPath{failure ? std::string(protocol::NoObject) : path}));
+                          });
+                      });
         },
         dbus::Variant(dbus::ObjectPath{protocol::NoObject}));
     if (prompt.empty()) {
@@ -245,15 +308,47 @@ Server::Impl::ItemSnapshot Server::Impl::snapshotOf(const StoredEntry& stored) c
 std::unique_ptr<dbus::Object> Server::Impl::makeItemObject(const model::Uuid& uuid, const std::string& path)
 {
     auto object = std::make_unique<dbus::Object>(bus, path, protocol::ItemInterface);
-    object->addMethod(
-        "Delete", "", "o",
-        [this, uuid](dbus::MethodCall& call) {
-            if (!store.removeEntry(uuid)) {
-                call.replyError(store.isUnlocked() ? protocol::errors::NoSuchObject : protocol::errors::IsLocked,
-                                "The item could not be removed");
+    // Runs `work` once the caller may change the item, asking first;
+    // replies AccessDenied when the user refuses or has not answered.
+    auto gated = [this, uuid](dbus::MethodCall& call, Purpose purpose, std::function<void(dbus::MethodCall&)> work) {
+        const std::string sender = call.message().sender();
+        if (!options.askBeforeAccess || !store.entry(uuid)) {
+            work(call);
+            return;
+        }
+        auto held = std::make_shared<dbus::MethodCall>(call);
+        withCaller(sender, [this, uuid, sender, purpose, held, work](const Caller&) {
+            if (mayUse(sender, uuid)) {
+                work(*held);
                 return;
             }
-            afterWrite(call, [](dbus::MethodCall& held) { held.reply(dbus::ObjectPath{protocol::NoObject}); });
+            holdForAccess(
+                *held, purpose, {uuid},
+                [this, uuid, sender, work](dbus::MethodCall& answered) {
+                    if (mayUse(sender, uuid) || !store.entry(uuid))
+                        work(answered);
+                    else
+                        answered.replyError(protocol::errors::AccessDenied,
+                                            "The user did not allow this program to change the item");
+                },
+                [](dbus::MethodCall& unanswered) {
+                    unanswered.replyError(protocol::errors::AccessDenied,
+                                          "The user has not answered yet whether this program may change the item");
+                });
+        });
+    };
+
+    object->addMethod(
+        "Delete", "", "o",
+        [this, uuid, gated](dbus::MethodCall& call) {
+            gated(call, Purpose::Delete, [this, uuid](dbus::MethodCall& allowed) {
+                if (!store.removeEntry(uuid)) {
+                    allowed.replyError(store.isUnlocked() ? protocol::errors::NoSuchObject : protocol::errors::IsLocked,
+                                       "The item could not be removed");
+                    return;
+                }
+                afterWrite(allowed, [](dbus::MethodCall& held) { held.reply(dbus::ObjectPath{protocol::NoObject}); });
+            });
         },
         dbus::ArgumentNames{{}, {"Prompt"}});
     object->addMethod(
@@ -264,67 +359,104 @@ std::unique_ptr<dbus::Object> Server::Impl::makeItemObject(const model::Uuid& uu
                 call.replyError(protocol::errors::InvalidArgs, "Expected a session");
                 return;
             }
-            const std::optional<StoredEntry> stored = store.entry(uuid);
-            if (!stored) {
-                call.replyError(store.isUnlocked() ? protocol::errors::NoSuchObject : protocol::errors::IsLocked,
-                                "No such item");
+            const std::string sender = call.message().sender();
+            auto answer = [this, uuid, sender, session](dbus::MethodCall& held) {
+                const std::optional<StoredEntry> stored = store.entry(uuid);
+                if (!stored) {
+                    held.replyError(store.isUnlocked() ? protocol::errors::NoSuchObject : protocol::errors::IsLocked,
+                                    "No such item");
+                    return;
+                }
+                if (!mayUse(sender, uuid)) {
+                    held.replyError(protocol::errors::IsLocked, "The user did not allow this program to use the item");
+                    return;
+                }
+                SecretValue value = secretOf(*stored->entry);
+                std::optional<protocol::Secret> encoded = encodeSecret(sender, session.path, value);
+                app::wipe(value.value);
+                if (!encoded) {
+                    held.replyError(protocol::errors::NoSession, "No such session");
+                    return;
+                }
+                held.reply(*encoded);
+            };
+            if (!options.askBeforeAccess || !store.entry(uuid)) {
+                answer(call);
                 return;
             }
-            SecretValue value = secretOf(*stored->entry);
-            std::optional<protocol::Secret> encoded = encodeSecret(call.message().sender(), session.path, value);
-            app::wipe(value.value);
-            if (!encoded) {
-                call.replyError(protocol::errors::NoSession, "No such session");
-                return;
-            }
-            call.reply(*encoded);
+            auto held = std::make_shared<dbus::MethodCall>(call);
+            withCaller(sender, [this, uuid, sender, held, answer](const Caller&) {
+                if (mayUse(sender, uuid)) {
+                    answer(*held);
+                    return;
+                }
+                holdForAccess(*held, Purpose::Read, {uuid}, answer, [](dbus::MethodCall& unanswered) {
+                    unanswered.replyError(protocol::errors::IsLocked,
+                                          "The user has not answered yet whether this program may use the item");
+                });
+            });
         },
         dbus::ArgumentNames{{"session"}, {"secret"}});
     object->addMethod(
         "SetSecret", "(oayays)", "",
-        [this, uuid](dbus::MethodCall& call) {
+        [this, uuid, gated](dbus::MethodCall& call) {
             protocol::Secret secret;
             if (!call.read(secret)) {
                 call.replyError(protocol::errors::InvalidArgs, "Expected a secret");
                 return;
             }
-            SecretValue value;
+            auto value = std::make_shared<SecretValue>();
             std::string errorName;
             std::string errorText;
-            if (!decodeSecret(call.message().sender(), secret, value, errorName, errorText)) {
+            if (!decodeSecret(call.message().sender(), secret, *value, errorName, errorText)) {
                 call.replyError(errorName, errorText);
                 return;
             }
-            const std::optional<StoredEntry> stored = store.entry(uuid);
-            if (!stored) {
-                app::wipe(value.value);
-                call.replyError(protocol::errors::NoSuchObject, "No such item");
-                return;
-            }
-            model::Entry edited = *stored->entry;
-            ItemChange change;
-            change.secret = std::move(value);
-            const std::optional<std::string> refused = applyChange(edited, change);
-            app::wipe(change.secret->value);
-            if (refused) {
+            // Wiped when the last copy of the work goes, whichever way.
+            std::shared_ptr<void> wiper(nullptr, [value](void*) { app::wipe(value->value); });
+            gated(call, Purpose::Change, [this, uuid, value, wiper](dbus::MethodCall& allowed) {
+                const std::optional<StoredEntry> stored = store.entry(uuid);
+                if (!stored) {
+                    allowed.replyError(protocol::errors::NoSuchObject, "No such item");
+                    return;
+                }
+                model::Entry edited = *stored->entry;
+                ItemChange change;
+                change.secret = *value;
+                const std::optional<std::string> refused = applyChange(edited, change);
+                app::wipe(change.secret->value);
+                if (refused) {
+                    app::wipe(edited);
+                    allowed.replyError(protocol::errors::InvalidArgs, *refused);
+                    return;
+                }
+                const bool same = edited == *stored->entry;
+                const bool updated = same || store.updateEntry(uuid, edited);
                 app::wipe(edited);
-                call.replyError(protocol::errors::InvalidArgs, *refused);
-                return;
-            }
-            const bool same = edited == *stored->entry;
-            const bool updated = same || store.updateEntry(uuid, edited);
-            app::wipe(edited);
-            if (!updated) {
-                call.replyError(protocol::errors::Failed, "The database did not take the change");
-                return;
-            }
-            afterWrite(call, [](dbus::MethodCall& held) { held.reply(); });
+                if (!updated) {
+                    allowed.replyError(protocol::errors::Failed, "The database did not take the change");
+                    return;
+                }
+                afterWrite(allowed, [](dbus::MethodCall& held) { held.reply(); });
+            });
         },
         dbus::ArgumentNames{{"secret"}, {}});
 
-    auto setter = [this, uuid](ItemChange change) {
+    // A property has no reply to hold: a caller that may not change the
+    // item is refused without asking.
+    auto permitted = [this, uuid] {
+        if (!options.askBeforeAccess)
+            return true;
+        const std::string sender = currentSender();
+        if (sender.empty())
+            return false;
+        if (!knownCaller(sender))
+            withCaller(sender, [](const Caller&) {});
+        return mayUse(sender, uuid);
+    };
+    auto setter = [this, uuid, permitted](ItemChange change) {
         const std::optional<StoredEntry> stored = store.entry(uuid);
-        if (!stored)
+        if (!stored || !permitted())
             return false;
         model::Entry edited = *stored->entry;
         if (applyChange(edited, change))
@@ -333,7 +465,14 @@ std::unique_ptr<dbus::Object> Server::Impl::makeItemObject(const model::Uuid& uu
         app::wipe(edited);
         return done;
     };
-    object->addProperty("Locked", [] { return false; });
+    // Per caller: an item another program owns is locked to this one until
+    // the user allows it (Service.Unlock).
+    object->addProperty("Locked", [this, uuid] {
+        if (!options.askBeforeAccess)
+            return false;
+        const std::string sender = currentSender();
+        return !sender.empty() && knownCaller(sender) && !mayUse(sender, uuid);
+    });
     object->addProperty(
         "Attributes",
         [this, uuid] {

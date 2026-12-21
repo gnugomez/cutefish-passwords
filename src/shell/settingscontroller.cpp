@@ -60,6 +60,8 @@ void applyPreferencesData(const ui::PreferencesData& data, app::Preferences& pre
         preferences.setBrowserIntegration(data.browserIntegration);
     if (data.keyringAvailable && data.keyring.enabled != preferences.keyring())
         preferences.setKeyring(data.keyring.enabled);
+    if (data.keyringAvailable && data.keyring.askBeforeAccess != preferences.keyringAsksBeforeAccess())
+        preferences.setKeyringAsksBeforeAccess(data.keyring.askBeforeAccess);
 }
 
 // The folder lies in the database's folder or below it: whatever syncs
@@ -154,6 +156,7 @@ ui::KeyringData keyringData(const Keyring& keyring, const app::Preferences& pref
 {
     ui::KeyringData data;
     data.enabled = preferences.keyring();
+    data.askBeforeAccess = preferences.keyringAsksBeforeAccess();
     data.group = keyring.groupName();
     data.databaseUnlocked = unlocked;
     const KeyringStatus& status = keyring.status();

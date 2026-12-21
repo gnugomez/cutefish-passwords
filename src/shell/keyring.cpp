@@ -60,6 +60,11 @@ Keyring::~Keyring()
     m_server.reset();
 }
 
+bool Keyring::isServedEntry(const model::Uuid& uuid) const
+{
+    return m_store && m_store->entry(uuid).has_value();
+}
+
 std::string Keyring::activationFile() const
 {
     return activationFilePath(m_options.dataHome, secrets::protocol::BusName);
@@ -86,12 +91,15 @@ void Keyring::apply()
         start();
     else if (!wanted && (m_server || m_status.state != KeyringStatus::State::Off))
         stop();
+    if (m_server)
+        m_server->setAskBeforeAccess(m_services.preferences.keyringAsksBeforeAccess());
 }
 
 void Keyring::start()
 {
     secrets::ServerOptions options;
     options.collectionId = "login";
+    options.askBeforeAccess = m_services.preferences.keyringAsksBeforeAccess();
     m_server = std::make_unique<secrets::Server>(*m_store, m_prompter, m_options.bus, std::move(options));
     if (!m_server->publish()) {
         m_server.reset();

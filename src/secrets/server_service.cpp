@@ -303,10 +303,12 @@ void Server::Impl::searchItems(dbus::MethodCall& call)
         return;
     }
     if (store.isUnlocked()) {
-        call.reply(search(query), protocol::Paths{});
+        replySearch(std::make_shared<dbus::MethodCall>(call), query);
         return;
     }
-    waitForUnlock(call, [this, query](dbus::MethodCall& held) { held.reply(search(query), protocol::Paths{}); });
+    waitForUnlock(call, [this, query](dbus::MethodCall& held) {
+        replySearch(std::make_shared<dbus::MethodCall>(held), query);
+    });
 }
 
 void Server::Impl::unlock(dbus::MethodCall& call)
@@ -316,6 +318,7 @@ void Server::Impl::unlock(dbus::MethodCall& call)
         call.replyError(protocol::errors::InvalidArgs, "Expected object paths");
         return;
     }
+    const std::string owner = call.message().sender();
     auto served = [this](const protocol::Paths& paths) {
         protocol::Paths result;
         for (const dbus::ObjectPath& path : paths) {
@@ -324,8 +327,55 @@ void Server::Impl::unlock(dbus::MethodCall& call)
         }
         return result;
     };
+    // The served objects the owner may use now, and the items to ask about.
+    auto split = [this, owner](const protocol::Paths& paths, protocol::Paths& open, std::vector<model::Uuid>& ask) {
+        for (const dbus::ObjectPath& path : paths) {
+            const std::optional<model::Uuid> uuid = uuidOfItemPath(path.path);
+            if (uuid && !mayUse(owner, *uuid))
+                ask.push_back(*uuid);
+            else
+                open.push_back(path);
+        }
+    };
+    // Completes with what is open and what the user allows of the rest.
+    auto askThenComplete = [this, owner](protocol::Paths open, std::vector<model::Uuid> ask,
+                                         std::function<void(bool, dbus::Variant)> complete) {
+        requestAccess(owner, Purpose::Read, ask, [this, owner, open, ask, complete] {
+            protocol::Paths result = open;
+            for (const model::Uuid& uuid : ask) {
+                if (mayUse(owner, uuid))
+                    result.push_back(dbus::ObjectPath{itemPathFor(uuid)});
+            }
+            complete(result.empty(), dbus::Variant(result));
+        });
+    };
+
     if (store.isUnlocked()) {
-        call.reply(served(objects), dbus::ObjectPath{protocol::NoObject});
+        if (!options.askBeforeAccess) {
+            call.reply(served(objects), dbus::ObjectPath{protocol::NoObject});
+            return;
+        }
+        auto held = std::make_shared<dbus::MethodCall>(call);
+        withCaller(owner, [this, held, owner, objects, served, split, askThenComplete](const Caller&) {
+            protocol::Paths open;
+            std::vector<model::Uuid> ask;
+            split(served(objects), open, ask);
+            if (ask.empty()) {
+                held->reply(open, dbus::ObjectPath{protocol::NoObject});
+                return;
+            }
+            const std::string prompt = newPrompt(
+                owner,
+                [askThenComplete, ask](std::function<void(bool, dbus::Variant)> complete) {
+                    askThenComplete({}, ask, std::move(complete));
+                },
+                dbus::Variant(protocol::Paths{}));
+            if (prompt.empty()) {
+                held->replyError(protocol::errors::Failed, "No prompt could be made (too many open)");
+                return;
+            }
+            held->reply(open, dbus::ObjectPath{prompt});
+        });
         return;
     }
     const bool anyOurs = std::any_of(objects.begin(), objects.end(), [this](const dbus::ObjectPath& path) {
@@ -336,9 +386,21 @@ void Server::Impl::unlock(dbus::MethodCall& call)
         return;
     }
     const std::string prompt = newPrompt(
-        call.message().sender(),
-        [served, objects](std::function<void(bool, dbus::Variant)> complete) {
-            complete(false, dbus::Variant(served(objects)));
+        owner,
+        [this, owner, served, split, askThenComplete, objects](std::function<void(bool, dbus::Variant)> complete) {
+            if (!options.askBeforeAccess) {
+                complete(false, dbus::Variant(served(objects)));
+                return;
+            }
+            withCaller(owner, [served, split, askThenComplete, objects, complete](const Caller&) {
+                protocol::Paths open;
+                std::vector<model::Uuid> ask;
+                split(served(objects), open, ask);
+                if (ask.empty())
+                    complete(false, dbus::Variant(open));
+                else
+                    askThenComplete(open, ask, complete);
+            });
         },
         dbus::Variant(protocol::Paths{}));
     if (prompt.empty()) {
@@ -391,19 +453,38 @@ void Server::Impl::getSecrets(dbus::MethodCall& call)
         call.replyError(protocol::errors::IsLocked, "The database is locked");
         return;
     }
-    std::map<dbus::ObjectPath, protocol::Secret> secrets;
-    for (const dbus::ObjectPath& path : paths) {
-        const std::optional<model::Uuid> uuid = uuidOfItemPath(path.path);
-        const std::optional<StoredEntry> stored = uuid ? store.entry(*uuid) : std::nullopt;
-        if (!stored)
-            continue;
-        SecretValue value = secretOf(*stored->entry);
-        std::optional<protocol::Secret> encoded = encodeSecret(sender, sessionPath.path, value);
-        app::wipe(value.value);
-        if (encoded)
-            secrets[path] = std::move(*encoded);
+    // Items the caller may not use are left out, as locked ones are.
+    auto answer = [this, sender, sessionPath, paths](dbus::MethodCall& held) {
+        std::map<dbus::ObjectPath, protocol::Secret> secrets;
+        for (const dbus::ObjectPath& path : paths) {
+            const std::optional<model::Uuid> uuid = uuidOfItemPath(path.path);
+            const std::optional<StoredEntry> stored = uuid && mayUse(sender, *uuid) ? store.entry(*uuid) : std::nullopt;
+            if (!stored)
+                continue;
+            SecretValue value = secretOf(*stored->entry);
+            std::optional<protocol::Secret> encoded = encodeSecret(sender, sessionPath.path, value);
+            app::wipe(value.value);
+            if (encoded)
+                secrets[path] = std::move(*encoded);
+        }
+        held.reply(secrets);
+    };
+    if (!options.askBeforeAccess) {
+        answer(call);
+        return;
     }
-    call.reply(secrets);
+    auto held = std::make_shared<dbus::MethodCall>(call);
+    withCaller(sender, [this, held, sender, paths, answer](const Caller&) {
+        std::vector<model::Uuid> uuids;
+        for (const dbus::ObjectPath& path : paths) {
+            if (const std::optional<model::Uuid> uuid = uuidOfItemPath(path.path))
+                uuids.push_back(*uuid);
+        }
+        if (lacking(sender, uuids).empty())
+            answer(*held);
+        else
+            holdForAccess(*held, Purpose::Read, uuids, answer, answer);
+    });
 }
 
 } // namespace passwords::secrets

@@ -6,7 +6,14 @@
 #include "secrets/prompter.h"
 
 #include <functional>
+#include <memory>
 #include <string>
+#include <vector>
+
+namespace passwords::ui {
+class PromptDialog;
+struct PromptContent;
+}
 
 namespace passwords::shell {
 
@@ -21,12 +28,23 @@ struct Services;
 // unlock form is the place to unlock: no card opens, and `inWindow` is
 // told who waits, as the browsers' case opens none either; the waiting
 // program is answered when the user unlocks there.
+//
+// A program's access to items it did not store is a card of its own of the
+// same kind, shown whether the window is in front or not: Deny, Allow Once
+// and, for a program that can be told, Always Allow. Escape, a close by
+// the compositor and the way out deny.
 class KeyringPrompter final : public secrets::Prompter
 {
 public:
-    KeyringPrompter(Services& services, UnlockPrompt& card);
+    KeyringPrompter(Services& services, UnlockPrompt& card, std::string iconName = {});
+    ~KeyringPrompter() override;
 
     secrets::PromptHandle unlock(const secrets::UnlockRequest& request, std::function<void(bool)> done) override;
+    secrets::PromptHandle access(const secrets::AccessRequest& request,
+                                 std::function<void(secrets::AccessDecision)> done) override;
+
+    // The access card while one is open.
+    ui::PromptDialog* accessPrompt() const;
 
     // True when the main window is in front and has told the user who
     // waits; the name is "" when unknown.
@@ -35,12 +53,29 @@ public:
     std::function<bool()> quitting;
 
 private:
+    struct Access;
+
     Services& m_services;
     UnlockPrompt& m_card;
+    std::string m_iconName;
+    std::shared_ptr<Access> m_access;
 };
 
 // The name the card shows for a caller: the sandboxed app's id when the
 // desktop portal gave one, else its executable's file name; "" unknown.
 std::string askerName(const secrets::UnlockRequest& request);
+
+// How a program is named to the user: its name, prominent, and the small
+// lines under it (the full path, what it ran). A program can pick its own
+// file name; the path tells more. "An app" when unknown.
+struct ProgramName
+{
+    std::string name;
+    std::vector<std::string> notes;
+};
+ProgramName programName(const secrets::Program& program);
+
+// The access card's text for a request.
+ui::PromptContent accessPromptContent(const secrets::AccessRequest& request);
 
 } // namespace passwords::shell

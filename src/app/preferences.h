@@ -72,6 +72,10 @@ public:
     // keyring; off until the user turns it on.
     bool keyring() const;
     void setKeyring(bool enabled);
+    // Whether the keyring asks before a program uses an item another
+    // program stored; on until the user turns it off.
+    bool keyringAsksBeforeAccess() const;
+    void setKeyringAsksBeforeAccess(bool ask);
 
     // Saves write over the database file instead of replacing it.
     bool writeInPlace() const;

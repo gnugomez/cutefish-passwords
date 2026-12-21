@@ -50,6 +50,9 @@ struct Shell::MainWindow
         , settings(window, services, SettingsContext{&integration, options.backupDirectory, &keyring})
         , activity(&window.window(), std::move(onActivity))
     {
+        browser.keyringItem = [&keyring](const model::Uuid& uuid) {
+            return keyring.isAvailable() && keyring.isServedEntry(uuid);
+        };
     }
 
     ui::PasswordsWindow window;
@@ -68,7 +71,7 @@ Shell::Shell(Services& services, ShellOptions options)
     // Started by the bus for the keyring, the name is published and taken
     // first, before anything slow.
     m_unlock = std::make_unique<UnlockPrompt>(m_services, m_options.iconSource);
-    m_keyringPrompter = std::make_unique<KeyringPrompter>(m_services, *m_unlock);
+    m_keyringPrompter = std::make_unique<KeyringPrompter>(m_services, *m_unlock, m_options.iconSource);
     m_keyringPrompter->quitting = [this] { return m_quitting; };
     m_keyringPrompter->inWindow = [this](const std::string& name) { return unlockInWindow(name); };
     m_keyring = std::make_unique<Keyring>(m_services, *m_keyringPrompter, m_options.keyring);

@@ -68,7 +68,7 @@ enum class KeyringAction {
 // import, check, hand over. The import's report, and the hand-over steps
 // with the commands to copy and those that go back.
 // Names: "keyring:enabled", "keyring:group", "keyring:status",
-// "keyring:about", "keyring:import", "keyring:importDetail",
+// "keyring:about", "keyring:ask", "keyring:askNote", "keyring:import", "keyring:importDetail",
 // "keyring:report", "keyring:reportDetail", "keyring:handOver",
 // "keyring:handOverDetail", "keyring:moveNote"; "keyring:imported",
 // "keyring:updated", "keyring:unchanged", "keyring:failed",
@@ -102,6 +102,8 @@ public:
     double heightForWidth(double width) const override;
 
     cutefish::base::Signal<bool> toggled;
+    // Ask Before an App Uses Another App's Secret.
+    cutefish::base::Signal<bool> askToggled;
     cutefish::base::Signal<KeyringAction, std::string> action;
     // A button leads to another page; the dialog shows it.
     cutefish::base::Signal<Page> pageRequested;
@@ -125,6 +127,9 @@ private:
     cutefish::ui::Label* m_group;
     Footnote* m_status;
     Footnote* m_about;
+    Card* m_askCard;
+    cutefish::ui::Switch* m_ask;
+    Footnote* m_askNote;
     SectionLabel* m_moveLabel;
     Card* m_moveCard;
     StepRow* m_import;

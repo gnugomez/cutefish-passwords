@@ -115,6 +115,7 @@ void Server::Impl::answerPortal(uint64_t id)
         finishPortal(id, kCancelled);
         return;
     }
+    // The app's own item, by its app_id (secrets/access.h): never asked about.
     const protocol::Attributes query{{protocol::PortalAppIdAttribute, found->appId}};
     for (const StoredEntry& stored : store.entries()) {
         if (!matches(attributesOf(*stored.entry, stored.groupPath), query))
@@ -132,7 +133,8 @@ void Server::Impl::answerPortal(uint64_t id)
                                           {protocol::SchemaAttribute, protocol::PortalSchema}};
     std::string path;
     std::string error;
-    if (!storeItem("Application key for " + found->appId, attributes, secret, false, path, error)) {
+    // Made for the app, which its app_id names: the portal is not its creator.
+    if (!storeItem("Application key for " + found->appId, attributes, secret, false, {}, path, error)) {
         app::wipe(secret.value);
         finishPortal(id, kFailed);
         return;
