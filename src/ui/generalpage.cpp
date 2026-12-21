@@ -170,6 +170,9 @@ GeneralPage::GeneralPage(SettingsContext& context)
         data().quickUnlockMinutes = quickUnlockChoices()[size_t(index)];
         m_context.commit();
     };
+    m_memoryNote = add<Footnote>();
+    m_memoryNote->setName("preferences:memoryNote");
+    m_memoryNote->setVisible(false);
 
     m_clipboardLabel = add<SectionLabel>();
     auto* clipboardCard = add<Card>();
@@ -251,7 +254,8 @@ void GeneralPage::update()
     switch (data.quickUnlockProblem) {
     case QuickUnlockProblem::None:
         m_quickUnlockRow->setDetail(tr("A locked database then opens with the password you log in with, until the "
-                                       "time below passes."));
+                                       "time below passes. While it is locked, its key stays in memory, protected "
+                                       "by the system: weaker than a lock without it."));
         break;
     case QuickUnlockProblem::NoKeyring:
         m_quickUnlockRow->setDetail(tr("Not available: this system has no safe place to keep the key while the "
@@ -260,7 +264,11 @@ void GeneralPage::update()
     case QuickUnlockProblem::NoAuthorization:
         m_quickUnlockRow->setDetail(tr("Not available: the system’s authentication service isn’t running."));
         break;
+    case QuickUnlockProblem::AsksNobody:
+        m_quickUnlockRow->setDetail(tr("This system’s rules would unlock without asking for your password."));
+        break;
     }
+    m_memoryNote->setVisible(data.memoryReadableByOthers);
     m_quickUnlockAfter->setCurrentIndex(int(quickUnlockIndex(data.quickUnlockMinutes)));
     m_quickUnlockAfter->setEnabled(quickUnlockAvailable && data.quickUnlock);
     m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), data.clearClipboardSeconds)));
@@ -286,6 +294,8 @@ void GeneralPage::retranslate()
     m_lockWithScreenRow->label()->setText(tr("Lock When the Screen Locks"));
     m_lockWithScreenRow->setDetail(tr("Also when the computer goes to sleep."));
     m_quickUnlockRow->label()->setText(tr("Unlock with System Password"));
+    m_memoryNote->setText(tr("On this system, other programs you run can read this app’s memory, and with it an "
+                             "unlocked database."));
     m_quickUnlockAfterRow->label()->setText(tr("Ask for the Database Password Again After"));
     std::vector<std::string> lifetimes;
     for (const int minutes : quickUnlockChoices())

@@ -159,30 +159,29 @@ TEST_F(QuickUnlockShellTest, ExpiredWhileLockedTheFormComesBack)
     EXPECT_FALSE(keptKeys->holdsSecret());
 }
 
-// Opening the window is a cause to ask, once; a cancel is the end of it.
-TEST_F(QuickUnlockShellTest, AWindowOpenedAsksOnceAndNotAgainAfterACancel)
+// Opening or raising the window asks the system nothing by itself: any
+// program of the user can open it. Unlock… or Return in it asks.
+TEST_F(QuickUnlockShellTest, OpeningTheWindowAsksNothingUntilUnlockIsChosen)
 {
     keepRunningForBrowsers();
     startLockedWithKeptKey();
     shell->closeWindow();
     TestDriver::waitFor([this] { return shell->window() == nullptr; });
     ASSERT_EQ(shell->window(), nullptr);
-    EXPECT_EQ(authorizer->asked, 0);
 
     shell->activate();
     ASSERT_NE(shell->window(), nullptr);
-    EXPECT_EQ(authorizer->asked, 1);
-    answer(Authorization::Cancelled);
+    driver().layout();
     EXPECT_TRUE(showsQuickUnlock());
-    // Brought to the front again, as a second launch asks: still nothing.
+    EXPECT_TRUE(driver().hasFocus("unlock:quick"));
+    // Raised again, as a second launch or the bus's open asks.
     shell->activate();
-    EXPECT_FALSE(TestDriver::waitFor([this] { return authorizer->asked > 1; }, std::chrono::milliseconds(100)));
+    EXPECT_FALSE(TestDriver::waitFor([this] { return authorizer->asked > 0; }, std::chrono::milliseconds(100)));
+    EXPECT_EQ(authorizer->policyChecks, 1);
 
-    // Closed and opened again: one more question, which unlocks.
-    shell->closeWindow();
-    TestDriver::waitFor([this] { return shell->window() == nullptr; });
-    shell->activate();
-    EXPECT_EQ(authorizer->asked, 2);
+    driver().setKeyboardFocus(true);
+    driver().typeKey(key::Return);
+    EXPECT_EQ(authorizer->asked, 1);
     answer(Authorization::Authorized);
     EXPECT_EQ(session->state(), app::State::Unlocked);
 }
@@ -231,7 +230,8 @@ TEST_F(QuickUnlockShellTest, SettingsTurnItOnAndChooseHowLong)
     scrollTo(*dialog, "page:general", "preferences:quickUnlockAfter");
     EXPECT_TRUE(dialog->shows("preferences:quickUnlock"));
     EXPECT_EQ(dialog->text("preferences:quickUnlockRowDetail"),
-              "A locked database then opens with the password you log in with, until the time below passes.");
+              "A locked database then opens with the password you log in with, until the time below passes. While "
+              "it is locked, its key stays in memory, protected by the system: weaker than a lock without it.");
     EXPECT_FALSE(dialog->find("preferences:quickUnlockAfter")->isEnabled());
 
     ASSERT_TRUE(dialog->click("preferences:quickUnlock"));
@@ -286,6 +286,57 @@ TEST_F(QuickUnlockShellTest, SettingsSayWhyItIsNotAvailable)
     EXPECT_TRUE(dialog->find("preferences:quickUnlockAfter")->isEnabled());
     // The choice made before was kept.
     EXPECT_TRUE(preferences->quickUnlock());
+}
+
+TEST_F(QuickUnlockShellTest, RulesThatAskNobodyMakeItUnavailableAndSettingsSayWhy)
+{
+    authorizer->policy = app::AuthorizationPolicy::AsksNobody;
+    preferences->setQuickUnlock(true);
+    startUnlocked();
+    session->lock();
+    TestDriver::waitFor([this] { return !session->isBusy(); }, std::chrono::seconds(20));
+    driver().layout();
+    EXPECT_EQ(keptKeys->kept, 0);
+    EXPECT_TRUE(showsPasswordForm());
+
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::General);
+    ASSERT_NE(dialog, nullptr);
+    scrollTo(*dialog, "page:general", "preferences:quickUnlockAfter");
+    EXPECT_FALSE(dialog->find("preferences:quickUnlock")->isEnabled());
+    EXPECT_EQ(dialog->text("preferences:quickUnlockRowDetail"),
+              "This system’s rules would unlock without asking for your password.");
+}
+
+TEST_F(QuickUnlockShellTest, ARuleChangedSinceIsCaughtAtUnlock)
+{
+    startLockedWithKeptKey();
+    authorizer->policy = app::AuthorizationPolicy::AsksNobody;
+    ASSERT_TRUE(driver().click("unlock:quick"));
+    driver().layout();
+    EXPECT_EQ(authorizer->asked, 0);
+    EXPECT_EQ(session->state(), app::State::Locked);
+    EXPECT_FALSE(keptKeys->holdsSecret());
+    EXPECT_TRUE(showsPasswordForm());
+    EXPECT_EQ(driver().text("unlock:error"), "This system’s rules would unlock without asking for your password.");
+}
+
+TEST_F(QuickUnlockShellTest, SettingsWarnWhereOtherProgramsMayReadMemory)
+{
+    startUnlocked();
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::General);
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_FALSE(dialog->shows("preferences:memoryNote"));
+    dialog.reset();
+    shell.reset();
+
+    memoryReadableByOthers = true;
+    start();
+    dialog = openSettings(ui::SettingsSection::General);
+    ASSERT_NE(dialog, nullptr);
+    scrollTo(*dialog, "page:general", "preferences:memoryNote");
+    EXPECT_TRUE(dialog->shows("preferences:memoryNote"));
+    EXPECT_EQ(dialog->text("preferences:memoryNote"),
+              "On this system, other programs you run can read this app’s memory, and with it an unlocked database.");
 }
 
 TEST_F(QuickUnlockShellTest, WithoutAKeyringSettingsSaySo)

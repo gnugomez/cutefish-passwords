@@ -207,6 +207,26 @@ protected:
         return dialog;
     }
 
+    // With a key kept: the card that names the asker comes first, with no
+    // question to the system until its Unlock… is clicked, which asks.
+    bool systemAsksAfterTheCard()
+    {
+        if (!waitForUnlock() || !shell->unlockPrompt().isQuickCard())
+            return false;
+        const int asked = authorizer->asked;
+        EXPECT_FALSE(authorizer->isAsking());
+        EXPECT_EQ(prompt->text("prompt:confirm"), "Unlock…");
+        EXPECT_FALSE(prompt->shows("prompt:password"));
+        if (!prompt->click("prompt:confirm"))
+            return false;
+        // The card has closed: its window goes on the next pass.
+        prompt.reset();
+        return TestDriver::waitFor([this] {
+            peer->pump();
+            return authorizer->isAsking();
+        }) && authorizer->asked == asked + 1;
+    }
+
     void lockFromElsewhere()
     {
         session->lock();

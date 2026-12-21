@@ -53,14 +53,43 @@ file (`org.cutefish.Passwords.service.in`, started with `--background`).
 `-DPASSWORDS_BENCHMARKS=ON`. `PASSWORDS_HARDWARE_KEYS` (on) builds the
 libusb backend. An old `-DPASSWORDS_COMPONENTS=…` is ignored with a note.
 
-Both executables start by turning off core dumps (`src/hardening.h`), so
-an unlocked database never lands in a core file. The browser host also
-makes itself non-dumpable, which keeps other processes of the user from
-attaching to it or reading its memory through `/proc`. The application
-cannot: the desktop portal opens `/proc/<pid>/root` of the caller to
-place it, and refuses every request (file dialogs, opening links) from a
-process it cannot open. The application relies on the system's ptrace
-policy (Yama) instead.
+Both executables start by setting the core file limit to zero
+(`src/hardening.h`). The kernel itself then writes no core file, but it
+ignores the limit when the system pipes cores to a collector (`core(5)`):
+the common collector honours the limit, another may not. The browser host
+also makes itself non-dumpable (`PR_SET_DUMPABLE` 0), which stops every
+core in the kernel and keeps other processes of the user from attaching
+to it or reading its memory through `/proc`. The application does not: its
+file dialogs go through the desktop portal (`FileChooser`'s `OpenFile` and
+`SaveFile`, from the toolkit's `ui::FileChooser`), which opens
+`/proc/<pid>/root` of the caller to place it and refuses a process whose
+entries it cannot open. Opening links (the toolkit's application runtime,
+or a started handler) and showing a file (the file manager's bus service)
+do not use the portal. The application relies on the system's ptrace
+policy (Yama) instead; where `kernel.yama.ptrace_scope` is 0, or there is
+no Yama, `main.cpp` says so to Settings, which shows one line under the
+Locking card: other programs of the user can read the application's
+memory there. Making it non-dumpable would take the file dialogs into a
+small helper process started for each dialog (it needs no secret: it
+shows the portal's dialog for a parent window handle and prints the path),
+with the session's cancel closing it.
+
+Nothing is locked into memory by the application. Botan's `secure_vector`
+draws from Botan's own locked pool while it has room, which covers the
+kept key's sealed bytes (`app/kernel_keyring.cpp`) and Botan's working
+buffers; the composite key (`kdbx::CompositeKey`, three 32-byte arrays)
+and the decrypted database are ordinary memory, which swap may hold.
+
+The build defaults to `RelWithDebInfo` when no build type is given, and
+compiles this project's targets with the stack protector, stack clash
+protection, control-flow protection, `_GLIBCXX_ASSERTIONS` and, in the
+optimized configurations, `_FORTIFY_SOURCE=3`, and links them as
+position-independent executables with full RELRO (`-z relro -z now`) and
+no executable stack; each flag only where CMake's check finds the
+compiler or linker takes it. The settings file is made 0600 at start,
+before anything is written to it (`app::makePreferencesPrivate`), as it
+holds the sync command lines; the toolkit's atomic write keeps the mode of
+the file it replaces.
 
 Library code never asks where the user's home is. Every path, the
 preferences file included, is handed in by `main.cpp` (or, for the browser
@@ -247,6 +276,14 @@ syncs only: unlocking and saving cost nothing more.
   saves; the key is then derived again, off the event loop.
 - **Lock** drops the database and the key. It happens on request, after
   inactivity, and when the session locks or the machine goes to sleep.
+  For sleep, `app::BusSystemEvents` holds a delay inhibitor lock from the
+  login manager (`Inhibit("sleep", …, "delay")`), releases it once
+  `PrepareForSleep(true)`'s handlers have locked, and takes it again on
+  `PrepareForSleep(false)`, so the database is locked before the machine
+  sleeps (within the manager's `InhibitDelayMaxUSec`). The loop's timers
+  stand still while the machine sleeps, so the inactivity lock, the kept
+  key's end and the clipboard's clearing keep their deadline on the clock
+  that counts sleep (`CLOCK_BOOTTIME`) and are checked again on resume.
 - **Change of key** (`Session::changeKey`) gives the database a new
   password, key file, or both, keeping its hardware key. It runs as the
   hardware key's change does: a `Credentials` job builds the new composite
@@ -294,13 +331,24 @@ they move to the backup directory. Nothing is deleted, and a copy that
 does not open stays where it is.
 
 `app::ClipboardGuard` copies a secret, marks it as one for clipboard
-managers, and clears it after a time if the clipboard still holds it.
+managers, and clears it after a time if the clipboard still holds it,
+also on resume when the time passed asleep. Text the user copies out of
+the editor's password, one-time password's secret or a protected field
+goes through it too: those fields (`ui::SecretField`) turn off the
+toolkit's own copy, cut, menu and primary selection, hand Control+C,
+Control+X and their menu's Copy and Cut to the guard while the value
+shows, and copy nothing while it is masked. Pasting into them works, a
+middle click's excepted. A protected value in the details shows only
+after Show in its menu; hovering it reveals nothing.
 `app::Preferences` is the settings file; keys it no longer knows are
 ignored, so an older file still loads. `app::Service` owns
 `org.cutefish.Passwords` on the session bus: a second launch calls it and
 exits. The bus starts the application for that name with `--background`,
 which opens no window; open, lock and quit called on it then do what
-they say, open showing the window.
+they say, open showing the window. Any program of the same user may call
+them, as it could send the process a signal; none carries a secret, and
+open only shows the window: with a kept key the window waits for Unlock…
+or Return and asks the system nothing by itself.
 
 ### Unlocking with the system password
 
@@ -318,10 +366,13 @@ under a fresh random 32-byte key each time, and puts that key in the
 kernel's keyring of this process (`add_key` of a `user` key on
 `KEY_SPEC_PROCESS_KEYRING`, permissions narrowed to the possessor) through
 the raw system calls, no library. The sealed bytes stay in the process.
-The key is invalidated, and the sealed bytes wiped, on every way out: when
-the parts are read back to unlock, on expiry, when the switch goes off, a
-denial, a new password or key file, another database opened or created, a
-key changed by another program, quit, and the session's destruction. The
+The key is invalidated, and the sealed bytes wiped, on every way out: once
+the unlock with the parts has succeeded (reading them leaves them kept, so
+a hardware key that is missing at that moment does not cost the kept key),
+on expiry, when the switch goes off, a denial, a new password or key file,
+another database opened or created, a key changed by another program, a
+sleep that may write memory to disk, when the system's rules turn out to
+ask nobody, quit, and the session's destruction. The
 process keyring goes with the process. Without a process keyring the
 feature is unavailable and nothing falls back to plain memory.
 
@@ -333,6 +384,17 @@ active user enters their own password, never retained; inactive and
 remote sessions are refused). The subject is this process (`unix-process` with a
 pidfd, the pid and its start time), interaction is allowed, and the call
 gives up after five minutes, cancelling with `CancelCheckAuthorization`.
+
+The same call without the interaction flag (flags 0, no cancellation ID)
+tells whether anyone would be asked; it never raises a dialog. It is made
+when the switch is turned on (also at start) and again right before each
+question. If the rules authorize without asking anyone, as a rule that
+answers yes to an administrators' group does, a kept key would open the
+database at any program's call: nothing is kept then, a kept key is
+forgotten, the question is not asked (the unlock view says why), and
+Settings disables the switch with "This system's rules would unlock
+without asking for your password." A rule that asks again is seen at the
+next check, and the next unlock with the password keeps the key again.
 Authorized: the parts unlock through the usual job, the hardware key
 asked again for the current seed. Refused: the key is forgotten and the
 password form shows. Dismissed: nothing changes. No service, no agent
@@ -345,16 +407,38 @@ Settings follows it.
 The expiry (`Security/quickUnlockMinutes`: 1 hour, 4 hours, 1 day, the
 default, 1 week, or 0 for until quit) uses `CLOCK_BOOTTIME`
 (`app::bootClock`), which counts sleep, through a session timer that
-re-checks that clock when it fires; an expired key is also refused when
-read, so a timer late after sleep changes nothing.
+re-checks that clock when it fires and on resume, when a key whose time
+passed asleep is forgotten at once; an expired key is also refused when
+read.
+
+A hibernation image holds the kernel's memory, the keyring key with it,
+and the process's, the sealed bytes with it. The login manager's
+`PrepareForSleep(true)` does not say which sleep comes (its `SleepOperation`
+property, from version 256, lists candidates, not the operation under
+way), and a suspend that hibernates later sends it once, at the suspend.
+So at every `PrepareForSleep(true)` the kept key is forgotten unless this
+system cannot hibernate at all: the kernel offers no `disk` state in
+`/sys/power/state` (no support, or locked down), or no swap area other
+than compressed memory (`zram`) is active in `/proc/swaps`, the only
+places an image can go (`app::hibernationPossible`). A resume device
+configured at boot is not required, since the login manager may set one
+just before it hibernates. There is no switch for it: where the system can
+hibernate, a plain suspend also costs the kept key.
 
 What it gives away: a locked database opens for anyone who knows the
 system password and sits at the session, and its key stays in the
-process. A program running as the same user that may trace this one
-(`ptrace`) can read the sealed bytes and the keyring key, as it could read
-an unlocked database; the process stays dumpable as before. The keyring
-only keeps the key out of core dumps, swap and stray memory reads, and
-ties it to this process's lifetime. The hardware key is asked again
+process. Without it a locked database holds no key, so a reader of the
+process's memory must wait for the next unlock; with it, a program running
+as the same user that may trace this one (`ptrace`, which Yama's scope 0
+allows any of them), root, or a cold-boot or DMA attacker can at any time
+while it is locked take the sealed bytes and run `KEYCTL_READ` inside the
+process. That gives the SHA-256 of the password and of the key file:
+enough to open this file and every backup until the password changes,
+and an unsalted fast hash to guess the password from. The process stays
+dumpable as before. The keyring only keeps the key out of core files,
+swap and stray memory reads (not out of a hibernation image, see above),
+and ties it to this process's lifetime. Settings' description of the
+switch says this in one line. The hardware key is asked again
 because its answer is what the file's key needs: keeping it would make
 the key the only factor.
 
@@ -413,9 +497,10 @@ is remembered for the database, while the hardware key waits for a touch,
 and after a failed unlock. With a kept key
 (see [Unlocking with the system password](#unlocking-with-the-system-password))
 the view offers only Unlock… and Use Password Instead, which brings the
-form back and withdraws a question being asked. The
-system is asked by itself once each time the window opens on a locked
-database, and otherwise only on Unlock: never again after a dismissal.
+form back and withdraws a question being asked. The system is asked only
+on Unlock… or Return in the focused window, never because the window was
+opened or raised: `org.cutefish.Passwords`'s open is any program's to
+call.
 
 Views are passive: they are given data, draw it, and raise signals. The
 window connects them to the session. This keeps each view testable without
@@ -442,7 +527,10 @@ title.
   database's settings, disabled with the reason while it is locked.
   Locking holds Unlock with System Password and how long its key is kept,
   disabled with the reason when the keyring or the authorization service
-  is missing. Files
+  is missing or when the system's rules would ask nobody; its description
+  says the key stays in memory while locked. Under the card, one line
+  warns where other programs of the user may read the application's
+  memory (no Yama restriction). Files
   (how saves are written, backups, what synced folders do), Browsers (the
   switch, its status and one row per browser found) and Keyring follow,
   the last two only where available.
@@ -607,7 +695,8 @@ While the database is locked and known (`ClientSession::handleVeiled`):
   for is answered that there are none, and asks nothing. Passkeys with
   `mediation: 'conditional'` never reach the application.
 - The unlock is the one `shell::UnlockPrompt` asks for everyone: the
-  system's authentication with a kept key (see
+  card naming the browser with Unlock…, which asks the system's
+  authentication with a kept key (see
   [Unlocking with the system password](#unlocking-with-the-system-password)),
   otherwise the password prompt, also after a refusal or once the kept key
   expired. An app of the keyring asking at the same time shares it.
@@ -731,10 +820,15 @@ waits, and the app waits for the unlock (so does a browser's request for a
 known database; for one nothing is known of, it is answered at once). Quitting answers every waiting app
 and releases the name before the last save.
 
-With a kept key `shell::UnlockPrompt` asks the system in the prompt's
-place, for the browsers and the apps alike. A dismissal is a dismissed
+With a kept key `shell::UnlockPrompt` shows the same card, naming the
+browser or the app that asks, with Unlock… in place of the password field,
+for the browsers and the apps alike; the system's dialog, which cannot say
+who asked (a custom message needs root), is raised only by that click.
+Cancel on the card, or dismissing the system's dialog, is a dismissed
 prompt (the browsers' and the keyring's quiet time after it apply); a
-refusal, or a system that cannot ask, opens the usual prompt.
+refusal, or a system that cannot ask, opens the usual password prompt. A
+question the main window already asks, at the user's click there, serves
+without a card.
 
 ### Which app may use an item
 

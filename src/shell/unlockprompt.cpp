@@ -49,6 +49,13 @@ UnlockPrompt::UnlockPrompt(Services& services, std::string iconName)
         if (std::exchange(m_authorizing, false))
             quickUnlockFailed(tr("The database’s password or key file was changed. Enter the new one."), true);
     }));
+    m_subscriptions.push_back(session.quickUnlockChanged.connect([this] {
+        // The kept key went while its card showed: the password it is.
+        if (m_prompt && m_quickCard && !m_services.session.canQuickUnlock()) {
+            dropPrompt();
+            showPrompt(m_reason);
+        }
+    }));
     m_subscriptions.push_back(session.touchChanged.connect([this](bool waiting) {
         if (m_prompt && m_services.session.state() == app::State::Unlocking)
             m_prompt->showNotice(waiting ? touchKeyText() : std::string());
@@ -68,34 +75,73 @@ bool UnlockPrompt::show(const UnlockReason& reason)
     app::Session& session = m_services.session;
     if (session.state() != app::State::Locked)
         return false;
-    // The window may be asking the system already: its answer serves here.
-    if (session.isAuthorizing() || (session.canQuickUnlock() && session.quickUnlock())) {
+    m_reason = reason;
+    // The window may be asking the system already, at the user's click:
+    // its answer serves here.
+    if (session.isAuthorizing()) {
         m_authorizing = true;
-        m_reason = reason;
         return true;
     }
-    showPrompt(reason);
+    if (session.canQuickUnlock())
+        showQuickCard(reason);
+    else
+        showPrompt(reason);
     return true;
 }
 
-void UnlockPrompt::showPrompt(const UnlockReason& reason)
+ui::PromptContent UnlockPrompt::content(const UnlockReason& reason, bool quick) const
 {
     const app::Session& session = m_services.session;
     ui::PromptContent content;
     content.site = session.fileName();
     if (reason.asker == UnlockReason::Asker::Browser) {
         content.title = tr("Unlock to Fill In");
-        content.message = tr("A browser asks for your logins. Enter the database’s password to let it continue.");
+        content.message = quick ? tr("A browser asks for your logins. Unlock with your system password to let it "
+                                     "continue.")
+                                : tr("A browser asks for your logins. Enter the database’s password to let it "
+                                     "continue.");
     } else {
         content.title = tr("Unlock for an App");
         content.client = reason.name;
         if (!reason.path.empty() && reason.path != reason.name)
             content.notes.push_back(reason.path);
-        content.message = tr("An app asks for a secret it keeps here. Enter the database’s password to let it "
-                             "continue.");
+        content.message = quick ? tr("An app asks for a secret it keeps here. Unlock with your system password to "
+                                     "let it continue.")
+                                : tr("An app asks for a secret it keeps here. Enter the database’s password to let "
+                                     "it continue.");
     }
+    return content;
+}
+
+void UnlockPrompt::showQuickCard(const UnlockReason& reason)
+{
+    ui::PromptContent card = content(reason, true);
+    card.confirmText = tr("Unlock…");
+    m_quickCard = true;
+    m_prompt = std::make_unique<ui::PromptDialog>(std::move(card), m_iconName);
+    m_promptSubscriptions.push_back(m_prompt->answered.connect([this](const ui::PromptAnswer& answer) {
+        // The card has closed itself.
+        dropPrompt();
+        if (!answer.accepted) {
+            closed.emit();
+            declined.emit();
+            return;
+        }
+        // Only now, at the user's click, is the system's dialog raised.
+        if (m_services.session.quickUnlock())
+            m_authorizing = true;
+        else
+            quickUnlockFailed({}, false);
+    }));
+    m_prompt->show();
+}
+
+void UnlockPrompt::showPrompt(const UnlockReason& reason)
+{
+    ui::PromptContent content = this->content(reason, false);
     content.hasPassword = true;
     content.confirmText = tr("Unlock");
+    m_quickCard = false;
     m_prompt = std::make_unique<ui::PromptDialog>(std::move(content), m_iconName);
     m_promptSubscriptions.push_back(m_prompt->passwordEntered.connect([this](std::string password) {
         if (!m_services.session.unlock(rememberedCredentials(m_services, std::move(password))) && m_prompt)
@@ -156,14 +202,22 @@ void UnlockPrompt::close()
     }
     if (!m_prompt)
         return;
+    dropPrompt();
+    closed.emit();
+}
+
+void UnlockPrompt::dropPrompt()
+{
+    if (!m_prompt)
+        return;
     // The prompt may be answering from its own event: it goes after.
     std::shared_ptr<ui::PromptDialog> going(std::move(m_prompt));
     auto subscriptions = std::make_shared<std::vector<cutefish::base::Subscription>>(std::move(m_promptSubscriptions));
     m_promptSubscriptions.clear();
+    m_quickCard = false;
     going->close();
     if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
         loop->post([going, subscriptions] {});
-    closed.emit();
 }
 
 void UnlockPrompt::stateChanged(app::State state)

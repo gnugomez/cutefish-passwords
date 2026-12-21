@@ -8,6 +8,7 @@
 // and the window's size live in the scratch folder or nowhere.
 #include "sample.h"
 #include "support.h"
+#include "quick_unlock_fakes.h"
 
 #include "app/clipboard_guard.h"
 #include "app/copies.h"
@@ -183,6 +184,11 @@ int main(int argc, char** argv)
     FakeDirectoryWatches deviceWatches;
     environment.hardwareKeys = hardwareKeys;
     environment.deviceWatches = deviceWatches.factory();
+    // Unlocking with the system's password, for the cards that offer it.
+    auto keptKeys = std::make_shared<app::test::FakeKeptKeyStore>();
+    auto authorizer = std::make_shared<app::test::FakeAuthorizer>();
+    environment.keptKeys = keptKeys;
+    environment.authorizer = authorizer;
     int result = 0;
     {
         app::Session session(std::move(environment));
@@ -390,6 +396,12 @@ int main(int argc, char** argv)
                 locking(data, "settings-quick-unlock-unavailable");
                 data.quickUnlockProblem = ui::QuickUnlockProblem::NoKeyring;
                 locking(data, "settings-quick-unlock-no-keyring");
+                // The system's rules would ask nobody, on a system where
+                // other programs may read the application's memory.
+                data.quickUnlockProblem = ui::QuickUnlockProblem::AsksNobody;
+                data.memoryReadableByOthers = true;
+                locking(data, "settings-quick-unlock-asks-nobody");
+                data.memoryReadableByOthers = false;
                 settingsWindow.setData(shown);
             }
             // The Appearance card, scrolled to, with the compact list on.
@@ -754,6 +766,31 @@ int main(int argc, char** argv)
             unlock->setBusy(true);
             unlock->showNotice(shell::touchKeyText());
             saver.save(*unlock->window(), "prompt-unlock-app-touch");
+            shell.unlockPrompt().close();
+        }
+        // With a key kept for the system's password: the card names who
+        // asks and offers Unlock…, which alone would ask the system.
+        preferences.setQuickUnlock(true);
+        if (session.unlock(app::Credentials(password, {}))) {
+            TestDriver::waitFor([&session] { return session.state() == app::State::Unlocked; },
+                                std::chrono::seconds(20));
+            session.lock();
+            TestDriver::waitFor([&session] { return !session.isBusy(); }, std::chrono::seconds(20));
+        }
+        if (session.canQuickUnlock() && shell.unlockPrompt().show() && shell.unlockPrompt().isQuickCard()
+            && shell.unlockPrompt().prompt()->window()) {
+            ui::PromptDialog* unlock = shell.unlockPrompt().prompt();
+            unlock->window()->setScale(scale);
+            saver.save(*unlock->window(), "prompt-unlock-quick");
+            shell.unlockPrompt().close();
+        }
+        if (session.canQuickUnlock()
+            && shell.unlockPrompt().show(
+                shell::UnlockReason{shell::UnlockReason::Asker::App, "mail-sync", "/usr/bin/mail-sync"})
+            && shell.unlockPrompt().isQuickCard() && shell.unlockPrompt().prompt()->window()) {
+            ui::PromptDialog* unlock = shell.unlockPrompt().prompt();
+            unlock->window()->setScale(scale);
+            saver.save(*unlock->window(), "prompt-unlock-quick-app");
             shell.unlockPrompt().close();
         }
         TestDriver::waitFor([] { return false; }, std::chrono::milliseconds(50));

@@ -4,6 +4,7 @@
 #include "app/authorization.h"
 
 #include "base/dbus.h"
+#include "base/event_loop.h"
 
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -27,6 +28,8 @@ constexpr const char* kInterface = "org.freedesktop.PolicyKit1.Authority";
 constexpr const char* kCancelledError = "org.freedesktop.PolicyKit1.Error.Cancelled";
 // CheckAuthorization's flags: the agent may ask the user.
 constexpr uint32_t kAllowUserInteraction = 1;
+// The service answers a question nobody is asked from its rules at once.
+constexpr std::chrono::seconds kCheckTimeout{25};
 
 // The service's Subject: a kind and its details.
 using Subject = std::tuple<std::string, dbus::VariantMap>;
@@ -69,6 +72,14 @@ Subject thisProcess()
     details["pid"] = dbus::Variant(uint32_t(::getpid()));
     details["start-time"] = dbus::Variant(startTime());
     return Subject{"unix-process", std::move(details)};
+}
+
+AuthorizationPolicy policyFor(const Result& result)
+{
+    const auto& [authorized, challenge, details] = result;
+    if (authorized)
+        return AuthorizationPolicy::AsksNobody;
+    return challenge ? AuthorizationPolicy::AsksTheUser : AuthorizationPolicy::Unknown;
 }
 
 Authorization authorizationFor(const Result& result)
@@ -140,6 +151,34 @@ public:
 
     bool isAsking() const override { return m_done != nullptr; }
 
+    void checkPolicy(std::function<void(AuthorizationPolicy)> done) override
+    {
+        if (!m_bus) {
+            done(AuthorizationPolicy::Unknown);
+            return;
+        }
+        dbus::Message check = m_bus->newMethodCall(kService, kPath, kInterface, "CheckAuthorization");
+        // No flags: the service answers from its rules alone, and an empty
+        // cancellation ID names nothing to withdraw.
+        check.append(thisProcess(), m_action, std::map<std::string, std::string>(), uint32_t(0), std::string());
+        const uint64_t id = ++m_checkCounter;
+        m_checks[id] = m_bus->callAsync(
+            check,
+            [this, id, done = std::move(done)](const dbus::Reply& reply) {
+                Result result;
+                const AuthorizationPolicy policy
+                    = reply.read(result) ? policyFor(result) : AuthorizationPolicy::Unknown;
+                // The call's slot goes once its callback has returned.
+                std::shared_ptr<dbus::PendingCall> going
+                    = std::make_shared<dbus::PendingCall>(std::move(m_checks[id]));
+                m_checks.erase(id);
+                if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
+                    loop->post([going] {});
+                done(policy);
+            },
+            std::chrono::duration_cast<std::chrono::microseconds>(kCheckTimeout));
+    }
+
 private:
     void changed()
     {
@@ -183,6 +222,8 @@ private:
     std::string m_cancellation;
     std::function<void(Authorization)> m_done;
     dbus::PendingCall m_pending;
+    uint64_t m_checkCounter = 0;
+    std::map<uint64_t, dbus::PendingCall> m_checks;
 };
 
 } // namespace

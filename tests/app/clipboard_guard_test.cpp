@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "quick_unlock_fakes.h"
 #include "support.h"
 
 using namespace passwords::app;
@@ -13,7 +14,8 @@ class ClipboardGuardTest : public testing::Test
 protected:
     FakeClipboard clipboard;
     FakeTimers timers;
-    ClipboardGuard guard{clipboard, timers.factory()};
+    FakeElapsed elapsed;
+    ClipboardGuard guard{clipboard, timers.factory(), elapsed.clock()};
 
     FakeTimer& timer() { return timers.at(0); }
 };
@@ -85,4 +87,30 @@ TEST(ClipboardHintTest, TheHintIsTheConventionalOne)
 {
     EXPECT_EQ(kPasswordManagerHintType, "x-kde-passwordManagerHint");
     EXPECT_EQ(kPasswordManagerHintSecret, "secret");
+}
+
+TEST_F(ClipboardGuardTest, TimeAsleepCountsOnResume)
+{
+    guard.setClearAfterSeconds(30);
+    guard.copySecret("hunter2");
+    // Asleep past the time: the loop's timer has not fired, the resume
+    // clears at once.
+    elapsed.now += std::chrono::seconds(31);
+    guard.resumed();
+    EXPECT_EQ(clipboard.clears, 1);
+    EXPECT_FALSE(guard.holdsSecret());
+    EXPECT_FALSE(timer().isActive());
+}
+
+TEST_F(ClipboardGuardTest, AShortSleepLeavesTheRestOfTheTime)
+{
+    guard.setClearAfterSeconds(30);
+    guard.copySecret("hunter2");
+    elapsed.now += std::chrono::seconds(20);
+    guard.resumed();
+    EXPECT_EQ(clipboard.clears, 0);
+    EXPECT_TRUE(timer().isActive());
+    EXPECT_EQ(timer().interval(), std::chrono::seconds(10));
+    ASSERT_TRUE(timer().fire());
+    EXPECT_EQ(clipboard.clears, 1);
 }

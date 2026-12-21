@@ -5,7 +5,9 @@
 
 #include "app/environment.h"
 
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -36,7 +38,8 @@ public:
 class ClipboardGuard
 {
 public:
-    ClipboardGuard(ClipboardAccess& access, const TimerFactory& timers);
+    // The time is counted on `elapsed`, sleep included.
+    ClipboardGuard(ClipboardAccess& access, const TimerFactory& timers, ElapsedClock elapsed = bootClock());
     ~ClipboardGuard();
 
     ClipboardGuard(const ClipboardGuard&) = delete;
@@ -55,6 +58,9 @@ public:
     // Clears a secret copied here if the clipboard still holds it: call on
     // lock and on quit.
     void clearSecret();
+    // After the machine slept, which the timer does not count: clears now
+    // when the time has passed meanwhile.
+    void resumed();
 
     // A secret copied here may still be on the clipboard.
     bool holdsSecret() const { return m_holdsSecret; }
@@ -62,6 +68,8 @@ public:
 private:
     ClipboardAccess& m_access;
     std::unique_ptr<Timer> m_timer;
+    ElapsedClock m_elapsed;
+    std::optional<std::chrono::milliseconds> m_deadline;
     int m_clearAfterSeconds = 30;
     bool m_holdsSecret = false;
 };

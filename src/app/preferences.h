@@ -48,6 +48,13 @@ struct SyncRecord
     std::string digest;
 };
 
+// Makes the preferences file at `path` readable by its owner only, as it
+// holds sync command lines, where people put tokens: creates it empty,
+// mode 0600, with its folder when missing, and takes the group's and
+// others' rights off one that exists. Each save keeps the mode of the file
+// it replaces. False when the file cannot be opened.
+bool makePreferencesPrivate(const std::string& path);
+
 class Preferences
 {
 public:

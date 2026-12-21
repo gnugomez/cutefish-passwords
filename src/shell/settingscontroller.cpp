@@ -304,6 +304,9 @@ ui::PreferencesData SettingsController::currentData() const
         data.quickUnlockProblem = ui::QuickUnlockProblem::NoKeyring;
     else if (!session.systemAuthorizationAvailable())
         data.quickUnlockProblem = ui::QuickUnlockProblem::NoAuthorization;
+    else if (session.quickUnlockAsksNobody())
+        data.quickUnlockProblem = ui::QuickUnlockProblem::AsksNobody;
+    data.memoryReadableByOthers = m_sources.memoryReadableByOthers;
     data.databaseUnlocked = (session.state() == app::State::Unlocked);
     const bool open = data.databaseUnlocked && session.databasePath() == data.databasePath;
     data.database = databaseInfo(data.databasePath, open ? &session.database() : nullptr,

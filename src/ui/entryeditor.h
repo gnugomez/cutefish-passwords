@@ -42,9 +42,9 @@ class TextFormRow;
 //
 // Names: "editor:heading", "editor:input:<key>"
 // for the standard fields by their entry key and "otp", "editor:field:<key>"
-// for their rows, "editor:reveal", "editor:generate", "editor:group",
-// "editor:input:tags", "editor:notes", "editor:custom:<n>" with ":key",
-// ":value", ":protect" and ":remove", "editor:addField", "editor:otpProblem",
+// for their rows, "editor:reveal", "editor:revealOtp", "editor:generate",
+// "editor:group", "editor:input:tags", "editor:notes", "editor:custom:<n>"
+// with ":key", ":value", ":protect", ":reveal" and ":remove", "editor:addField", "editor:otpProblem",
 // "editor:fieldProblem", "editor:input:website:<n>" with
 // "editor:website:<n>:remove" for the further websites, "editor:addWebsite",
 // "editor:tagProblem", and for an entry that is not new "editor:delete".
@@ -54,8 +54,9 @@ public:
     EntryEditor();
     ~EntryEditor() override;
 
-    // Starts over with the data: nothing changed, the password hidden, the
-    // one-time password taken as valid, scrolled to the top.
+    // Starts over with the data: nothing changed, the password, the
+    // one-time password's secret and protected fields hidden, the one-time
+    // password taken as valid, scrolled to the top.
     void setData(EntryEditData data, bool isNew = false);
     // The values as edited, the group list as given.
     EntryEditData data() const;
@@ -96,6 +97,10 @@ public:
     cutefish::base::Signal<> deleteRequested;
     // As the user edits it; the caller answers with setOtpValid().
     cutefish::base::Signal<std::string> otpTextChanged;
+    // Text the user copied out of the password, the one-time password's
+    // secret or a protected field, for the clipboard guard; never put on
+    // the clipboard by the field itself.
+    cutefish::base::Signal<std::string> secretCopied;
     // canSave() changed, for the header's Save.
     std::function<void()> onCanSaveChanged;
 
@@ -131,6 +136,7 @@ private:
     EntryEditData m_original;
     bool m_isNew = false;
     bool m_revealed = false;
+    bool m_otpRevealed = false;
     bool m_otpValid = true;
     bool m_canSave = true;
     std::vector<CustomState> m_custom;
@@ -155,6 +161,7 @@ private:
     ActionRow* m_addWebsite = nullptr;
     Footnote* m_tagProblem = nullptr;
     GlyphButton* m_reveal = nullptr;
+    GlyphButton* m_revealOtp = nullptr;
     GlyphButton* m_generate = nullptr;
     Footnote* m_otpProblem = nullptr;
     GroupRow* m_group = nullptr;

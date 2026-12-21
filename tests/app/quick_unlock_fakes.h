@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 // The system's authorization and the kept key's store as a test drives
 // them: nothing reaches the system bus or the kernel's keyring.
@@ -37,6 +38,27 @@ public:
         ++cancelled;
     }
     bool isAsking() const override { return m_done != nullptr; }
+    // Answered at once with `policy`, or kept for answerPolicy() while
+    // `holdPolicyChecks` is set.
+    void checkPolicy(std::function<void(AuthorizationPolicy)> done) override
+    {
+        ++policyChecks;
+        if (holdPolicyChecks)
+            m_policyChecks.push_back(std::move(done));
+        else
+            done(policy);
+    }
+    // Answers the policy checks kept; false when none was.
+    bool answerPolicy()
+    {
+        if (m_policyChecks.empty())
+            return false;
+        std::vector<std::function<void(AuthorizationPolicy)>> waiting = std::move(m_policyChecks);
+        m_policyChecks.clear();
+        for (auto& done : waiting)
+            done(policy);
+        return true;
+    }
 
     // The system's answer to the question asked; false when none is.
     bool answer(Authorization authorization)
@@ -58,9 +80,15 @@ public:
     bool available = true;
     int asked = 0;
     int cancelled = 0;
+    // What the system's rules say when nobody may be asked: a rule that
+    // answers yes without a question is AsksNobody.
+    AuthorizationPolicy policy = AuthorizationPolicy::AsksTheUser;
+    bool holdPolicyChecks = false;
+    int policyChecks = 0;
 
 private:
     std::function<void(Authorization)> m_done;
+    std::vector<std::function<void(AuthorizationPolicy)>> m_policyChecks;
 };
 
 class FakeKeptKeyStore final : public KeptKeyStore

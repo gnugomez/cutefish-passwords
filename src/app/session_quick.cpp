@@ -19,8 +19,36 @@ bool Session::systemAuthorizationAvailable() const
     return m_environment.authorizer && m_environment.authorizer->isAvailable();
 }
 
+bool Session::quickUnlockAsksNobody() const
+{
+    return m_asksNobody;
+}
+
+void Session::checkAuthorizationPolicy(std::function<void()> then)
+{
+    if (!m_environment.authorizer)
+        return;
+    std::weak_ptr<char> alive = m_alive;
+    m_environment.authorizer->checkPolicy([this, alive, then = std::move(then)](AuthorizationPolicy policy) {
+        if (!alive.lock())
+            return;
+        if (policy != AuthorizationPolicy::Unknown) {
+            const bool asksNobody = policy == AuthorizationPolicy::AsksNobody;
+            const bool changed = asksNobody != std::exchange(m_asksNobody, asksNobody);
+            // Nobody would be asked: a kept key would open at anyone's call.
+            if (asksNobody)
+                forgetKeptKey();
+            if (changed)
+                quickUnlockChanged.emit();
+        }
+        if (then)
+            then();
+    });
+}
+
 void Session::setQuickUnlock(bool enabled, QuickUnlockLifetime lifetime)
 {
+    const bool turnedOn = enabled && !m_quickUnlockEnabled;
     m_quickUnlockEnabled = enabled;
     m_quickUnlockLifetime = lifetime;
     if (!enabled) {
@@ -31,6 +59,8 @@ void Session::setQuickUnlock(bool enabled, QuickUnlockLifetime lifetime)
         forgetQuickUnlock();
     else
         restartQuickUnlockTimer();
+    if (turnedOn)
+        checkAuthorizationPolicy();
 }
 
 bool Session::canQuickUnlock() const
@@ -41,7 +71,7 @@ bool Session::canQuickUnlock() const
 
 bool Session::isAuthorizing() const
 {
-    return m_environment.authorizer && m_environment.authorizer->isAsking();
+    return m_checkingBeforeAsking || (m_environment.authorizer && m_environment.authorizer->isAsking());
 }
 
 bool Session::quickUnlock()
@@ -52,15 +82,29 @@ bool Session::quickUnlock()
     }
     if (!canQuickUnlock() || isAuthorizing() || !m_environment.authorizer)
         return false;
-    std::weak_ptr<char> alive = m_alive;
-    return m_environment.authorizer->authorize([this, alive](Authorization answer) {
-        if (alive.lock())
-            authorized(answer);
+    // The rules may have changed since the last check: whether anyone would
+    // be asked is checked again, without a dialog, before the question.
+    m_checkingBeforeAsking = true;
+    const uint64_t attempt = ++m_quickUnlockAttempt;
+    checkAuthorizationPolicy([this, attempt] {
+        if (attempt != m_quickUnlockAttempt || !std::exchange(m_checkingBeforeAsking, false))
+            return;
+        std::weak_ptr<char> alive = m_alive;
+        const bool asked = canQuickUnlock() && !m_asksNobody
+                           && m_environment.authorizer->authorize([this, alive](Authorization answer) {
+                                  if (alive.lock())
+                                      authorized(answer);
+                              });
+        if (!asked)
+            quickUnlockFinished.emit(QuickUnlockResult::Unavailable);
     });
+    return true;
 }
 
 void Session::cancelQuickUnlock()
 {
+    m_checkingBeforeAsking = false;
+    ++m_quickUnlockAttempt;
     if (m_environment.authorizer)
         m_environment.authorizer->cancel();
 }
@@ -111,7 +155,7 @@ void Session::keepForQuickUnlock()
         forgetQuickUnlock();
         return;
     }
-    if (!systemAuthorizationAvailable())
+    if (!systemAuthorizationAvailable() || m_asksNobody)
         return;
     std::string parts = m_key->composite->parts();
     const bool kept = store->keep(parts);
@@ -128,6 +172,24 @@ void Session::quickUnlockUnlocked()
     if (!std::exchange(m_quickUnlocking, false))
         m_passwordUnlockedAt = m_environment.elapsed();
     restartQuickUnlockTimer();
+}
+
+void Session::quickUnlockResumed()
+{
+    // The timer did not count the sleep: the key goes now if its time passed.
+    if (!m_passwordUnlockedAt)
+        return;
+    if (quickUnlockExpired())
+        forgetQuickUnlock();
+    else
+        restartQuickUnlockTimer();
+}
+
+void Session::forgetKeptKey()
+{
+    if (m_environment.keptKeys)
+        m_environment.keptKeys->forget();
+    m_keptHardwareKey.reset();
 }
 
 void Session::forgetQuickUnlock()

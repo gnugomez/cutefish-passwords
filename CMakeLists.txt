@@ -11,6 +11,42 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(GNUInstallDirs)
 include(CTest)
 
+# Optimized, with debug information, unless told otherwise: the fortified
+# library calls below need optimization.
+get_property(PASSWORDS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT CMAKE_BUILD_TYPE AND NOT PASSWORDS_MULTI_CONFIG)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "The type of build" FORCE)
+endif()
+
+# Hardening for this project's own code, each flag only where the compiler
+# and linker take it: stack protector and stack clash checks, control-flow
+# protection, the standard library's bounds checks, fortified library calls
+# (optimized configurations only), a position-independent executable, and
+# relocations read-only after start with no executable stack.
+include(CheckCXXCompilerFlag)
+include(CheckLinkerFlag OPTIONAL RESULT_VARIABLE PASSWORDS_CHECK_LINKER_FLAG)
+include(CheckPIESupported)
+foreach(flag -fstack-protector-strong -fstack-clash-protection -fcf-protection)
+    string(MAKE_C_IDENTIFIER "PASSWORDS_HAS${flag}" variable)
+    check_cxx_compiler_flag(${flag} ${variable})
+    if(${variable})
+        add_compile_options(${flag})
+    endif()
+endforeach()
+add_compile_definitions(_GLIBCXX_ASSERTIONS)
+add_compile_options("$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-U_FORTIFY_SOURCE;-D_FORTIFY_SOURCE=3>")
+check_pie_supported()
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(PASSWORDS_CHECK_LINKER_FLAG)
+    foreach(flag -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
+        string(MAKE_C_IDENTIFIER "PASSWORDS_HAS${flag}" variable)
+        check_linker_flag(CXX ${flag} ${variable})
+        if(${variable})
+            add_link_options(${flag})
+        endif()
+    endforeach()
+endif()
+
 find_package(CutefishToolkit REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(Botan REQUIRED IMPORTED_TARGET botan-3)

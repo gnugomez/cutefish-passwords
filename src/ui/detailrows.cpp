@@ -90,7 +90,6 @@ FieldRow::FieldRow(std::string name, std::string label, std::string value, bool 
     , m_protected(isProtected)
 {
     setName("detail:field:" + m_key);
-    setTracksHover(true);
     setLayoutHints(fillingWidth());
     m_label = addChild<Label>(std::move(label));
     m_label->setName("detail:label:" + m_key);
@@ -117,7 +116,7 @@ std::string FieldRow::shownValue() const
 
 void FieldRow::updateValue()
 {
-    const bool shown = !m_protected || m_revealed || isHovered();
+    const bool shown = !m_protected || m_revealed;
     if (shown) {
         m_valueLabel->setText(m_value);
     } else {
@@ -154,12 +153,6 @@ void FieldRow::paint(Painter& painter)
     if (m_pressed)
         paintPressed(painter, *this);
     CardRow::paint(painter);
-}
-
-void FieldRow::hoverChanged()
-{
-    if (m_protected && !m_revealed)
-        updateValue();
 }
 
 void FieldRow::pointerPress(const PointerEvent& event)

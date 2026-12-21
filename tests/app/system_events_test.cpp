@@ -6,6 +6,13 @@
 #include "app/system_events.h"
 
 #include "base/dbus.h"
+#include "common/scratch_dir.h"
+
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+
+#include <fstream>
 
 using namespace passwords::app;
 using namespace passwords::app::test;
@@ -39,6 +46,18 @@ protected:
             return dbus::ObjectPath{kSessionPath};
         });
         manager->addSignal("PrepareForSleep", "b");
+        manager->addMethod("Inhibit", [this](std::string what, std::string, std::string, std::string mode) {
+            inhibits.push_back(what + ":" + mode);
+            // The lock is the pipe's write end: the read end hangs up once
+            // every copy of it is closed.
+            int ends[2];
+            if (::pipe2(ends, O_CLOEXEC) != 0)
+                return dbus::UnixFd();
+            if (lockEnd >= 0)
+                ::close(lockEnd);
+            lockEnd = ends[0];
+            return dbus::UnixFd::adopt(ends[1]);
+        });
         ASSERT_TRUE(manager->publish());
         logindSession = std::make_unique<dbus::Object>(services.get(), kSessionPath, "org.freedesktop.login1.Session");
         logindSession->addSignal("Lock", "");
@@ -47,12 +66,16 @@ protected:
 
         events = std::make_unique<BusSystemEvents>(listener.get(), listener.get());
         locks = events->screenLocked.connect([this] { ++screenLocks; });
-        sleeps = events->aboutToSleep.connect([this] { ++sleepsComing; });
+        sleeps = events->aboutToSleep.connect([this] {
+            ++sleepsComing;
+            heldWhileSleeping = events->holdsSleepDelay();
+        });
+        resumes = events->resumed.connect([this] { ++resumed; });
         // The session lookup answered, its answer through the bus to the
         // listener and handled there, and every subscription the listener
         // asked for until then in place: the bus keeps each connection's
         // messages in order.
-        ASSERT_TRUE(runUntil(loop, [this] { return sessionLookups == 1; }));
+        ASSERT_TRUE(runUntil(loop, [this] { return sessionLookups == 1 && events->holdsSleepDelay(); }));
         ASSERT_TRUE(roundTrip(*services));
         ASSERT_TRUE(roundTrip(*listener));
         ASSERT_TRUE(roundTrip(*listener));
@@ -68,6 +91,19 @@ protected:
         return runUntil(loop, [&answered] { return answered; });
     }
 
+    void TearDown() override
+    {
+        if (lockEnd >= 0)
+            ::close(lockEnd);
+    }
+
+    // Every copy of the last lock handed out is closed.
+    bool lockReleased() const
+    {
+        pollfd fd{lockEnd, POLLIN, 0};
+        return ::poll(&fd, 1, 0) == 1 && (fd.revents & POLLHUP);
+    }
+
     base::EventLoop loop;
     std::unique_ptr<dbus::Connection> listener;
     std::unique_ptr<dbus::Connection> services;
@@ -77,6 +113,11 @@ protected:
     std::unique_ptr<BusSystemEvents> events;
     base::Subscription locks;
     base::Subscription sleeps;
+    base::Subscription resumes;
+    std::vector<std::string> inhibits;
+    int lockEnd = -1;
+    bool heldWhileSleeping = false;
+    int resumed = 0;
     int screenLocks = 0;
     int sleepsComing = 0;
     int sessionLookups = 0;
@@ -119,4 +160,58 @@ TEST_F(SystemEventsTest, AnotherSendersSignalIsIgnored)
     ASSERT_TRUE(impostor.emitSignal("ActiveChanged", true));
     runUntil(loop, [] { return false; }, std::chrono::milliseconds(100));
     EXPECT_EQ(screenLocks, 0);
+}
+
+TEST_F(SystemEventsTest, ASleepDelayIsHeldUntilTheLockAndTakenAgainOnResume)
+{
+    EXPECT_EQ(inhibits, std::vector<std::string>{"sleep:delay"});
+    EXPECT_FALSE(lockReleased());
+
+    ASSERT_TRUE(manager->emitSignal("PrepareForSleep", true));
+    ASSERT_TRUE(runUntil(loop, [this] { return sleepsComing == 1; }));
+    // Held while the handlers ran, released right after.
+    EXPECT_TRUE(heldWhileSleeping);
+    EXPECT_FALSE(events->holdsSleepDelay());
+    EXPECT_TRUE(lockReleased());
+
+    ASSERT_TRUE(manager->emitSignal("PrepareForSleep", false));
+    ASSERT_TRUE(runUntil(loop, [this] { return resumed == 1 && events->holdsSleepDelay(); }));
+    EXPECT_EQ(inhibits.size(), 2u);
+    EXPECT_FALSE(lockReleased());
+}
+
+namespace {
+
+std::string writeFile(const ScratchDir& scratch, const std::string& name, const std::string& contents)
+{
+    const std::string path = scratch.path() + "/" + name;
+    std::ofstream(path) << contents;
+    return path;
+}
+
+constexpr const char* kSwapsHeader = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n";
+
+} // namespace
+
+TEST(HibernationTest, OnlyADiskStateWithARealSwapAreaCanHibernate)
+{
+    ScratchDir scratch;
+    const std::string withDisk = writeFile(scratch, "state-disk", "freeze mem disk\n");
+    const std::string withoutDisk = writeFile(scratch, "state-mem", "freeze mem\n");
+    const std::string partition = writeFile(
+        scratch, "swaps-partition", std::string(kSwapsHeader) + "/dev/nvme0n1p3\tpartition\t8388604\t0\t-2\n");
+    const std::string file
+        = writeFile(scratch, "swaps-file", std::string(kSwapsHeader) + "/swap/swapfile\tfile\t8388604\t0\t-2\n");
+    const std::string zram
+        = writeFile(scratch, "swaps-zram", std::string(kSwapsHeader) + "/dev/zram0\tpartition\t8388604\t0\t100\n");
+    const std::string none = writeFile(scratch, "swaps-none", kSwapsHeader);
+
+    EXPECT_TRUE(hibernationPossible(withDisk, partition));
+    EXPECT_TRUE(hibernationPossible(withDisk, file));
+    EXPECT_FALSE(hibernationPossible(withDisk, zram));
+    EXPECT_FALSE(hibernationPossible(withDisk, none));
+    EXPECT_FALSE(hibernationPossible(withoutDisk, partition));
+    // What cannot be read may be possible.
+    EXPECT_TRUE(hibernationPossible(scratch.path() + "/missing", partition));
+    EXPECT_TRUE(hibernationPossible(withDisk, scratch.path() + "/missing"));
 }

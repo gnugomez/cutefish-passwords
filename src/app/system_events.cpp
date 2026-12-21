@@ -3,6 +3,8 @@
 
 #include "app/system_events.h"
 
+#include <fstream>
+#include <sstream>
 #include <unistd.h>
 
 namespace dbus = cutefish::base::dbus;
@@ -29,9 +31,17 @@ BusSystemEvents::BusSystemEvents(dbus::Connection* sessionBus, dbus::Connection*
     if (systemBus) {
         const dbus::Proxy manager(systemBus, kLogindService, kLogindPath, kLogindManager);
         m_sleep = manager.onSignal("PrepareForSleep", [this](const dbus::Message& message) {
-            if (message.argument<bool>(0).value_or(false))
+            if (message.argument<bool>(0).value_or(false)) {
                 aboutToSleep.emit();
+                // Locked: the sleep may go on.
+                m_inhibit.reset();
+                m_sleepDelay = {};
+            } else {
+                takeSleepDelay();
+                resumed.emit();
+            }
         });
+        takeSleepDelay();
         m_findSession = manager.callAsync(
             "GetSessionByPID",
             [this](const dbus::Reply& reply) {
@@ -46,5 +56,43 @@ BusSystemEvents::BusSystemEvents(dbus::Connection* sessionBus, dbus::Connection*
 }
 
 BusSystemEvents::~BusSystemEvents() = default;
+
+void BusSystemEvents::takeSleepDelay()
+{
+    if (m_sleepDelay.isValid())
+        return;
+    const dbus::Proxy manager(m_systemBus, kLogindService, kLogindPath, kLogindManager);
+    m_inhibit = manager.callAsync(
+        "Inhibit",
+        [this](const dbus::Reply& reply) {
+            if (std::optional<dbus::UnixFd> lock = reply.value<dbus::UnixFd>())
+                m_sleepDelay = std::move(*lock);
+        },
+        std::string("sleep"), std::string("Cutefish Passwords"), std::string("Locking the database"),
+        std::string("delay"));
+}
+
+bool hibernationPossible(const std::string& powerStatePath, const std::string& swapsPath)
+{
+    std::ifstream power(powerStatePath);
+    std::ifstream swaps(swapsPath);
+    if (!power || !swaps)
+        return true;
+    bool disk = false;
+    for (std::string state; power >> state;)
+        disk = disk || state == "disk";
+    if (!disk)
+        return false;
+    std::string line;
+    // The header, then one area per line, its path first.
+    std::getline(swaps, line);
+    while (std::getline(swaps, line)) {
+        std::istringstream fields(line);
+        std::string area;
+        if (fields >> area && !area.starts_with("/dev/zram"))
+            return true;
+    }
+    return false;
+}
 
 } // namespace passwords::app

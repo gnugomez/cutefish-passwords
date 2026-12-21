@@ -6,15 +6,18 @@
 #include "ui/detailrows.h"
 #include "ui/widgets.h"
 
+#include "ui/text_field.h"
+
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace cutefish::ui {
 class Label;
+class Menu;
 class TextArea;
-class TextField;
 }
 
 namespace passwords::ui {
@@ -69,15 +72,51 @@ private:
     double m_baseline = 0;
 };
 
+// A text field that may hold a secret. While it does, nothing it holds
+// reaches the clipboard or the primary selection by the toolkit's own
+// paths: Control+C, Control+X and its menu's Copy and Cut hand the
+// selection to onCopy instead, for the clipboard guard, and only while the
+// text shows; masked, it copies nothing, as any password field. Pasting
+// works as in any field, except a middle click's.
+class SecretField : public cutefish::ui::TextField
+{
+public:
+    explicit SecretField(std::string text = {});
+    ~SecretField() override;
+
+    void setSecret(bool secret);
+    bool isSecret() const { return m_secret; }
+    // Masked or shown, in the monospaced face while shown.
+    void setMasked(bool masked);
+    bool isMasked() const { return echoMode() == EchoMode::Password; }
+
+    // The selection copied from a secret; the receiver wipes it.
+    std::function<void(std::string text)> onCopy;
+
+protected:
+    bool keyPress(const cutefish::ui::KeyEvent& event) override;
+    void pointerPress(const cutefish::ui::PointerEvent& event) override;
+
+private:
+    // False when nothing was copied: masked, or nothing selected.
+    bool copySecret();
+    void cutSecret();
+    void pasteText();
+    void showMenu(cutefish::ui::PointF position);
+
+    bool m_secret = false;
+    std::unique_ptr<cutefish::ui::Menu> m_menu;
+};
+
 // A value typed into the row: a text field without a frame, the card being
 // one, and glyph buttons at the end. A press anywhere in the row goes to
-// the field.
+// the field, a SecretField that holds a secret only when asked.
 class TextFormRow : public FormRow
 {
 public:
     TextFormRow(std::string label, std::string text = {});
 
-    cutefish::ui::TextField* field() const { return m_field; }
+    SecretField* field() const { return m_field; }
     // At the end, in the order added from the end leftwards.
     GlyphButton* addTrailing(std::string glyph);
 
@@ -88,23 +127,27 @@ protected:
     void pointerPress(const cutefish::ui::PointerEvent& event) override;
 
 private:
-    cutefish::ui::TextField* m_field;
+    SecretField* m_field;
     std::vector<GlyphButton*> m_trailing;
 };
 
 // A custom field: its name typed where the other rows show theirs, its
-// value, and buttons to protect it and to remove it.
+// value, and buttons to protect it and to remove it. A protected value is
+// a secret, masked until its reveal button, shown only then, is pressed.
 class CustomFieldRow : public FormRow
 {
 public:
     CustomFieldRow(std::string key, std::string value, bool isProtected);
 
     cutefish::ui::TextField* keyField() const { return m_key; }
-    cutefish::ui::TextField* valueField() const { return m_value; }
+    SecretField* valueField() const { return m_value; }
     GlyphButton* protectButton() const { return m_protect; }
+    GlyphButton* revealButton() const { return m_reveal; }
     GlyphButton* removeButton() const { return m_remove; }
     void setProtected(bool isProtected);
     bool isProtected() const { return m_protected; }
+    void setRevealed(bool revealed);
+    bool isRevealed() const { return m_revealed; }
 
     double naturalLabelWidth() const override;
 
@@ -118,10 +161,12 @@ private:
     void updateProtect();
 
     cutefish::ui::TextField* m_key;
-    cutefish::ui::TextField* m_value;
+    SecretField* m_value;
     GlyphButton* m_protect;
+    GlyphButton* m_reveal;
     GlyphButton* m_remove;
     bool m_protected;
+    bool m_revealed = false;
 };
 
 // Where a row's text sits: the capitals' middle on the row's middle, on a

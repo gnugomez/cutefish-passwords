@@ -47,7 +47,10 @@ apply here. This file adds what is particular to Passwords.
   derivation and random numbers come from Botan 3.
 - Never log, print or put in a test name a password, key, secret, URL
   or entry title. Secrets that leave the database go through the
-  clipboard guard, the keyring or the browser bridge only.
+  clipboard guard, the keyring or the browser bridge only. A text field
+  that can show a secret is a `ui::SecretField` marked secret: its copy
+  goes to the guard (or nowhere) and it never feeds the primary
+  selection.
 
 ## Names
 

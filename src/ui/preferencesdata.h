@@ -180,6 +180,8 @@ enum class QuickUnlockProblem {
     NoKeyring,
     // The system's authorization service is not there.
     NoAuthorization,
+    // The system's rules would unlock without asking anyone.
+    AsksNobody,
 };
 
 // What the Settings window shows and changes.
@@ -203,6 +205,8 @@ struct PreferencesData
     bool quickUnlock = false;
     int quickUnlockMinutes = 24 * 60;
     QuickUnlockProblem quickUnlockProblem = QuickUnlockProblem::None;
+    // Other programs of the user may read the application's memory.
+    bool memoryReadableByOthers = false;
     // The entry list in single-line rows.
     bool compactList = false;
 

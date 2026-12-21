@@ -175,6 +175,7 @@ void EntryEditor::setData(EntryEditData data, bool isNew)
     m_original = std::move(data);
     m_isNew = isNew;
     m_revealed = false;
+    m_otpRevealed = false;
     m_otpValid = true;
     m_custom.clear();
     for (const EntryEditData::CustomField& field : m_original.customFields)
@@ -213,6 +214,8 @@ void EntryEditor::rebuild()
     m_email->field()->setInputPurpose(TextPurpose::Email);
     m_password = addTextRow(fields, std::string(model::fields::Password), tr("Password"), data.password);
     m_password->field()->setInputPurpose(TextPurpose::Password);
+    m_password->field()->setSecret(true);
+    m_password->field()->onCopy = [this](std::string text) { secretCopied.emit(std::move(text)); };
     m_generate = m_password->addTrailing("generate");
     m_generate->setName("editor:generate");
     m_generate->onClicked = [this] { generateRequested.emit(); };
@@ -230,6 +233,14 @@ void EntryEditor::rebuild()
         otpTextChanged.emit(m_otp->field()->text());
     };
     m_otp->setSeparatorVisible(false);
+    m_otp->field()->setSecret(true);
+    m_otp->field()->onCopy = [this](std::string text) { secretCopied.emit(std::move(text)); };
+    m_revealOtp = m_otp->addTrailing("reveal");
+    m_revealOtp->setName("editor:revealOtp");
+    m_revealOtp->onClicked = [this] {
+        m_otpRevealed = !m_otpRevealed;
+        updateReveal();
+    };
     rebuildWebsites(false);
     m_otpProblem = main->addChild<Footnote>();
     m_otpProblem->setName("editor:otpProblem");
@@ -310,6 +321,8 @@ void EntryEditor::rebuildCustomFields()
             updateState();
         };
         row->onRemove = [this, i] { removeCustomField(i); };
+        row->revealButton()->setName(name + ":reveal");
+        row->valueField()->onCopy = [this](std::string text) { secretCopied.emit(std::move(text)); };
         row->keyField()->setCursorPosition(0);
         row->valueField()->setCursorPosition(0);
         m_customRows.push_back(row);
@@ -477,12 +490,14 @@ void EntryEditor::setPasswordRevealed(bool revealed)
 
 void EntryEditor::updateReveal()
 {
-    TextField* field = m_password->field();
-    field->setEchoMode(m_revealed ? TextField::EchoMode::Normal : TextField::EchoMode::Password);
-    field->setFontFamily(m_revealed ? monospaceFamily() : std::string());
+    m_password->field()->setMasked(!m_revealed);
     m_reveal->setGlyph(m_revealed ? "conceal" : "reveal");
     m_reveal->setToolTip(m_revealed ? tr("Hide") : tr("Show"));
     m_password->requestLayout();
+    m_otp->field()->setMasked(!m_otpRevealed);
+    m_revealOtp->setGlyph(m_otpRevealed ? "conceal" : "reveal");
+    m_revealOtp->setToolTip(m_otpRevealed ? tr("Hide") : tr("Show"));
+    m_otp->requestLayout();
 }
 
 void EntryEditor::focusTitle()

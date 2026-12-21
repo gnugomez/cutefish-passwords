@@ -159,6 +159,8 @@ protected:
     KeyringOptions keyringOptions;
     // And for syncing: none, so no Sync section.
     SyncOptions syncOptions;
+    // What start() tells the shell of other programs reading its memory.
+    bool memoryReadableByOthers = false;
     std::unique_ptr<app::ClipboardGuard> guard;
     std::unique_ptr<app::Preferences> preferences;
     std::unique_ptr<app::Session> session;

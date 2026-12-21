@@ -32,8 +32,11 @@ struct Services;
 // the hardware key is missing at unlock the password stays and the unlock
 // is tried again when a key is plugged in; while it waits for a touch the
 // view says so and offers Cancel. While a key is kept for the system's
-// authentication the unlock view offers that first; a denial, or a system
-// that cannot ask, brings the password form.
+// authentication the unlock view offers that first, as an Unlock… button
+// that asks the system only when clicked or given Return: opening or
+// raising the window asks nothing by itself, since any program of the user
+// can open it. A denial, or a system that cannot ask, brings the password
+// form.
 class WindowController
 {
 public:
@@ -47,9 +50,6 @@ public:
     void openDatabase();
     // A place for a new database, then its name and password.
     void createDatabase();
-    // The user opened the window: with a key kept, the system's
-    // authentication is asked for at once, once per window.
-    void windowOpened();
 
     ui::NewDatabaseDialog* newDatabaseDialog() const { return m_newDatabase.get(); }
     ui::HardwareKeyDialog* hardwareKeyDialog() const { return m_keyDialog.get(); }

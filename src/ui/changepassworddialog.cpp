@@ -40,6 +40,8 @@ static TextFormRow* passwordRow(FormCard* card, const std::string& name)
     row->field()->setName(name);
     row->field()->setEchoMode(TextField::EchoMode::Password);
     row->field()->setInputPurpose(TextPurpose::Password);
+    // Shown, a password still copies nowhere: no clipboard, no selection.
+    row->field()->setSecret(true);
     return row;
 }
 

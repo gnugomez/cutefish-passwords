@@ -3,8 +3,11 @@
 
 #include "hardening.h"
 
+#include "common/scratch_dir.h"
+
 #include <gtest/gtest.h>
 
+#include <fstream>
 #include <functional>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -48,4 +51,20 @@ TEST(Hardening, NotDumpable)
         failed += ::prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0;
         return failed;
     }), 0);
+}
+
+TEST(Hardening, TracingByOthersFollowsYama)
+{
+    passwords::test::ScratchDir scratch;
+    const auto scope = [&scratch](const std::string& value) {
+        const std::string path = scratch.file("ptrace_scope-" + value);
+        std::ofstream(path) << value << "\n";
+        return path;
+    };
+    EXPECT_TRUE(passwords::hardening::othersMayTrace(scope("0")));
+    EXPECT_FALSE(passwords::hardening::othersMayTrace(scope("1")));
+    EXPECT_FALSE(passwords::hardening::othersMayTrace(scope("2")));
+    EXPECT_FALSE(passwords::hardening::othersMayTrace(scope("3")));
+    // No Yama: nothing restricts it.
+    EXPECT_TRUE(passwords::hardening::othersMayTrace(scratch.file("missing")));
 }
