@@ -16,9 +16,9 @@ file-sync tool the user picks carries it between them.
   from Botan. This code implements the container format only.
 - **Secrets stay short-lived.** A locked database holds no decrypted
   content. Copied secrets leave the clipboard on a timer.
-- **Feels built in.** One instance, reachable from the application, a
-  keyboard shortcut and the browsers; it locks with the screen and asks
-  for the password where it is needed, as the system would.
+- **Feels built in.** One instance, reachable from the application and
+  the browsers; it locks with the screen and asks for the password where
+  it is needed, as the system would.
 
 ## Layers
 
@@ -213,8 +213,8 @@ managers, and clears it after a time if the clipboard still holds it.
 ignored, so an older file still loads. `app::Service` owns
 `org.cutefish.Passwords` on the session bus: a second launch calls it and
 exits. The bus starts the application for that name with `--background`,
-which opens no window; open, quick access, lock and quit called on it
-then do what they say, open and quick access showing a window.
+which opens no window; open, lock and quit called on it then do what
+they say, open showing the window.
 
 ### Lifetime
 
@@ -224,10 +224,9 @@ otherwise ends with its last window, after the last save. Without a window
 it answers the browsers and the apps, and starting it again shows the
 window through the single-instance handoff. Started in the background with
 both off it opens nothing and quits after a short grace unless something
-asked for a window meanwhile; the quick access window alone ends it too
-when it closes. Started in the background with the Keyring on, it serves
-and claims the keyring's name before anything slow, so that the bus call
-that started it is answered.
+asked for a window meanwhile. Started in the background with the Keyring
+on, it serves and claims the keyring's name before anything slow, so that
+the bus call that started it is answered.
 
 ## ui
 
@@ -238,10 +237,6 @@ database shows the unlock view in place of the columns.
 Views are passive: they are given data, draw it, and raise signals. The
 window connects them to the session. This keeps each view testable without
 a database file.
-
-`cutefish-passwords --quick` opens a small search window over the same
-session, centered and above other windows, from a keyboard shortcut; it
-closes when it loses the focus.
 
 The sidebar's category tiles keep 4.5:1 for their text and their glyphs
 against the theme's colors, whatever shows through the window: the light

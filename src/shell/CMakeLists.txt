@@ -15,7 +15,6 @@ add_library(passwords-shell STATIC
     keyringprompter.cpp
     keyringsetup.cpp
     privatefile.cpp
-    quickaccesscontroller.cpp
     services.cpp
     settingscontroller.cpp
     shell.cpp

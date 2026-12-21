@@ -8,10 +8,8 @@
 #include "ui/dialogs.h"
 #include "ui/entryeditdata.h"
 #include "ui/entryeditor.h"
-#include "ui/entryrows.h"
 #include "ui/generatorview.h"
 #include "ui/settingswindow.h"
-#include "ui/quickaccess.h"
 
 #include "ui/dialog_window.h"
 #include "ui/menu.h"
@@ -23,18 +21,6 @@
 namespace passwords::ui::testing {
 
 using cutefish::ui::Window;
-
-static std::vector<EntryRow> quickRows(const model::Database& database, size_t count)
-{
-    std::vector<EntryRow> rows;
-    for (const model::Entry* entry : allEntries(database)) {
-        if (rows.size() == count)
-            break;
-        if (!entry->value(model::fields::Title).empty())
-            rows.push_back(entryRowFor(*entry));
-    }
-    return rows;
-}
 
 void captureEditor(const std::string& directory, double scale, bool dark, const model::Database& database)
 {
@@ -144,39 +130,6 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
         if (groupMenu->window())
             capture.saveWindow(*groupMenu->window(), "menu-group");
         groupMenu->close();
-    }
-    {
-        Capture capture(directory, scale, dark);
-        QuickAccess quick;
-
-        quick.view().setDatabaseName("Household");
-        quick.setState(QuickAccessView::State::Unlocked);
-        quick.view().setSectionTitle("Recently Created");
-        quick.setRows(quickRows(database, 6));
-        quick.open();
-        if (quick.window()) {
-            quick.window()->setScale(scale);
-            capture.saveWindow(*quick.window(), "quick");
-        }
-        quick.view().setSelectedIndex(2);
-        quick.view().setSectionTitle({});
-        quick.setRows({});
-        if (quick.window())
-            capture.saveWindow(*quick.window(), "quick-no-results");
-        quick.setState(QuickAccessView::State::Locked);
-        if (quick.window())
-            capture.saveWindow(*quick.window(), "quick-locked");
-        quick.view().showError("Wrong password");
-        if (quick.window())
-            capture.saveWindow(*quick.window(), "quick-locked-error");
-        quick.view().setBusy(true);
-        if (quick.window())
-            capture.saveWindow(*quick.window(), "quick-locked-busy");
-        quick.view().setBusy(false);
-        quick.setState(QuickAccessView::State::NoDatabase);
-        if (quick.window())
-            capture.saveWindow(*quick.window(), "quick-no-database");
-        quick.close();
     }
 }
 

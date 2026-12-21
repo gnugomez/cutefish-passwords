@@ -12,8 +12,7 @@
 #include <vector>
 
 // The single instance on the session bus. Its methods carry no secret in
-// either direction: they only raise the window, open the quick-access
-// popup or lock.
+// either direction: they only raise the window or lock.
 namespace passwords::app {
 
 class Service
@@ -42,8 +41,6 @@ public:
     // open(as arguments, s activation_token): the arguments are another
     // launch's command line, kept for later use and ignored now.
     cutefish::base::Signal<const std::string&> activateRequested;
-    // showQuickAccess(s activation_token).
-    cutefish::base::Signal<const std::string&> quickAccessRequested;
     // lock().
     cutefish::base::Signal<> lockRequested;
     // quit(): ends the instance as its own Quit does, saving first.
@@ -56,16 +53,10 @@ private:
     bool m_claimed = false;
 };
 
-// What a second launch asks of the running instance.
-enum class Request {
-    Activate,
-    QuickAccess,
-};
-
-// Calls the running instance, waiting at most `timeout`. True when one
-// answered and took over, so this launch can exit.
-bool handOffToRunningInstance(cutefish::base::dbus::Connection* bus, Request request,
-                              const std::vector<std::string>& arguments, const std::string& activationToken,
+// Calls the running instance's open, waiting at most `timeout`. True when
+// one answered and took over, so this launch can exit.
+bool handOffToRunningInstance(cutefish::base::dbus::Connection* bus, const std::vector<std::string>& arguments,
+                              const std::string& activationToken,
                               std::chrono::milliseconds timeout = std::chrono::seconds(3),
                               const std::string& name = Service::kName);
 

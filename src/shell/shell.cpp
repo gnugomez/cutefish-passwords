@@ -10,7 +10,6 @@
 #include "shell/editingcontroller.h"
 #include "shell/importcontroller.h"
 #include "shell/keyringprompter.h"
-#include "shell/quickaccesscontroller.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
 #include "shell/windowcontroller.h"
@@ -20,12 +19,10 @@
 #include "app/preferences.h"
 #include "browser/server.h"
 #include "ui/passwordswindow.h"
-#include "ui/quickaccess.h"
 
 #include "base/event_loop.h"
 #include "base/i18n.h"
 #include "ui/application.h"
-#include "ui/shortcut_convention.h"
 #include "ui/toast.h"
 #include "ui/window.h"
 
@@ -82,29 +79,6 @@ Shell::Shell(Services& services, ShellOptions options)
     m_keyringPrompter->inWindow = [this](const std::string& name) { return unlockInWindow(name); };
     m_keyring = std::make_unique<Keyring>(m_services, *m_keyringPrompter, m_options.keyring);
 
-    m_quick = std::make_unique<ui::QuickAccess>();
-    m_quick->view().setCommandKeys(cutefish::ui::commandKeys());
-    m_quickController = std::make_unique<QuickAccessController>(*m_quick, m_services);
-    m_quickController->onShowEntry = [this](const model::Uuid& uuid) { showEntry(uuid); };
-    m_quickController->onOpenApplication = [this] { activate(); };
-    m_quickController->onNewEntry = [this] {
-        activate();
-        if (m_main && m_services.session.state() == app::State::Unlocked)
-            m_main->editing.newEntry();
-    };
-    m_subscriptions.push_back(m_quick->openApplicationRequested.connect([this] { activate(); }));
-    m_subscriptions.push_back(m_quick->opened.connect([this] {
-        m_quickActivity = std::make_unique<ActivityWatcher>(m_quick->window(), [this] { noteActivity(); });
-    }));
-    m_subscriptions.push_back(m_quick->closed.connect([this] {
-        m_quickActivity.reset();
-        // After whatever closed it, which may open the window.
-        cutefish::ui::Application::instance()->loop().post([this, alive = std::weak_ptr<bool>(m_alive)] {
-            if (!alive.expired())
-                quitIfIdle();
-        });
-    }));
-
     m_prompter = std::make_unique<BrowserPrompter>(m_options.iconSource);
     m_browser = std::make_unique<BrowserIntegration>(m_services, *m_prompter, m_options.browser);
     m_prompter->setSuffixList(m_browser->suffixList());
@@ -138,7 +112,6 @@ Shell::Shell(Services& services, ShellOptions options)
 Shell::~Shell()
 {
     *m_alive = false;
-    m_quickActivity.reset();
     // The windows' settings follow the keyring and the browsers: they go
     // first.
     m_main.reset();
@@ -207,7 +180,7 @@ void Shell::closeWindow()
 {
     if (!m_main)
         return;
-    if (!keepsRunning() && !m_quick->isOpen()) {
+    if (!keepsRunning()) {
         quit();
         return;
     }
@@ -219,13 +192,6 @@ void Shell::closeWindow()
         if (*alive)
             m_closing.clear();
     });
-}
-
-void Shell::showQuickAccess(const std::string&)
-{
-    if (m_quitting)
-        return;
-    m_quick->open();
 }
 
 void Shell::startInBackground()
@@ -250,7 +216,7 @@ void Shell::quitIfIdle()
 {
     if (m_backgroundGrace && m_backgroundGrace->isActive())
         return;
-    if (!m_quitting && !m_main && !m_quick->isOpen() && !keepsRunning())
+    if (!m_quitting && !m_main && !keepsRunning())
         quit();
 }
 
@@ -325,13 +291,6 @@ void Shell::copiesMerged(const app::CopiesMerged& result)
         m_main->window.toast().show(text, cutefish::ui::Toast::Long);
 }
 
-void Shell::showEntry(const model::Uuid& uuid)
-{
-    activate();
-    if (m_main)
-        m_main->browser.showEntry(uuid);
-}
-
 void Shell::lock()
 {
     m_services.session.lock();
@@ -342,7 +301,6 @@ void Shell::quit()
     if (m_quitting)
         return;
     m_quitting = true;
-    m_quick->close();
     // Programs waiting for the keyring are answered and the name released
     // before the last save, which may take a while.
     m_keyring->shutdown();

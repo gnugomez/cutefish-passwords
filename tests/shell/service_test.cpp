@@ -31,9 +31,9 @@ TEST(InstanceService, AnInstanceOfItsOwnAnswersUnderItsName)
     EXPECT_EQ(own.name(), name);
 
     int quits = 0;
-    int quick = 0;
+    int opens = 0;
     auto a = own.quitRequested.connect([&quits] { ++quits; });
-    auto b = own.quickAccessRequested.connect([&quick](const std::string&) { ++quick; });
+    auto b = own.activateRequested.connect([&opens](const std::string&) { ++opens; });
 
     // The default instance's name is free: a test run never takes it.
     std::unique_ptr<dbus::Connection> other = dbus::Connection::open(dbus::Connection::Bus::Session, &loop);
@@ -45,8 +45,7 @@ TEST(InstanceService, AnInstanceOfItsOwnAnswersUnderItsName)
     std::thread caller([&] {
         cutefish::base::EventLoop callerLoop;
         std::unique_ptr<dbus::Connection> client = dbus::Connection::open(dbus::Connection::Bus::Session, &callerLoop);
-        answered = app::handOffToRunningInstance(client.get(), app::Request::QuickAccess, {}, {},
-                                                 std::chrono::seconds(5), name);
+        answered = app::handOffToRunningInstance(client.get(), {}, {}, std::chrono::seconds(5), name);
         dbus::Proxy proxy(client.get(), name, app::Service::kPath, app::Service::kInterface);
         proxy.setTimeout(std::chrono::seconds(5));
         answered = answered && !proxy.call("quit").isError();
@@ -55,6 +54,6 @@ TEST(InstanceService, AnInstanceOfItsOwnAnswersUnderItsName)
     loop.run();
     caller.join();
     EXPECT_TRUE(answered);
-    EXPECT_EQ(quick, 1);
+    EXPECT_EQ(opens, 1);
     EXPECT_EQ(quits, 1);
 }
