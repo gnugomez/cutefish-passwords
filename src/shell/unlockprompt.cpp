@@ -12,6 +12,8 @@
 #include "base/event_loop.h"
 #include "base/i18n.h"
 
+#include <utility>
+
 using cutefish::i18n::tr;
 
 namespace passwords::shell {
@@ -23,6 +25,13 @@ UnlockPrompt::UnlockPrompt(Services& services, std::string iconName)
     app::Session& session = m_services.session;
     m_subscriptions.push_back(session.stateChanged.connect([this](app::State state) { stateChanged(state); }));
     m_subscriptions.push_back(session.unlockFailed.connect([this](app::UnlockError error) {
+        const bool kept = std::exchange(m_authorizing, false);
+        if (kept) {
+            const bool hardwareKey = m_services.preferences.hardwareKey(m_services.session.databasePath()).has_value();
+            const bool keyError = app::isHardwareKeyError(error) && error != app::UnlockError::HardwareKeyOther;
+            quickUnlockFailed(unlockErrorText(error, hardwareKey), !keyError);
+            return;
+        }
         if (!m_prompt)
             return;
         const bool hardwareKey = m_services.preferences.hardwareKey(m_services.session.databasePath()).has_value();
@@ -33,6 +42,12 @@ UnlockPrompt::UnlockPrompt(Services& services, std::string iconName)
         } else {
             m_prompt->showError(unlockErrorText(error, hardwareKey));
         }
+    }));
+    m_subscriptions.push_back(session.quickUnlockFinished.connect(
+        [this](app::QuickUnlockResult result) { quickUnlockFinished(result); }));
+    m_subscriptions.push_back(session.keptKeyOutdated.connect([this] {
+        if (std::exchange(m_authorizing, false))
+            quickUnlockFailed(tr("The database’s password or key file was changed. Enter the new one."), true);
     }));
     m_subscriptions.push_back(session.touchChanged.connect([this](bool waiting) {
         if (m_prompt && m_services.session.state() == app::State::Unlocking)
@@ -48,12 +63,24 @@ UnlockPrompt::~UnlockPrompt()
 
 bool UnlockPrompt::show(const UnlockReason& reason)
 {
-    if (m_prompt)
+    if (isOpen())
         return true;
     app::Session& session = m_services.session;
     if (session.state() != app::State::Locked)
         return false;
+    // The window may be asking the system already: its answer serves here.
+    if (session.isAuthorizing() || (session.canQuickUnlock() && session.quickUnlock())) {
+        m_authorizing = true;
+        m_reason = reason;
+        return true;
+    }
+    showPrompt(reason);
+    return true;
+}
 
+void UnlockPrompt::showPrompt(const UnlockReason& reason)
+{
+    const app::Session& session = m_services.session;
     ui::PromptContent content;
     content.site = session.fileName();
     if (reason.asker == UnlockReason::Asker::Browser) {
@@ -80,11 +107,53 @@ bool UnlockPrompt::show(const UnlockReason& reason)
         declined.emit();
     }));
     m_prompt->show();
-    return true;
+}
+
+void UnlockPrompt::quickUnlockFinished(app::QuickUnlockResult result)
+{
+    if (!m_authorizing)
+        return;
+    switch (result) {
+    case app::QuickUnlockResult::Unlocking:
+        break;
+    case app::QuickUnlockResult::Cancelled:
+        m_authorizing = false;
+        closed.emit();
+        declined.emit();
+        break;
+    case app::QuickUnlockResult::Denied:
+        m_authorizing = false;
+        quickUnlockFailed(tr("Your system password wasn’t accepted. Enter the database’s password instead."), true);
+        break;
+    case app::QuickUnlockResult::Unavailable:
+        m_authorizing = false;
+        quickUnlockFailed({}, false);
+        break;
+    }
+}
+
+void UnlockPrompt::quickUnlockFailed(std::string message, bool error)
+{
+    if (m_services.session.state() != app::State::Locked) {
+        closed.emit();
+        return;
+    }
+    showPrompt(m_reason);
+    if (message.empty())
+        return;
+    if (error)
+        m_prompt->showError(std::move(message));
+    else
+        m_prompt->showNotice(std::move(message));
 }
 
 void UnlockPrompt::close()
 {
+    if (std::exchange(m_authorizing, false)) {
+        m_services.session.cancelQuickUnlock();
+        closed.emit();
+        return;
+    }
     if (!m_prompt)
         return;
     // The prompt may be answering from its own event: it goes after.
@@ -99,6 +168,11 @@ void UnlockPrompt::close()
 
 void UnlockPrompt::stateChanged(app::State state)
 {
+    if (m_authorizing && (state == app::State::Unlocked || state == app::State::NoDatabase)) {
+        m_authorizing = false;
+        closed.emit();
+        return;
+    }
     if (!m_prompt)
         return;
     switch (state) {

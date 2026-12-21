@@ -53,6 +53,7 @@ class Preferences
 public:
     static constexpr int kDefaultAutoLockMinutes = 5;
     static constexpr int kDefaultClipboardClearSeconds = 30;
+    static constexpr int kDefaultQuickUnlockMinutes = 24 * 60;
 
     // Reads the file at `path`; a missing one gives the defaults.
     explicit Preferences(std::string path);
@@ -76,6 +77,17 @@ public:
     // 0 never clears.
     int clipboardClearSeconds() const;
     void setClipboardClearSeconds(int seconds);
+
+    // A locked database opens with the system's authentication (the login
+    // password) until a time after the last unlock with its own password;
+    // off until the user turns it on.
+    bool quickUnlock() const;
+    void setQuickUnlock(bool enabled);
+    // That time in minutes, one of quickUnlockChoices(); 0 until the
+    // application quits. Another value reads as the default.
+    int quickUnlockMinutes() const;
+    void setQuickUnlockMinutes(int minutes);
+    static const std::vector<int>& quickUnlockChoices();
 
     // The user interface's own identifier of the sidebar item last
     // selected; empty when none.

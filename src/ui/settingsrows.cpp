@@ -25,6 +25,7 @@
 using namespace cutefish::ui;
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
+using cutefish::i18n::trn;
 
 namespace passwords::ui {
 
@@ -61,6 +62,24 @@ std::string durationText(int seconds)
         return tr("1 hour");
     default:
         return format(tr("{count} seconds"), {{"count", std::to_string(seconds)}});
+    }
+}
+
+std::string quickUnlockLifetimeText(int minutes)
+{
+    switch (minutes) {
+    case 0:
+        return tr("Until I Log Out");
+    case 60:
+        return tr("1 hour");
+    case 4 * 60:
+        return tr("4 hours");
+    case 24 * 60:
+        return tr("1 day");
+    case 7 * 24 * 60:
+        return tr("1 week");
+    default:
+        return format(trn("{count} minute", "{count} minutes", minutes), {{"count", std::to_string(minutes)}});
     }
 }
 

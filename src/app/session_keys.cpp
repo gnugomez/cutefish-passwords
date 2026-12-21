@@ -227,6 +227,7 @@ void Session::credentialsDone(work::KeyResult result)
     }
     m_database->meta.masterKeyChanged = m_environment.clock();
     ++m_editGeneration;
+    forgetQuickUnlock();
     credentialsChanged.emit(true);
     m_saveWanted = true;
     runPending();

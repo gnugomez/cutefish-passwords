@@ -269,6 +269,17 @@ int main(int argc, char** argv)
             saver.save(window.window(), "unlock-hardware-wrong");
             unlock.reset();
             unlock.setHardwareKey(std::nullopt);
+
+            // The system's password offered in the form's place, and while
+            // the system asks.
+            unlock.setQuickUnlock(true);
+            driver->layout();
+            saver.save(window.window(), "unlock-quick");
+            unlock.setAuthorizing(true);
+            driver->layout();
+            saver.save(window.window(), "unlock-quick-asking");
+            unlock.setAuthorizing(false);
+            unlock.setQuickUnlock(false);
         }
         driver->focus("unlock:password");
         driver->typeText(password);
@@ -335,6 +346,41 @@ int main(int argc, char** argv)
                 saver.save(*dialog, state);
             };
             section(ui::SettingsSection::General, "settings");
+            // The Locking card, scrolled to, with the system's password off,
+            // on, and not available.
+            {
+                const ui::PreferencesData shown = settingsWindow.data();
+                const auto locking = [&](const ui::PreferencesData& data, const std::string& state) {
+                    settingsWindow.setData(data);
+                    settingsWindow.setSection(ui::SettingsSection::General);
+                    std::unique_ptr<TestDriver> page = driverFor(*dialog);
+                    const double end = page->frame("page:general").bottom() - 24;
+                    const double bottom = page->frame("preferences:quickUnlockAfterRow").bottom();
+                    if (bottom > end) {
+                        cutefish::ui::ScrollEvent event;
+                        event.deltaY = bottom - end;
+                        event.precise = true;
+                        page->scroll("page:general", event);
+                        event.deltaY = 0;
+                        event.stop = true;
+                        page->scroll("page:general", event);
+                    }
+                    page->layout();
+                    saver.save(*dialog, state);
+                };
+                ui::PreferencesData data = shown;
+                data.quickUnlock = false;
+                data.quickUnlockProblem = ui::QuickUnlockProblem::None;
+                locking(data, "settings-quick-unlock-off");
+                data.quickUnlock = true;
+                data.quickUnlockMinutes = 240;
+                locking(data, "settings-quick-unlock");
+                data.quickUnlockProblem = ui::QuickUnlockProblem::NoAuthorization;
+                locking(data, "settings-quick-unlock-unavailable");
+                data.quickUnlockProblem = ui::QuickUnlockProblem::NoKeyring;
+                locking(data, "settings-quick-unlock-no-keyring");
+                settingsWindow.setData(shown);
+            }
             section(ui::SettingsSection::Files, "settings-files-default");
             // The Files section with direct writes and the backups in a
             // folder beside the database.

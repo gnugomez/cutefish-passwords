@@ -516,6 +516,89 @@ TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnTheNextGestureAfterAWhil
     EXPECT_EQ(session->state(), app::State::Locked);
 }
 
+// With a kept key the system asks in the prompt's place; its cancel is a
+// dismissed prompt, its denial or absence brings the prompt.
+TEST_F(BrowserBridgeTest, WithAKeptKeyTheSystemAsksInThePromptsPlace)
+{
+    preferences->setQuickUnlock(true);
+    associate();
+    lockFromElsewhere();
+    ASSERT_TRUE(keptKeys->holdsSecret());
+    std::optional<Value> reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_TRUE(TestDriver::waitFor([this] {
+        peer->pump();
+        return authorizer->isAsking();
+    }));
+    EXPECT_TRUE(shell->unlockPrompt().isOpen());
+    EXPECT_EQ(shell->unlockPrompt().prompt(), nullptr);
+    ASSERT_TRUE(authorizer->answer(app::Authorization::Authorized));
+    ASSERT_TRUE(waitForState(app::State::Unlocked));
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
+}
+
+TEST_F(BrowserBridgeTest, CancellingTheSystemsQuestionIsADismissedPrompt)
+{
+    preferences->setQuickUnlock(true);
+    associate();
+    lockFromElsewhere();
+    std::optional<Value> reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_TRUE(TestDriver::waitFor([this] {
+        peer->pump();
+        return authorizer->isAsking();
+    }));
+    ASSERT_TRUE(authorizer->answer(app::Authorization::Cancelled));
+    EXPECT_TRUE(TestDriver::waitFor([this] { return !shell->unlockPrompt().isOpen(); }));
+    EXPECT_TRUE(keptKeys->holdsSecret());
+
+    // Pressed again at once: nothing asks, no loop.
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    EXPECT_FALSE(TestDriver::waitFor(
+        [this] {
+            peer->pump();
+            return authorizer->asked > 1 || shell->unlockPrompt().isOpen();
+        },
+        std::chrono::milliseconds(100)));
+    const browser::ClientPolicy policy;
+    EXPECT_EQ(uiTimers.fire(policy.quietAfterDismiss), 1u);
+    EXPECT_EQ(uiTimers.fire(policy.connectionQuietAfterDismiss), 1u);
+
+    // After a while, a denial: the prompt, and the key forgotten.
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_TRUE(TestDriver::waitFor([this] {
+        peer->pump();
+        return authorizer->isAsking();
+    }));
+    EXPECT_EQ(authorizer->asked, 2);
+    ASSERT_TRUE(authorizer->answer(app::Authorization::Denied));
+    ASSERT_NE(waitForUnlock(), nullptr);
+    EXPECT_FALSE(prompt->text("prompt:error").empty());
+    EXPECT_FALSE(keptKeys->holdsSecret());
+}
+
+TEST_F(BrowserBridgeTest, WhenTheSystemCannotAskThePromptComes)
+{
+    preferences->setQuickUnlock(true);
+    associate();
+    lockFromElsewhere();
+    std::optional<Value> reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    ASSERT_TRUE(TestDriver::waitFor([this] {
+        peer->pump();
+        return authorizer->isAsking();
+    }));
+    ASSERT_TRUE(authorizer->answer(app::Authorization::Unavailable));
+    ASSERT_NE(waitForUnlock(), nullptr);
+    EXPECT_TRUE(keptKeys->holdsSecret());
+    prompt->focus("prompt:password");
+    prompt->typeText(kPassword);
+    prompt->typeKey(key::Return);
+    ASSERT_TRUE(waitForState(app::State::Unlocked));
+}
+
 // Several tabs, and another browser, asking at once: one prompt, and every
 // request answered at once.
 TEST_F(BrowserBridgeTest, SeveralRequestsAtOnceShowOnePrompt)

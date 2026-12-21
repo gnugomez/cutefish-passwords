@@ -12,6 +12,8 @@ static constexpr const char* kDatabasePath = "Database/path";
 static constexpr const char* kAutoLockMinutes = "Security/autoLockMinutes";
 static constexpr const char* kLockOnScreenLock = "Security/lockOnScreenLock";
 static constexpr const char* kClipboardClearSeconds = "Security/clipboardClearSeconds";
+static constexpr const char* kQuickUnlock = "Security/quickUnlock";
+static constexpr const char* kQuickUnlockMinutes = "Security/quickUnlockMinutes";
 static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
@@ -149,6 +151,36 @@ int Preferences::clipboardClearSeconds() const
 void Preferences::setClipboardClearSeconds(int seconds)
 {
     storeInt(kClipboardClearSeconds, std::max(0, seconds));
+}
+
+bool Preferences::quickUnlock() const
+{
+    return m_settings.boolValue(kQuickUnlock, false);
+}
+
+void Preferences::setQuickUnlock(bool enabled)
+{
+    storeBool(kQuickUnlock, enabled);
+}
+
+const std::vector<int>& Preferences::quickUnlockChoices()
+{
+    static const std::vector<int> choices = {60, 4 * 60, 24 * 60, 7 * 24 * 60, 0};
+    return choices;
+}
+
+int Preferences::quickUnlockMinutes() const
+{
+    const int64_t minutes = m_settings.intValue(kQuickUnlockMinutes, kDefaultQuickUnlockMinutes);
+    const std::vector<int>& choices = quickUnlockChoices();
+    return std::ranges::find(choices, minutes) != choices.end() ? int(minutes) : kDefaultQuickUnlockMinutes;
+}
+
+void Preferences::setQuickUnlockMinutes(int minutes)
+{
+    const std::vector<int>& choices = quickUnlockChoices();
+    storeInt(kQuickUnlockMinutes, std::ranges::find(choices, minutes) != choices.end() ? minutes
+                                                                                      : kDefaultQuickUnlockMinutes);
 }
 
 std::string Preferences::settingsSection() const

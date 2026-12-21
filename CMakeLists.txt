@@ -71,6 +71,10 @@ cutefish_add_translations(${PROJECT_NAME} SOURCES src DESKTOP_FILES cutefish-pas
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-passwords.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES cutefish-passwords.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
+# Unlocking with the login password asks the system's authorization
+# service for this action, which the user's own password satisfies.
+install(FILES org.cutefish.passwords.unlock.policy DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
+
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

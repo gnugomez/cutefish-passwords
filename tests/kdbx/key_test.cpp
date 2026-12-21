@@ -361,3 +361,44 @@ TEST(KdfParametersTest, NewSeedKeepsTheRest)
     EXPECT_EQ(renewed.iterations, 3u);
     EXPECT_EQ(&hardwareChallenge(renewed), &renewed.seed);
 }
+
+TEST(CompositeKeyTest, ThePartsComeBackWithoutTheResponse)
+{
+    CompositeKey key;
+    key.setPassword("pw");
+    ASSERT_TRUE(key.setKeyFile(std::string(32, 'r')));
+    CompositeKey withResponse = key;
+    withResponse.setChallengeResponse(std::string(20, 'c'));
+    const std::string parts = withResponse.parts();
+    EXPECT_EQ(parts.find("pw"), std::string::npos);
+
+    CompositeKey back;
+    ASSERT_TRUE(back.setParts(parts));
+    EXPECT_FALSE(back.hasChallengeResponse());
+    EXPECT_EQ(back.hash(), key.hash());
+    EXPECT_TRUE(back.matchesPassword("pw"));
+
+    CompositeKey passwordOnly;
+    passwordOnly.setPassword("pw");
+    ASSERT_TRUE(back.setParts(passwordOnly.parts()));
+    EXPECT_TRUE(back.hasPassword());
+    EXPECT_FALSE(back.hasKeyFile());
+    EXPECT_EQ(back.hash(), passwordOnly.hash());
+
+    CompositeKey none;
+    ASSERT_TRUE(back.setParts(none.parts()));
+    EXPECT_TRUE(back.isEmpty());
+}
+
+TEST(CompositeKeyTest, PartsOfAnotherShapeAreRefused)
+{
+    CompositeKey key;
+    key.setPassword("pw");
+    const std::string parts = key.parts();
+    EXPECT_FALSE(key.setParts(parts.substr(1)));
+    EXPECT_FALSE(key.setParts(parts + "x"));
+    std::string flags = parts;
+    flags[0] = char(4);
+    EXPECT_FALSE(key.setParts(flags));
+    EXPECT_TRUE(key.matchesPassword("pw"));
+}

@@ -15,19 +15,22 @@ passwords_add_test(passwords-app-tests logic
         commands_test.cpp
         copies_test.cpp
         hardening_test.cpp
+        kept_key_test.cpp
         preferences_test.cpp
         session_compat_test.cpp
         session_files_test.cpp
         session_hardware_test.cpp
         session_import_test.cpp
         session_keys_test.cpp
+        session_quick_test.cpp
         session_save_test.cpp
         session_test.cpp
         sync_test.cpp
         wipe_test.cpp
     LIBRARIES passwords-app-test-support PkgConfig::Botan)
 
-# The single instance's name and the session's lock signals, on the bus.
+# The single instance's name, the session's lock signals and the system's
+# authorization, on the bus.
 passwords_add_test(passwords-app-bus-tests logic BUS
-    SOURCES service_test.cpp system_events_test.cpp
+    SOURCES bus_authorizer_test.cpp service_test.cpp system_events_test.cpp
     LIBRARIES passwords-app-test-support)

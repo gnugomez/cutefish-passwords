@@ -69,6 +69,27 @@ TEST(ShellLogic, PreferencesRoundTripThroughTheDialogsData)
     EXPECT_EQ(changes, 3);
 }
 
+TEST(ShellLogic, UnlockingWithTheSystemPasswordThroughTheDialogsData)
+{
+    app::test::ScratchDir scratch;
+    app::Preferences preferences(scratch.file("passwords.conf"));
+    ui::PreferencesData data = preferencesData(preferences);
+    EXPECT_FALSE(data.quickUnlock);
+    EXPECT_EQ(data.quickUnlockMinutes, 24 * 60);
+    data.quickUnlock = true;
+    data.quickUnlockMinutes = 0;
+    applyPreferencesData(data, preferences);
+    EXPECT_TRUE(preferences.quickUnlock());
+    EXPECT_EQ(preferences.quickUnlockMinutes(), 0);
+
+    // Unavailable, the switch shows off, and that is not a choice made.
+    data = preferencesData(preferences);
+    data.quickUnlockProblem = ui::QuickUnlockProblem::NoAuthorization;
+    data.quickUnlock = false;
+    applyPreferencesData(data, preferences);
+    EXPECT_TRUE(preferences.quickUnlock());
+}
+
 TEST(ShellLogic, PrivateFilesAreTheUsersAlone)
 {
     app::test::ScratchDir scratch;

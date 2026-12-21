@@ -45,6 +45,9 @@ ShellTest::ShellTest()
     environment.backupDirectory = scratch.file("backups");
     environment.hardwareKeys = hardwareKeys;
     environment.deviceWatches = deviceWatches.factory();
+    environment.keptKeys = keptKeys;
+    environment.authorizer = authorizer;
+    environment.elapsed = elapsed.clock();
     session = std::make_unique<app::Session>(std::move(environment));
     services = std::make_unique<Services>(
         Services{*session, *preferences, *guard, files, urls, [this] { return now; }, uiTimers.factory()});
@@ -161,6 +164,22 @@ std::unique_ptr<TestDriver> ShellTest::openSettings(ui::SettingsSection section)
     result->setActive(true);
     result->layout();
     return result;
+}
+
+void ShellTest::scrollTo(TestDriver& settings, const std::string& page, const std::string& name)
+{
+    const double end = settings.frame(page).bottom() - 24;
+    const double bottom = settings.frame(name).bottom();
+    if (bottom <= end)
+        return;
+    cutefish::ui::ScrollEvent event;
+    event.deltaY = bottom - end;
+    event.precise = true;
+    settings.scroll(page, event);
+    event.deltaY = 0;
+    event.stop = true;
+    settings.scroll(page, event);
+    settings.layout();
 }
 
 std::unique_ptr<TestDriver> ShellTest::openDatabaseSettings(ui::SettingsSection section)

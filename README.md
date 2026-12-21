@@ -20,6 +20,9 @@ on any device, and a sync folder of your choice carries it between them.
   merging.
 - Locks after a time of inactivity, when the screen locks and before
   sleep. Copied passwords leave the clipboard after 30 seconds by default.
+- Optional: after the first unlock, a locked database opens again with
+  your system password, for a time you choose (an hour to a week, or until
+  you quit). A hardware key is still asked for.
 - Optional: syncing with a copy that only a command reaches, such as
   a cloud drive's client: a download and an upload command with
   `{file}`, set in Database Settings, Sync. A sync downloads the other
@@ -54,7 +57,8 @@ sudo cmake --install build
 
 This installs `cutefish-passwords`, the browser host
 `<libexecdir>/cutefish-passwords-browser-host`, the desktop file, the
-D-Bus activation file for `org.cutefish.Passwords` and the translations.
+D-Bus activation file for `org.cutefish.Passwords`, the polkit action
+`org.cutefish.passwords.unlock` and the translations.
 
 ## Tests
 
@@ -145,6 +149,17 @@ save succeeds; otherwise the database still opens as before. Keep a copy
 of a key file apart from the database: without it the database can't be
 opened.
 
+Unlock with System Password (Settings > General > Locking, off by
+default) keeps the database's key while it is locked, so that Unlock asks
+for the password you log in with instead. The first unlock after starting
+is always with the database's password; the kept key is forgotten after
+the time set in Ask for the Database Password Again After, when the
+switch goes off, when the password or key file changes, when another
+database is opened, when the system password is refused, and on quit. It
+needs the kernel's keyring and the system's authentication service
+(polkit) with its agent running; without them the switch says why it is
+unavailable.
+
 ### Hardware keys
 
 Keys with HMAC-SHA1 challenge-response in slot 1 or 2 are reached
@@ -185,6 +200,11 @@ application does not show are kept.
   database is unlocked, and any program running as you can read the
   memory of an unlocked instance. Passwords protects the file at rest
   and from other users, not from malware running in your session.
+- With Unlock with System Password on, locking is weaker: the key stays
+  in the process, encrypted under a key kept in the kernel's keyring for
+  this process only, and anyone who knows your system password can open
+  the locked database in your session. A program that can debug yours
+  (same user) can still read it, as it could read an unlocked database.
 - Backups are encrypted with the key in use when they were written: after
   changing the password, old backups still open with the old one.
 

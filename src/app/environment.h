@@ -21,6 +21,13 @@ using Clock = std::function<model::Time()>;
 // The system's real-time clock.
 Clock systemClock();
 
+// Time passed since some fixed point, which keeps counting while the
+// machine sleeps and never goes back when the date is set.
+using ElapsedClock = std::function<std::chrono::milliseconds()>;
+
+// The time since boot (CLOCK_BOOTTIME).
+ElapsedClock bootClock();
+
 // A single-shot timer on the event loop.
 class Timer
 {

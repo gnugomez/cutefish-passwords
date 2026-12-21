@@ -92,6 +92,10 @@ std::unique_ptr<Session> SessionTest::makeSession()
     environment.hardwareKeys = hardwareKeys;
     environment.deviceWatches = deviceWatches.factory();
     environment.folderWatches = folderWatches.factory();
+    environment.keptKeys = keptKeys;
+    environment.authorizer = authorizer;
+    if (elapsed)
+        environment.elapsed = elapsed;
     auto created = std::make_unique<Session>(std::move(environment));
     m_subscriptions.clear();
     m_subscriptions.push_back(created->stateChanged.connect([this](State state) { states.push_back(state); }));

@@ -3,17 +3,20 @@
 
 # The running session over the toolkit's base library only.
 add_library(passwords-app STATIC
+    bus_authorizer.cpp
     clipboard_guard.cpp
     command_runner.cpp
     commands.cpp
     copies.cpp
     environment.cpp
+    kernel_keyring.cpp
     preferences.cpp
     service.cpp
     session.cpp
     session_hardware.cpp
     session_import.cpp
     session_keys.cpp
+    session_quick.cpp
     session_sync.cpp
     session_work.cpp
     sync.cpp

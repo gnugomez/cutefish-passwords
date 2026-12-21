@@ -172,6 +172,16 @@ struct SyncData
     bool canUpload = false;
 };
 
+// Why a locked database cannot be unlocked with the system's
+// authentication.
+enum class QuickUnlockProblem {
+    None,
+    // The kernel has no keyring for this process to keep the key in.
+    NoKeyring,
+    // The system's authorization service is not there.
+    NoAuthorization,
+};
+
 // What the Settings window shows and changes.
 struct PreferencesData
 {
@@ -187,6 +197,12 @@ struct PreferencesData
     bool lockWithScreen = true;
     // After a secret was copied; 0 for never.
     int clearClipboardSeconds = 30;
+    // A locked database opens with the system's authentication until this
+    // many minutes after the last unlock with its password; 0: until the
+    // application quits.
+    bool quickUnlock = false;
+    int quickUnlockMinutes = 24 * 60;
+    QuickUnlockProblem quickUnlockProblem = QuickUnlockProblem::None;
 
     // The open database's hardware key: offered only when keys can be used
     // and the database is unlocked. Its name as shown; empty for none.
@@ -257,6 +273,9 @@ const std::vector<int>& clearClipboardChoices();
 const std::vector<int>& backupCountChoices();
 // How long a sync command may run, in seconds.
 const std::vector<int>& syncTimeoutChoices();
+// How long the system's authentication unlocks, in minutes, 0 for until
+// the application quits.
+const std::vector<int>& quickUnlockChoices();
 // The choice nearest the value; never only for 0, or a value below zero.
 size_t choiceIndex(const std::vector<int>& choices, int seconds);
 

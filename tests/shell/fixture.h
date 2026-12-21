@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "quick_unlock_fakes.h"
 #include "sample.h"
 #include "support.h"
 
@@ -107,6 +108,8 @@ protected:
     std::unique_ptr<cutefish::ui::TestDriver> openSettings(ui::SettingsSection section);
     // Null while the database is locked: the window is not offered then.
     std::unique_ptr<cutefish::ui::TestDriver> openDatabaseSettings(ui::SettingsSection section);
+    // Scrolls the settings page named until the view named shows whole.
+    static void scrollTo(cutefish::ui::TestDriver& settings, const std::string& page, const std::string& name);
     // Answers the open alert by its button's text.
     void answerAlert(const std::string& button);
     // The row titles the list shows.
@@ -138,6 +141,11 @@ protected:
     // Nothing plugged in until a test plugs a key.
     std::shared_ptr<hardware::SoftwareKeys> hardwareKeys = std::make_shared<hardware::SoftwareKeys>();
     FakeDirectoryWatches deviceWatches;
+    // Unlocking with the system's password: a store and an authorization
+    // service that are there, until a test says otherwise.
+    std::shared_ptr<app::test::FakeKeptKeyStore> keptKeys = std::make_shared<app::test::FakeKeptKeyStore>();
+    std::shared_ptr<app::test::FakeAuthorizer> authorizer = std::make_shared<app::test::FakeAuthorizer>();
+    app::test::FakeElapsed elapsed;
     app::SystemEvents systemEvents;
     model::Time now = 1'800'000'000;
     FakeClipboard clipboard;

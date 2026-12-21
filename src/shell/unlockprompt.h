@@ -43,6 +43,11 @@ struct UnlockReason
 // session. The key file and hardware key remembered for the database are
 // used with the password, as the unlock view does; while the key waits for
 // a touch, or for being plugged in, the prompt says so.
+//
+// While a key is kept for the system's authentication, the system is asked
+// instead and no prompt of ours shows: dismissing the system's dialog
+// counts as declining, and a denial, or a system that cannot ask, brings
+// the password prompt.
 class UnlockPrompt
 {
 public:
@@ -52,12 +57,14 @@ public:
     UnlockPrompt(const UnlockPrompt&) = delete;
     UnlockPrompt& operator=(const UnlockPrompt&) = delete;
 
-    // Shows the prompt while the database is locked, or keeps the one
-    // showing, whose text stays that of the first asker; false when there
-    // is none.
+    // Shows the prompt while the database is locked, or asks the system,
+    // or keeps the one showing, whose text stays that of the first asker;
+    // false when there is none.
     bool show(const UnlockReason& reason = {});
     void close();
-    bool isOpen() const { return m_prompt != nullptr; }
+    // The prompt shows, or the system is asked.
+    bool isOpen() const { return m_prompt != nullptr || m_authorizing; }
+    bool isAuthorizing() const { return m_authorizing; }
     ui::PromptDialog* prompt() const { return m_prompt.get(); }
 
     // The user dismissed the prompt.
@@ -67,11 +74,18 @@ public:
     cutefish::base::Signal<> closed;
 
 private:
+    void showPrompt(const UnlockReason& reason);
     void stateChanged(app::State state);
+    void quickUnlockFinished(app::QuickUnlockResult result);
+    // What the system's authentication left to say in the prompt.
+    void quickUnlockFailed(std::string message, bool error);
 
     Services& m_services;
     std::string m_iconName;
     std::unique_ptr<ui::PromptDialog> m_prompt;
+    // The system is asked, or the kept key unlocks, for this prompt.
+    bool m_authorizing = false;
+    UnlockReason m_reason;
     std::vector<cutefish::base::Subscription> m_promptSubscriptions;
     std::vector<cutefish::base::Subscription> m_subscriptions;
 };

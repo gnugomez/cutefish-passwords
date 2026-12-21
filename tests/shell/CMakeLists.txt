@@ -24,6 +24,7 @@ passwords_add_test(passwords-shell-scenario-tests scenario
         hardware_test.cpp
         import_test.cpp
         lifecycle_test.cpp
+        quick_unlock_test.cpp
         sync_test.cpp
     LIBRARIES passwords-shell passwords-shell-sample)
 
@@ -35,7 +36,7 @@ passwords_add_test(passwords-shell-service-tests logic BUS
 # The keyring over the whole application.
 find_program(SHELL_TEST_SECRET_CLIENT_EXECUTABLE secret-tool)
 passwords_add_test(passwords-shell-keyring-tests scenario BUS
-    SOURCES fixture.cpp keyring_test.cpp
+    SOURCES fixture.cpp keyring_quick_unlock_test.cpp keyring_test.cpp
     LIBRARIES passwords-shell passwords-shell-sample passwords-secrets-test-support
     PROPERTIES TIMEOUT 120)
 if(SHELL_TEST_SECRET_CLIENT_EXECUTABLE)

@@ -149,6 +149,10 @@ void Shell::applyPreferences()
     app::Session& session = m_services.session;
     session.setAutoLockMinutes(preferences.autoLockMinutes());
     session.setLockOnSystemEvents(preferences.lockOnScreenLock());
+    app::QuickUnlockLifetime quickUnlockLifetime;
+    if (const int minutes = preferences.quickUnlockMinutes(); minutes > 0)
+        quickUnlockLifetime = std::chrono::minutes(minutes);
+    session.setQuickUnlock(preferences.quickUnlock(), quickUnlockLifetime);
     m_services.clipboard.setClearAfterSeconds(preferences.clipboardClearSeconds());
     app::FileOptions files;
     files.writeInPlace = preferences.writeInPlace();
@@ -189,6 +193,7 @@ void Shell::activate(const std::string& activationToken)
         window.window().onCloseRequested = [this] { closeWindow(); };
         window.window().show();
         offerCopies();
+        m_main->controller.windowOpened();
     }
     m_main->window.window().activate(activationToken);
 }

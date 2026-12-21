@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include "app/authorization.h"
 #include "app/environment.h"
+#include "app/kept_key.h"
 #include "app/session_work.h"
 #include "hardware/keys.h"
 #include "kdbx/kdbx.h"
@@ -59,6 +61,30 @@ struct SessionEnvironment
     // How long after a device appears it is asked: the system gives the
     // user access to its node a moment after the node is made.
     std::chrono::milliseconds deviceSettleDelay{1000};
+    // How long a key kept for quickUnlock() has lasted.
+    ElapsedClock elapsed = bootClock();
+    // Where a lock keeps the key for quickUnlock(); null: it never does.
+    std::shared_ptr<KeptKeyStore> keptKeys;
+    // Asks the system to let the user unlock; null: no quickUnlock().
+    std::shared_ptr<SystemAuthorizer> authorizer;
+};
+
+// How long after the last unlock with the password a lock keeps the key for
+// quickUnlock(); nullopt: until the application quits.
+using QuickUnlockLifetime = std::optional<std::chrono::minutes>;
+
+// How a quickUnlock() went.
+enum class QuickUnlockResult {
+    // Authorized: the kept key unlocks as unlock() does, the hardware key
+    // asked if the database has one.
+    Unlocking,
+    // The user did not authenticate. The kept key is forgotten.
+    Denied,
+    // The user dismissed the system's dialog. The key stays kept.
+    Cancelled,
+    // The system could not ask. The key stays kept, unless it expired or
+    // could not be read meanwhile.
+    Unavailable,
 };
 
 enum class State {
@@ -387,6 +413,27 @@ public:
     // could not write anywhere, tries its conflict copy again.
     void retrySave();
 
+    // Unlocking with the system's authentication -----------------------------
+
+    // What quickUnlock() needs: a store for the key, and the system's
+    // authorization.
+    bool keptKeysAvailable() const;
+    bool systemAuthorizationAvailable() const;
+    // On, each lock keeps the password's and key file's part of the composite
+    // key (never the password, never a hardware key's answer) in the store,
+    // until `lifetime` after the last unlock with the password. Off, or a
+    // shorter lifetime that has passed, forgets it.
+    void setQuickUnlock(bool enabled, QuickUnlockLifetime lifetime);
+    // Locked, with a key kept that has not expired.
+    bool canQuickUnlock() const;
+    // Asks the system to authorize the unlock; quickUnlockFinished tells the
+    // answer. False, with nothing asked, when canQuickUnlock() is not true,
+    // while asking already, or when the system cannot be asked.
+    bool quickUnlock();
+    bool isAuthorizing() const;
+    // Withdraws the question; nothing is told and the key stays kept.
+    void cancelQuickUnlock();
+
     cutefish::base::Signal<State> stateChanged;
     cutefish::base::Signal<UnlockError> unlockFailed;
     cutefish::base::Signal<const CreateFailure&> createFailed;
@@ -414,6 +461,12 @@ public:
     cutefish::base::Signal<KeyWait> keyWaitChanged;
     // A device was plugged in or pulled out, settled.
     cutefish::base::Signal<> hardwareKeysChanged;
+    // The kept key was forgotten, or whether it can be kept changed.
+    cutefish::base::Signal<> quickUnlockChanged;
+    cutefish::base::Signal<QuickUnlockResult> quickUnlockFinished;
+    // The kept key unlocked nothing: the file has another password or key
+    // file now. It is forgotten; told in place of unlockFailed.
+    cutefish::base::Signal<> keptKeyOutdated;
 
 private:
     enum class Job {
@@ -486,6 +539,17 @@ private:
     void devicesChanged();
     void restartIdleTimer();
     void watchFile();
+
+    // At a lock, while the database's key is still there.
+    void keepForQuickUnlock();
+    // After an unlock: with the password, from now on a lock may keep it.
+    void quickUnlockUnlocked();
+    // The store's secret and the right to keep one, until the next unlock
+    // with the password.
+    void forgetQuickUnlock();
+    bool quickUnlockExpired() const;
+    void restartQuickUnlockTimer();
+    void authorized(Authorization answer);
 
     SessionEnvironment m_environment;
     State m_state = State::NoDatabase;
@@ -570,6 +634,15 @@ private:
     uint64_t m_accessGeneration = 0;
     bool m_waitingForTouch = false;
     KeyWait m_keyWait = KeyWait::None;
+    bool m_quickUnlockEnabled = false;
+    QuickUnlockLifetime m_quickUnlockLifetime = std::chrono::hours(24);
+    // On the elapsed clock; nullopt: no lock may keep the key.
+    std::optional<std::chrono::milliseconds> m_passwordUnlockedAt;
+    // The hardware key of the database whose key is kept.
+    std::optional<hardware::KeySlot> m_keptHardwareKey;
+    // The unlock running uses the kept key.
+    bool m_quickUnlocking = false;
+    std::unique_ptr<Timer> m_quickUnlockTimer;
     std::shared_ptr<char> m_alive = std::make_shared<char>();
     cutefish::base::Subscription m_screenLocked;
     cutefish::base::Subscription m_aboutToSleep;

@@ -91,6 +91,7 @@ TEST_F(ShellTest, SettingsAreAppliedAtOnce)
     ASSERT_TRUE(dialog->click("settings:section:general"));
     dialog->layout();
     EXPECT_EQ(preferences->settingsSection(), "general");
+    scrollTo(*dialog, "page:general", "preferences:change");
     dialog->click("preferences:change");
     EXPECT_EQ(preferences->databasePath(), other);
     EXPECT_EQ(session->databasePath(), other);
