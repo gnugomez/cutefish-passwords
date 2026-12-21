@@ -129,3 +129,45 @@ TEST(PreferencesTest, EachSettingsWindowRemembersItsSection)
     EXPECT_EQ(preferences.settingsSection(), "files");
     EXPECT_EQ(preferences.databaseSettingsSection(), "database-security");
 }
+
+TEST(PreferencesTest, SyncIsKeptPerDatabase)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("passwords.conf");
+    const std::string first = "/home/me/Passwords.kdbx";
+    const std::string second = "/home/me/Other/Work.kdbx";
+    SyncSettings settings;
+    settings.downloadCommand = "transfer-tool copy 'remote:My Files/Passwords.kdbx' {file}";
+    settings.uploadCommand = "transfer-tool copy {file} \"remote:My Files/\\\"quoted\\\"\" --flag=a\\b";
+    settings.automatic = true;
+    settings.timeoutSeconds = 90;
+    int changes = 0;
+    {
+        Preferences preferences(file);
+        auto subscription = preferences.changed.connect([&changes] { ++changes; });
+        EXPECT_EQ(preferences.syncSettings(first), SyncSettings());
+        EXPECT_FALSE(preferences.lastSync(first));
+        preferences.setSyncSettings(first, settings);
+        // The same again changes nothing.
+        preferences.setSyncSettings(first, settings);
+        preferences.setLastSync(first, SyncRecord{1'800'000'000, "ab12"});
+    }
+    EXPECT_EQ(changes, 2);
+
+    Preferences preferences(file);
+    EXPECT_EQ(preferences.syncSettings(first), settings);
+    EXPECT_EQ(preferences.lastSync(first), (SyncRecord{1'800'000'000, "ab12"}));
+    EXPECT_EQ(preferences.syncSettings(second), SyncSettings());
+    EXPECT_FALSE(preferences.lastSync(second));
+
+    // The timeout stays within reason; empty commands and the defaults are
+    // not kept.
+    settings.timeoutSeconds = 0;
+    preferences.setSyncSettings(second, settings);
+    EXPECT_EQ(Preferences(file).syncSettings(second).timeoutSeconds, 1);
+    preferences.setSyncSettings(first, SyncSettings());
+    preferences.setLastSync(first, std::nullopt);
+    EXPECT_EQ(Preferences(file).syncSettings(first), SyncSettings());
+    EXPECT_FALSE(Preferences(file).lastSync(first));
+    EXPECT_EQ(contents(file).find("SyncDownload/2f686f6d652f6d652f50617373776f7264732e6b646278"), std::string::npos);
+}

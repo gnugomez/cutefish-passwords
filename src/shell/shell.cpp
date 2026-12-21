@@ -12,11 +12,13 @@
 #include "shell/keyringprompter.h"
 #include "shell/services.h"
 #include "shell/settingscontroller.h"
+#include "shell/texts.h"
 #include "shell/windowcontroller.h"
 
 #include "app/clipboard_guard.h"
 #include "app/copies.h"
 #include "app/preferences.h"
+#include "app/sync.h"
 #include "browser/server.h"
 #include "ui/passwordswindow.h"
 
@@ -40,12 +42,12 @@ using cutefish::i18n::trn;
 struct Shell::MainWindow
 {
     MainWindow(Services& services, const ShellOptions& options, BrowserIntegration& integration, Keyring& keyring,
-               std::function<void()> onActivity)
+               app::Syncer* sync, std::function<void()> onActivity)
         : window(ui::PasswordsWindow::Options{.restoresSize = options.restoresSize})
         , controller(window, services)
         , browser(window, services)
         , editing(window, services, browser)
-        , settings(window, services, SettingsSources{&integration, options.backupDirectory, &keyring})
+        , settings(window, services, SettingsSources{&integration, options.backupDirectory, &keyring, sync})
         , importer(window, services, options.trashDirectory)
         , activity(&window.window(), std::move(onActivity))
     {
@@ -93,6 +95,20 @@ Shell::Shell(Services& services, ShellOptions options)
     m_subscriptions.push_back(
         m_copies->finished.connect([this](const app::CopiesMerged& result) { copiesMerged(result); }));
 
+    // Made before anything that saves, so that it sees each save; its
+    // timers are made here, and only here.
+    if (m_options.sync.runner && m_options.sync.pool) {
+        app::SyncEnvironment sync;
+        sync.pool = m_options.sync.pool;
+        sync.runner = m_options.sync.runner;
+        sync.clock = m_services.clock;
+        sync.timers = m_services.timers;
+        sync.directory = m_options.sync.directory;
+        m_syncer = std::make_unique<app::Syncer>(m_services.session, m_services.preferences, std::move(sync));
+        m_subscriptions.push_back(
+            m_syncer->finished.connect([this](const app::SyncResult& result) { syncFinished(result); }));
+    }
+
     m_subscriptions.push_back(m_services.preferences.changed.connect([this] {
         applyPreferences();
         quitIfIdle();
@@ -124,6 +140,7 @@ Shell::~Shell()
     m_browser.reset();
     m_prompter.reset();
     m_copies.reset();
+    m_syncer.reset();
 }
 
 void Shell::applyPreferences()
@@ -163,7 +180,7 @@ void Shell::activate(const std::string& activationToken)
     if (m_quitting)
         return;
     if (!m_main) {
-        m_main = std::make_unique<MainWindow>(m_services, m_options, *m_browser, *m_keyring,
+        m_main = std::make_unique<MainWindow>(m_services, m_options, *m_browser, *m_keyring, m_syncer.get(),
                                               [this] { noteActivity(); });
         ui::PasswordsWindow& window = m_main->window;
         if (!m_options.iconSource.empty())
@@ -291,6 +308,28 @@ void Shell::copiesMerged(const app::CopiesMerged& result)
         m_main->window.toast().show(text, cutefish::ui::Toast::Long);
 }
 
+void Shell::syncFinished(const app::SyncResult& result)
+{
+    if (!m_main || (!result.manual && !(result.error && result.firstFailure)))
+        return;
+    cutefish::ui::Toast& toast = m_main->window.toast();
+    if (!result.error) {
+        toast.show(result.uploadOnly ? tr("Uploaded the database.")
+                   : result.merged   ? tr("Synced. Changes from the other copy were merged in.")
+                                     : tr("Synced."));
+        return;
+    }
+    // Cancelled: the database locked, which says enough.
+    if (result.error->kind == app::SyncError::Kind::Command
+        && result.error->command.kind == app::CommandOutcome::Kind::Cancelled)
+        return;
+    toast.show(format(tr("Sync failed: {reason}"), {{"reason", syncErrorText(*result.error)}}),
+               cutefish::ui::Toast::Long, tr("Details"), [this] {
+                   if (m_main)
+                       m_main->settings.showSyncSettings();
+               });
+}
+
 void Shell::lock()
 {
     m_services.session.lock();
@@ -307,6 +346,8 @@ void Shell::quit()
     m_unlock->close();
     m_browser->shutdown();
     m_services.clipboard.clearSecret();
+    if (m_syncer)
+        m_syncer->stop();
     m_services.session.shutdown([this] {
         if (m_options.exit)
             m_options.exit();

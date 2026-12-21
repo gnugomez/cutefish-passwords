@@ -18,6 +18,7 @@ add_library(passwords-shell STATIC
     privatefile.cpp
     services.cpp
     settingscontroller.cpp
+    syncsettings.cpp
     shell.cpp
     texts.cpp
     trash.cpp

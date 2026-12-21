@@ -16,8 +16,15 @@
 #include <vector>
 
 namespace passwords::app {
+class CommandRunner;
 class CopyMerger;
+class Syncer;
 struct CopiesMerged;
+struct SyncResult;
+}
+
+namespace cutefish::base {
+class ThreadPool;
 }
 
 namespace passwords::ui {
@@ -36,6 +43,16 @@ class UnlockPrompt;
 class WindowController;
 struct Services;
 
+// Syncing the database through the user's commands; without a runner,
+// no Sync section.
+struct SyncOptions
+{
+    std::shared_ptr<app::CommandRunner> runner;
+    cutefish::base::ThreadPool* pool = nullptr;
+    // Where downloads go, private to the user.
+    std::string directory;
+};
+
 struct ShellOptions
 {
     // The window opens at the size the user left it at (the real
@@ -50,6 +67,7 @@ struct ShellOptions
     std::string trashDirectory;
     BrowserOptions browser;
     KeyringOptions keyring;
+    SyncOptions sync;
     // Ends the process's loop, once the session has written everything.
     std::function<void()> exit;
 };
@@ -104,6 +122,8 @@ public:
     Keyring& keyring() const { return *m_keyring; }
     KeyringPrompter& keyringPrompter() const { return *m_keyringPrompter; }
     app::CopyMerger& copies() const { return *m_copies; }
+    // Null without SyncOptions' runner.
+    app::Syncer* syncer() const { return m_syncer.get(); }
     bool isQuitting() const { return m_quitting; }
 
 private:
@@ -122,6 +142,9 @@ private:
     // merge them.
     void offerCopies();
     void copiesMerged(const app::CopiesMerged& result);
+    // A manual sync says how it went; an automatic one only its first
+    // failure after one that got through.
+    void syncFinished(const app::SyncResult& result);
 
     Services& m_services;
     ShellOptions m_options;
@@ -134,6 +157,7 @@ private:
     std::unique_ptr<KeyringPrompter> m_keyringPrompter;
     std::unique_ptr<Keyring> m_keyring;
     std::unique_ptr<app::CopyMerger> m_copies;
+    std::unique_ptr<app::Syncer> m_syncer;
     // The database path last taken from the preferences.
     std::string m_appliedPath;
     bool m_quitting = false;

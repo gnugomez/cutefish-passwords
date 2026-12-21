@@ -58,6 +58,7 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::SettingsBrowsers] = Color::rgb(0x7B5CEB);
     mixer[PasswordsColor::SettingsKeyring] = Color::rgb(0xD9730B);
     mixer[PasswordsColor::SettingsImport] = Color::rgb(0x27984A);
+    mixer[PasswordsColor::SettingsSync] = Color::rgb(0x1C8FCE);
     mixer[PasswordsColor::StatusOn] = accent::green;
     mixer[PasswordsColor::StatusWaiting] = accent::orange;
     mixer[PasswordsColor::StatusOff] = withAlpha(ColorId::Text, dark ? 0.35 : 0.3);

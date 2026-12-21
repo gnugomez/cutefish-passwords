@@ -303,6 +303,14 @@ std::unique_ptr<ConfirmDialog> replaceBrowserConnectionConfirmation(Window* pare
                        tr("Connect"));
 }
 
+std::unique_ptr<ConfirmDialog> replaceRemoteCopyConfirmation(Window* parent)
+{
+    return destructive(parent, tr("Replace the Other Copy?"),
+                       tr("The upload command copies this database over the other copy without merging. Anything "
+                          "only the other copy has is lost. Use Sync Now if the other copy has changes to keep."),
+                       tr("Upload"));
+}
+
 static void addAction(Menu& menu, std::string text, const std::function<void()>& action, bool enabled = true,
                       std::string key = {})
 {

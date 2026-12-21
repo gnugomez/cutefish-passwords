@@ -8,14 +8,45 @@
 
 #include "base/signal.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The application's settings file. It never holds a password, a key or a
 // key file's contents: for the key file only its path is remembered, per
 // database, so the unlock view can offer it again.
 namespace passwords::app {
+
+// How the database at a path is synced with its other copy. Kept here,
+// beside the path, and never in the database: a file that came from
+// elsewhere must not bring a command to run.
+struct SyncSettings
+{
+    static constexpr int kDefaultTimeoutSeconds = 30;
+
+    bool operator==(const SyncSettings&) const = default;
+
+    // One line each, with {file} (see app/commands.h); empty for none.
+    std::string downloadCommand;
+    std::string uploadCommand;
+    // Sync after unlocking and after saves, not only when asked.
+    bool automatic = false;
+    // How long each command may run.
+    int timeoutSeconds = kDefaultTimeoutSeconds;
+};
+
+// The end of the last sync that got through.
+struct SyncRecord
+{
+    bool operator==(const SyncRecord&) const = default;
+
+    // Seconds since the epoch.
+    int64_t time = 0;
+    // The SHA-256 of the database file then, in hexadecimal.
+    std::string digest;
+};
 
 class Preferences
 {
@@ -108,6 +139,14 @@ public:
     std::optional<hardware::KeySlot> hardwareKey(const std::string& databasePath) const;
     void setHardwareKey(const std::string& databasePath, std::optional<hardware::KeySlot> key);
 
+    // The sync of the database at `databasePath`; the defaults for one
+    // never set up. The timeout is kept between 1 second and 1 hour.
+    SyncSettings syncSettings(const std::string& databasePath) const;
+    void setSyncSettings(const std::string& databasePath, const SyncSettings& settings);
+    // nullopt before the first sync that got through; nullopt forgets it.
+    std::optional<SyncRecord> lastSync(const std::string& databasePath) const;
+    void setLastSync(const std::string& databasePath, const std::optional<SyncRecord>& record);
+
     // After any setter changed a value; the file is written by then.
     cutefish::base::Signal<> changed;
 
@@ -115,6 +154,9 @@ private:
     void store(const std::string& key, const std::string& value);
     void storeInt(const std::string& key, int value);
     void storeBool(const std::string& key, bool value);
+    // Sets each key to its value, or removes it for nullopt, and writes
+    // the file once.
+    void storeAll(const std::vector<std::pair<std::string, std::optional<std::string>>>& values);
 
     cutefish::base::Settings m_settings;
 };

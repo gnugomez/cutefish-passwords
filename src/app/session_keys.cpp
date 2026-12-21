@@ -51,21 +51,10 @@ bool Session::mergeCopies(std::vector<std::string> paths,
         [paths = std::move(paths), keys = std::move(keys), access = std::move(access)]() {
             CopiesRead read;
             for (const std::string& path : paths) {
-                const vault::FileRead file = vault::readFile(path);
-                std::optional<model::Database> opened;
-                if (file.error == vault::StorageError::None) {
-                    for (const work::Keys& key : keys) {
-                        kdbx::Result<model::Database> database =
-                            work::decrypt(file.bytes, key, access ? &*access : nullptr);
-                        if (database) {
-                            opened = std::move(*database.value);
-                            break;
-                        }
-                    }
-                }
-                if (opened) {
+                work::CopyRead copy = work::readCopy(path, keys, access ? &*access : nullptr);
+                if (copy.database) {
                     read.merged.push_back(path);
-                    read.databases.push_back(std::move(*opened));
+                    read.databases.push_back(std::move(*copy.database));
                 } else {
                     read.unreadable.push_back(path);
                 }
@@ -285,7 +274,7 @@ work::KeyAccess Session::keyAccess(bool mayBlock)
         std::weak_ptr<char> alive = m_alive;
         access.interaction.touchNeeded = [this, alive, generation, handle = loop->handle()] {
             handle.post([this, alive, generation] {
-                if (alive.lock() && generation == m_accessGeneration && (isBusy() || m_copiesJob.isPending()))
+                if (alive.lock() && generation == m_accessGeneration && (isBusy() || m_copiesJob.isPending() || m_copyJob.isPending()))
                     setWaitingForTouch(true);
             });
         };

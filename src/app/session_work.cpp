@@ -80,6 +80,12 @@ kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, c
     return database;
 }
 
+CopyRead::~CopyRead()
+{
+    if (database)
+        wipe(*database);
+}
+
 SaveOutcome::~SaveOutcome()
 {
     wipe(database);
@@ -107,6 +113,33 @@ static UnlockError unlockErrorForCode(kdbx::ErrorCode code)
         break;
     }
     return UnlockError::UnsupportedFormat;
+}
+
+CopyRead readCopy(const std::string& path, const std::vector<Keys>& keys, const KeyAccess* access)
+{
+    CopyRead read;
+    const vault::FileRead file = vault::readFile(path);
+    if (!file) {
+        read.error = UnlockError::UnreadableFile;
+        return read;
+    }
+    for (const Keys& key : keys) {
+        KeyFailure failure;
+        kdbx::Result<model::Database> database = decrypt(file.bytes, key, access, &failure);
+        if (database) {
+            read.database = std::move(*database.value);
+            read.error.reset();
+            return read;
+        }
+        // A key that did not answer says more than another key's mismatch.
+        if (failure)
+            read.error = failure;
+        else if (!read.error || !isHardwareKeyError(*read.error))
+            read.error = unlockErrorForCode(database.error.code);
+    }
+    if (!read.error)
+        read.error = UnlockError::WrongKey;
+    return read;
 }
 
 static std::optional<UnlockError> addKeyFile(const std::string& path, kdbx::CompositeKey& key, std::string& detail)

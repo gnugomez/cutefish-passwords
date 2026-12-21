@@ -120,6 +120,7 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
         data.database.groups = 6;
         data.hasPassword = true;
         data.pairings = {"Laptop browser"};
+        data.sync.available = true;
         settings.setData(data);
         for (const SettingsSection section : settings.sections()) {
             settings.setSection(section);
@@ -146,6 +147,43 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
         database.setSection(SettingsSection::DatabasePairings);
         if (database.window())
             capture.saveWindow(*database.window(), "database-settings-no-pairings");
+
+        // Sync, set up: synced, syncing, and failed with what the command
+        // wrote, at the top and scrolled to the end.
+        data.sync.downloadCommand = "transfer-tool copy remote:Passwords/household.kdbx {file}";
+        data.sync.uploadCommand = "transfer-tool copy {file} remote:Passwords/household.kdbx";
+        data.sync.automatic = true;
+        data.sync.canSync = data.sync.canUpload = true;
+        data.sync.status = SyncData::Status::Synced;
+        data.sync.lastSynced = 1'700'000'000;
+        database.setData(data);
+        database.setSection(SettingsSection::DatabaseSync);
+        if (database.window())
+            capture.saveWindow(*database.window(), "database-settings-sync-configured");
+        data.sync.status = SyncData::Status::Syncing;
+        database.setData(data);
+        if (database.window())
+            capture.saveWindow(*database.window(), "database-settings-sync-syncing");
+        data.sync.status = SyncData::Status::Failed;
+        data.sync.error = "The download command failed with exit status 3. Nothing was uploaded.";
+        data.sync.output = "transfer-tool: connecting to remote\ntransfer-tool: remote:Passwords/household.kdbx: "
+                           "directory not found\ntransfer-tool: 1 error";
+        data.sync.uploadCommand = "transfer-tool copy {file} 'remote:Passwords/household.kdbx";
+        data.sync.uploadProblem = "A quote is not closed.";
+        database.setData(data);
+        if (Window* window = database.window()) {
+            capture.saveWindow(*window, "database-settings-sync-failed");
+            TestDriver page(*window, [](const std::string&) {});
+            page.layout();
+            cutefish::ui::ScrollEvent event;
+            event.deltaY = 2000;
+            event.precise = true;
+            page.scroll("page:database-sync", event);
+            event.deltaY = 0;
+            event.stop = true;
+            page.scroll("page:database-sync", event);
+            capture.saveWindow(*window, "database-settings-sync-failed-end");
+        }
         database.close();
 
         ChangePasswordDialog change(&capture.window.window(), {});

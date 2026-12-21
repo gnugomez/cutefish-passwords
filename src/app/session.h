@@ -155,6 +155,21 @@ struct DatabaseChange
     std::vector<model::Uuid> affected;
 };
 
+// How mergeCopy() ended.
+struct CopyMerge
+{
+    // Why the copy was not merged: it could not be read, or it does not
+    // open with the database's keys, or its hardware key did not answer;
+    // nullopt once it is merged.
+    std::optional<UnlockError> error;
+    // The database took in something of the copy; a save follows.
+    bool changed = false;
+    // The copy lacks something the database holds after the merge, or
+    // holds it in another state: writing the database over the copy would
+    // bring it something.
+    bool copyLacks = false;
+};
+
 struct OneTimeCode
 {
     std::string code;
@@ -350,6 +365,12 @@ public:
     // reading copies.
     bool mergeCopies(std::vector<std::string> paths,
                      std::function<void(std::vector<std::string> merged, std::vector<std::string> unreadable)> done);
+    // Reads one other copy of the database as mergeCopies() does, merges
+    // it in, and tells `done` how that went, also whether the copy lacks
+    // anything of the merged database. Not called when the session locks
+    // first. False when not unlocked or already reading such a copy.
+    bool mergeCopy(const std::string& path, std::function<void(const CopyMerge&)> done);
+    bool isMergingCopy() const { return m_copyJob.isPending(); }
     // Edits, or merged content, not written to the file yet.
     bool hasUnsavedEdits() const { return m_editGeneration > m_savedGeneration; }
     // Where saves keep the file's previous versions; empty: beside it.
@@ -494,6 +515,8 @@ private:
     // Reading unmerged copies, beside the other jobs: it changes nothing
     // until it is back on the loop.
     cutefish::base::Job m_copiesJob;
+    // Reading the copy mergeCopy() was given.
+    cutefish::base::Job m_copyJob;
     // Reading another database for an import, and writing a copy.
     cutefish::base::Job m_readJob;
     cutefish::base::Job m_saveCopyJob;

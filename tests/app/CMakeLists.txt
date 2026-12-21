@@ -12,6 +12,7 @@ target_compile_options(passwords-app-test-support PRIVATE -Wall -Wextra)
 passwords_add_test(passwords-app-tests logic
     SOURCES
         clipboard_guard_test.cpp
+        commands_test.cpp
         copies_test.cpp
         hardening_test.cpp
         preferences_test.cpp
@@ -22,6 +23,7 @@ passwords_add_test(passwords-app-tests logic
         session_keys_test.cpp
         session_save_test.cpp
         session_test.cpp
+        sync_test.cpp
         wipe_test.cpp
     LIBRARIES passwords-app-test-support PkgConfig::Botan)
 

@@ -63,6 +63,7 @@ static const std::vector<SectionInfo>& sectionInfos()
         {SettingsSection::Keyring, "settings-keyring", PasswordsColor::SettingsKeyring},
         {SettingsSection::DatabaseGeneral, "settings-general", PasswordsColor::SettingsGeneral},
         {SettingsSection::DatabaseSecurity, "settings-security", PasswordsColor::SettingsSecurity},
+        {SettingsSection::DatabaseSync, "settings-sync", PasswordsColor::SettingsSync},
         {SettingsSection::DatabasePairings, "settings-browsers", PasswordsColor::SettingsBrowsers},
         {SettingsSection::ImportExport, "settings-import", PasswordsColor::SettingsImport},
     };
@@ -86,6 +87,8 @@ static std::string sectionTitle(SettingsSection section)
         return tr("Keyring");
     case SettingsSection::ImportExport:
         return tr("Import & Export");
+    case SettingsSection::DatabaseSync:
+        return tr("Sync");
     }
     return {};
 }
@@ -360,6 +363,7 @@ public:
             add(SettingsSection::DatabaseGeneral, pages->addChild<DatabaseGeneralPage>(context));
             security = pages->addChild<DatabaseSecurityPage>(context);
             add(SettingsSection::DatabaseSecurity, security);
+            add(SettingsSection::DatabaseSync, pages->addChild<SyncPage>(context));
             add(SettingsSection::DatabasePairings, pages->addChild<PairingsPage>(context));
             add(SettingsSection::ImportExport, pages->addChild<ImportExportPage>(context));
         }
@@ -509,6 +513,8 @@ std::vector<SettingsSection> SettingsWindow::sections() const
         if (info.section == SettingsSection::Browsers && !data.browsersAvailable)
             continue;
         if (info.section == SettingsSection::Keyring && !data.keyringAvailable)
+            continue;
+        if (info.section == SettingsSection::DatabaseSync && !data.sync.available)
             continue;
         shown.push_back(info.section);
     }

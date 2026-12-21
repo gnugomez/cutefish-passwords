@@ -26,6 +26,7 @@ class Window;
 
 namespace passwords::app {
 class Preferences;
+class Syncer;
 }
 
 namespace passwords::ui {
@@ -49,6 +50,8 @@ struct SettingsSources
     std::string backupDirectory;
     // Null: no Keyring section.
     Keyring* keyring = nullptr;
+    // Null: no Sync section.
+    app::Syncer* sync = nullptr;
 };
 
 // The two Settings windows. The application's shows the preferences, and
@@ -72,6 +75,8 @@ public:
     void openDatabaseSettings();
     ui::SettingsWindow& settingsWindow() const { return *m_settings; }
     ui::SettingsWindow& databaseSettingsWindow() const { return *m_databaseSettings; }
+    // Database Settings at its Sync section; nothing unless unlocked.
+    void showSyncSettings();
     ui::HardwareKeyDialog* hardwareKeyDialog() const { return m_keyDialog.get(); }
     ui::ChangePasswordDialog* changePasswordDialog() const { return m_passwordDialog.get(); }
     cutefish::ui::ConfirmDialog* confirmation() const { return m_confirmation.get(); }
@@ -112,6 +117,15 @@ private:
     void offerBackupCleanup();
     void showConfirmation(std::unique_ptr<cutefish::ui::ConfirmDialog> confirmation);
 
+    // The Sync section's, in syncsettings.cpp.
+    void connectSync();
+    void syncCommandEdited(ui::SyncCommand command, const std::string& text);
+    void syncAutomaticToggled(bool on);
+    void syncTimeoutChosen(int seconds);
+    void syncNow();
+    void uploadDatabase();
+    ui::SyncData syncData() const;
+
     ui::PasswordsWindow& m_window;
     Services& m_services;
     SettingsSources m_sources;
@@ -125,6 +139,16 @@ private:
     // The key a change in progress puts on, remembered once it worked.
     std::optional<std::optional<hardware::KeySlot>> m_changingTo;
     bool m_offerBackupCleanup = false;
+    // A sync command refused, as typed, and why: kept in its field instead
+    // of what the preferences hold, until the database or the command
+    // changes.
+    struct RejectedCommand
+    {
+        std::string path;
+        std::string text;
+        std::string problem;
+    };
+    std::optional<RejectedCommand> m_rejected[2];
     std::shared_ptr<char> m_alive = std::make_shared<char>();
     std::vector<cutefish::base::Subscription> m_subscriptions;
 };

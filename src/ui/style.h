@@ -146,6 +146,7 @@ enum class PasswordsColor : uint16_t {
     SettingsBrowsers,
     SettingsKeyring,
     SettingsImport,
+    SettingsSync,
     // A status line's dot: working, waiting on something, and off.
     StatusOn,
     StatusWaiting,

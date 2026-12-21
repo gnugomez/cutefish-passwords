@@ -104,6 +104,9 @@ std::unique_ptr<cutefish::ui::ConfirmDialog> forgetPairingConfirmation(cutefish:
 // leaves that program unreachable from the browser.
 std::unique_ptr<cutefish::ui::ConfirmDialog> replaceBrowserConnectionConfirmation(cutefish::ui::Window* parent,
                                                                                   const std::string& browser);
+// Upload This Database: the upload command overwrites the other copy,
+// whatever it holds.
+std::unique_ptr<cutefish::ui::ConfirmDialog> replaceRemoteCopyConfirmation(cutefish::ui::Window* parent);
 
 // What an entry's context menu offers; an action left empty, or a field the
 // entry lacks, leaves its item disabled.

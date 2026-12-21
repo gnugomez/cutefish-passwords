@@ -32,6 +32,12 @@ enum class KeyFileAction {
     Remove,
 };
 
+// The two commands of the Sync page.
+enum class SyncCommand {
+    Download,
+    Upload,
+};
+
 enum class KeyringAction {
     Import,
     CancelImport,
@@ -68,6 +74,14 @@ struct SettingsContext
     cutefish::base::Signal<KeyringAction, std::string> keyringAction;
     cutefish::base::Signal<> importRequested;
     cutefish::base::Signal<> saveCopyRequested;
+    // What was typed for a sync command, once its editing ended.
+    cutefish::base::Signal<SyncCommand, std::string> syncCommandEdited;
+    cutefish::base::Signal<bool> syncAutomaticToggled;
+    // In seconds.
+    cutefish::base::Signal<int> syncTimeoutChosen;
+    cutefish::base::Signal<> syncNowRequested;
+    // Upload This Database, before any confirmation.
+    cutefish::base::Signal<> uploadDatabaseRequested;
     // A page shows another of its own pages, as the Keyring's report.
     cutefish::base::Signal<> subPageChanged;
 };

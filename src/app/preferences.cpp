@@ -29,6 +29,13 @@ static constexpr int kDefaultBackupsToKeep = 3;
 static constexpr int kMaxBackupsToKeep = 100;
 static constexpr const char* kKeyFilesGroup = "KeyFiles/";
 static constexpr const char* kHardwareKeysGroup = "HardwareKeys/";
+static constexpr const char* kSyncDownloadGroup = "SyncDownload/";
+static constexpr const char* kSyncUploadGroup = "SyncUpload/";
+static constexpr const char* kSyncAutomaticGroup = "SyncAutomatic/";
+static constexpr const char* kSyncTimeoutGroup = "SyncTimeout/";
+static constexpr const char* kSyncTimeGroup = "SyncLastTime/";
+static constexpr const char* kSyncDigestGroup = "SyncLastDigest/";
+static constexpr int kMaxSyncTimeoutSeconds = 60 * 60;
 
 // Database paths hold slashes, which the settings file reads as groups:
 // the key is the path's bytes in hexadecimal.
@@ -78,6 +85,28 @@ void Preferences::storeBool(const std::string& key, bool value)
     if (m_settings.contains(key) && m_settings.boolValue(key) == value)
         return;
     m_settings.setValue(key, value);
+    m_settings.sync();
+    changed.emit();
+}
+
+void Preferences::storeAll(const std::vector<std::pair<std::string, std::optional<std::string>>>& values)
+{
+    bool any = false;
+    for (const auto& [key, value] : values) {
+        if (!value) {
+            if (m_settings.contains(key)) {
+                m_settings.remove(key);
+                any = true;
+            }
+            continue;
+        }
+        if (m_settings.contains(key) && m_settings.stringValue(key) == *value)
+            continue;
+        m_settings.setValue(key, *value);
+        any = true;
+    }
+    if (!any)
+        return;
     m_settings.sync();
     changed.emit();
 }
@@ -309,6 +338,55 @@ void Preferences::setHardwareKey(const std::string& databasePath, std::optional<
     m_settings.remove(key);
     m_settings.sync();
     changed.emit();
+}
+
+SyncSettings Preferences::syncSettings(const std::string& databasePath) const
+{
+    SyncSettings settings;
+    settings.downloadCommand = m_settings.stringValue(databaseKey(kSyncDownloadGroup, databasePath));
+    settings.uploadCommand = m_settings.stringValue(databaseKey(kSyncUploadGroup, databasePath));
+    settings.automatic = m_settings.boolValue(databaseKey(kSyncAutomaticGroup, databasePath), false);
+    settings.timeoutSeconds = int(std::clamp<int64_t>(
+        m_settings.intValue(databaseKey(kSyncTimeoutGroup, databasePath), SyncSettings::kDefaultTimeoutSeconds), 1,
+        kMaxSyncTimeoutSeconds));
+    return settings;
+}
+
+void Preferences::setSyncSettings(const std::string& databasePath, const SyncSettings& settings)
+{
+    const auto unlessEmpty = [](const std::string& text) {
+        return text.empty() ? std::nullopt : std::optional<std::string>(text);
+    };
+    const int timeout = std::clamp(settings.timeoutSeconds, 1, kMaxSyncTimeoutSeconds);
+    storeAll({
+        {databaseKey(kSyncDownloadGroup, databasePath), unlessEmpty(settings.downloadCommand)},
+        {databaseKey(kSyncUploadGroup, databasePath), unlessEmpty(settings.uploadCommand)},
+        {databaseKey(kSyncAutomaticGroup, databasePath),
+         settings.automatic ? std::optional<std::string>("true") : std::nullopt},
+        {databaseKey(kSyncTimeoutGroup, databasePath),
+         timeout == SyncSettings::kDefaultTimeoutSeconds ? std::nullopt
+                                                         : std::optional<std::string>(std::to_string(timeout))},
+    });
+}
+
+std::optional<SyncRecord> Preferences::lastSync(const std::string& databasePath) const
+{
+    const std::string timeKey = databaseKey(kSyncTimeGroup, databasePath);
+    if (!m_settings.contains(timeKey))
+        return std::nullopt;
+    SyncRecord record;
+    record.time = m_settings.intValue(timeKey);
+    record.digest = m_settings.stringValue(databaseKey(kSyncDigestGroup, databasePath));
+    return record;
+}
+
+void Preferences::setLastSync(const std::string& databasePath, const std::optional<SyncRecord>& record)
+{
+    storeAll({
+        {databaseKey(kSyncTimeGroup, databasePath),
+         record ? std::optional<std::string>(std::to_string(record->time)) : std::nullopt},
+        {databaseKey(kSyncDigestGroup, databasePath), record ? std::optional<std::string>(record->digest) : std::nullopt},
+    });
 }
 
 } // namespace passwords::app

@@ -24,6 +24,7 @@ passwords_add_test(passwords-shell-scenario-tests scenario
         hardware_test.cpp
         import_test.cpp
         lifecycle_test.cpp
+        sync_test.cpp
     LIBRARIES passwords-shell passwords-shell-sample)
 
 # The single instance's bus name.

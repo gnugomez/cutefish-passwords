@@ -73,13 +73,14 @@ void ShellTest::writeSampleDatabase(const std::string& path)
 }
 
 static ShellOptions shellOptions(int& exits, const BrowserOptions& browser, const KeyringOptions& keyring,
-                                const std::string& backups)
+                                const SyncOptions& sync, const std::string& backups)
 {
     ShellOptions options;
     options.iconSource = "cutefish-passwords";
     options.exit = [&exits] { ++exits; };
     options.browser = browser;
     options.keyring = keyring;
+    options.sync = sync;
     options.backupDirectory = backups;
     options.trashDirectory = std::filesystem::path(backups).parent_path().string() + "/Trash";
     return options;
@@ -87,16 +88,16 @@ static ShellOptions shellOptions(int& exits, const BrowserOptions& browser, cons
 
 void ShellTest::start()
 {
-    shell = std::make_unique<Shell>(*services,
-                                    shellOptions(exits, browserOptions, keyringOptions, scratch.file("backups")));
+    shell = std::make_unique<Shell>(
+        *services, shellOptions(exits, browserOptions, keyringOptions, syncOptions, scratch.file("backups")));
     shell->activate();
     driver();
 }
 
 void ShellTest::startInBackground()
 {
-    shell = std::make_unique<Shell>(*services,
-                                    shellOptions(exits, browserOptions, keyringOptions, scratch.file("backups")));
+    shell = std::make_unique<Shell>(
+        *services, shellOptions(exits, browserOptions, keyringOptions, syncOptions, scratch.file("backups")));
     shell->startInBackground();
 }
 

@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include "app/commands.h"
 #include "app/session.h"
+#include "app/sync.h"
 #include "app/session_work.h"
 #include "hardware/keys.h"
 #include "ui/hardwarekeydialog.h"
@@ -25,6 +27,11 @@ std::string createFailureText(const app::CreateFailure& failure);
 // Why a save failed, for the toast that offers to retry.
 std::string saveFailureText(vault::StorageError error);
 std::string saveFailureText(const app::SaveFailure& failure);
+// Why a sync failed, in a sentence or two; what the command wrote is
+// shown apart.
+std::string syncErrorText(const app::SyncError& error);
+// Why a sync command was refused.
+std::string commandProblemText(app::CommandProblem problem);
 // Why a new password or key file was not saved; what opened the database
 // before still does.
 std::string keyChangeFailureText(const app::KeyChangeResult& result);

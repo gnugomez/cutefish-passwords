@@ -52,6 +52,7 @@ add_library(passwords-ui STATIC
     settingswindow.cpp
     sidebar.cpp
     style.cpp
+    syncpage.cpp
     unlockform.cpp
     unlockview.cpp
     welcomeview.cpp
