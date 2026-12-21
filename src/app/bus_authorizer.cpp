@@ -56,13 +56,16 @@ uint64_t startTime()
 
 // This process, as the service recommends naming it: a process descriptor,
 // which cannot come to mean another process, beside the process ID and its
-// start time for a service too old to read the descriptor.
+// start time for a service too old to read the descriptor. The service
+// refuses a descriptor that comes without the user ID.
 Subject thisProcess()
 {
     dbus::VariantMap details;
     const int pidfd = int(::syscall(SYS_pidfd_open, ::getpid(), 0));
-    if (pidfd >= 0)
+    if (pidfd >= 0) {
         details["pidfd"] = dbus::Variant(dbus::UnixFd::adopt(pidfd));
+        details["uid"] = dbus::Variant(int32_t(::getuid()));
+    }
     details["pid"] = dbus::Variant(uint32_t(::getpid()));
     details["start-time"] = dbus::Variant(startTime());
     return Subject{"unix-process", std::move(details)};

@@ -81,8 +81,8 @@ TEST_F(QuickUnlockShellTest, ADenialShowsThePasswordFormAndSaysWhy)
     answer(Authorization::Denied);
     EXPECT_EQ(session->state(), app::State::Locked);
     EXPECT_TRUE(showsPasswordForm());
-    EXPECT_EQ(driver().text("unlock:error"),
-              "Your system password wasn’t accepted. Enter the database’s password instead.");
+    EXPECT_EQ(driver().text("unlock:error"), "Your system password wasn’t accepted.");
+    EXPECT_EQ(driver().text("unlock:hint"), "Enter the database’s password instead.");
     EXPECT_FALSE(keptKeys->holdsSecret());
     unlockWith(kPassword);
     EXPECT_EQ(session->state(), app::State::Unlocked);
@@ -107,8 +107,8 @@ TEST_F(QuickUnlockShellTest, WhenTheSystemCannotAskThePasswordFormSaysSo)
     ASSERT_TRUE(driver().click("unlock:quick"));
     answer(Authorization::Unavailable);
     EXPECT_TRUE(showsPasswordForm());
-    EXPECT_EQ(driver().text("unlock:error"),
-              "Your system password can’t be asked for now. Enter the database’s password instead.");
+    EXPECT_EQ(driver().text("unlock:error"), "Your system password can’t be asked for now.");
+    EXPECT_EQ(driver().text("unlock:hint"), "Enter the database’s password instead.");
     // Not forgotten: the next lock offers it again.
     EXPECT_TRUE(keptKeys->holdsSecret());
     unlockWith(kPassword);
@@ -142,8 +142,8 @@ TEST_F(QuickUnlockShellTest, AFileRekeyedElsewhereAsksForTheNewPassword)
     answer(Authorization::Authorized);
     EXPECT_EQ(session->state(), app::State::Locked);
     EXPECT_TRUE(showsPasswordForm());
-    EXPECT_EQ(driver().text("unlock:error"),
-              "The database’s password or key file was changed. Enter the new one to unlock.");
+    EXPECT_EQ(driver().text("unlock:error"), "The password or key file was changed.");
+    EXPECT_EQ(driver().text("unlock:hint"), "Enter the database’s new one to unlock.");
     EXPECT_FALSE(keptKeys->holdsSecret());
     unlockWith("a new password");
     EXPECT_EQ(session->state(), app::State::Unlocked);
