@@ -46,6 +46,8 @@ struct KeyringData
     };
 
     bool enabled = false;
+    // Apps ask before they use what another app stored.
+    bool askBeforeAccess = true;
     Status status = Status::Off;
     // The group served.
     std::string group;

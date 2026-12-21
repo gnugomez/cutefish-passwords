@@ -12,11 +12,13 @@
 
 namespace passwords::secrets {
 
-// Asks the bus for the connection's credentials and reads the process's
-// executable. `done` always comes, on the loop, with what could be found;
+// Asks the bus for the connection's credentials, reads the process's
+// executable and finds the program behind it (secrets/program.h) with the
+// rules given. `done` always comes, on the loop, with what could be found;
 // not at all once the returned call is dropped.
 cutefish::base::dbus::PendingCall identifyCaller(cutefish::base::dbus::Connection* bus, const std::string& busName,
-                                                 std::function<void(Caller)> done);
+                                                 std::function<void(Caller)> done,
+                                                 const ProgramRules& rules = ProgramRules::standard());
 
 // The executable of a process, through its descriptor when one is given
 // (-1: none), so that a process that exited is not taken for another that

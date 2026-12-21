@@ -262,6 +262,12 @@ public:
         return {};
     }
 
+    PromptHandle access(const AccessRequest&, std::function<void(AccessDecision)> done) override
+    {
+        done(AccessDecision::Deny);
+        return {};
+    }
+
     int asked = 0;
 
 private:

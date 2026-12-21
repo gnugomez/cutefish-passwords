@@ -52,6 +52,23 @@ PromptContent unlockContent()
     return content;
 }
 
+PromptContent appAccessContent(size_t items)
+{
+    PromptContent content;
+    content.kind = PromptContent::Kind::AppAccess;
+    content.title = items == 1 ? "mail-reader wants to use “Mail”" : "mail-reader wants to use several items";
+    content.notes = {"/usr/bin/mail-reader", "Through lookup-tool"};
+    content.message = "It did not store it. Allow it only if you expect this app to use it.";
+    if (items > 1) {
+        for (size_t i = 0; i < items; ++i)
+            content.items.push_back("Item " + std::to_string(i));
+    }
+    content.cancelText = "Deny";
+    content.confirmText = "Allow Once";
+    content.alternativeText = "Always Allow";
+    return content;
+}
+
 // A prompt shown headless, its answers and passwords counted.
 struct Prompt
 {
@@ -217,6 +234,71 @@ TEST(BrowserPrompt, CentredOnPixelsWithEqualButtons)
             // The card holds everything, the buttons last.
             EXPECT_LE(confirm.y + confirm.height, prompt.dialog.window()->size().height - 16 + 1e-6);
         }
+    }
+}
+
+TEST(BrowserPrompt, AnAppsAccessHasThreeAnswers)
+{
+    {
+        Prompt prompt(appAccessContent(1));
+        TestDriver& driver = *prompt.driver;
+        EXPECT_EQ(driver.text("prompt:note:0"), "/usr/bin/mail-reader");
+        EXPECT_EQ(driver.text("prompt:note:1"), "Through lookup-tool");
+        EXPECT_FALSE(driver.shows("prompt:items"));
+        ASSERT_TRUE(driver.click("prompt:alternative"));
+        ASSERT_TRUE(prompt.last);
+        EXPECT_TRUE(prompt.last->accepted);
+        EXPECT_TRUE(prompt.last->alternative);
+    }
+    {
+        Prompt prompt(appAccessContent(1));
+        ASSERT_TRUE(prompt.driver->click("prompt:confirm"));
+        ASSERT_TRUE(prompt.last);
+        EXPECT_TRUE(prompt.last->accepted);
+        EXPECT_FALSE(prompt.last->alternative);
+    }
+    {
+        Prompt prompt(appAccessContent(1));
+        prompt.driver->typeKey(key::Escape);
+        ASSERT_TRUE(prompt.last);
+        EXPECT_FALSE(prompt.last->accepted);
+        EXPECT_EQ(prompt.answers, 1);
+    }
+    // Without the third: the two share the row.
+    PromptContent two = appAccessContent(1);
+    two.alternativeText.clear();
+    Prompt prompt(two);
+    EXPECT_FALSE(prompt.driver->shows("prompt:alternative"));
+    const RectF cancel = prompt.driver->frame("prompt:cancel");
+    const RectF confirm = prompt.driver->frame("prompt:confirm");
+    EXPECT_NEAR(cancel.width, confirm.width, 1);
+}
+
+TEST(BrowserPrompt, ManyItemsScrollInsideTheCard)
+{
+    for (const double scale : {1.0, 2.0}) {
+        Prompt few(appAccessContent(2), scale);
+        Prompt many(appAccessContent(12), scale);
+        EXPECT_TRUE(few.driver->shows("prompt:item:1"));
+        EXPECT_TRUE(many.driver->shows("prompt:items"));
+        // Past a few rows the list scrolls instead of growing the card.
+        const double fewHeight = few.driver->frame("prompt:items").height;
+        const double manyHeight = many.driver->frame("prompt:items").height;
+        EXPECT_GT(manyHeight, fewHeight);
+        EXPECT_LT(manyHeight, 12 * fewHeight / 2);
+        EXPECT_EQ(many.dialog.window()->size().height,
+                  Prompt(appAccessContent(30), scale).dialog.window()->size().height);
+        const double width = many.dialog.window()->size().width;
+        const RectF alternative = many.driver->frame("prompt:alternative");
+        const RectF cancel = many.driver->frame("prompt:cancel");
+        const RectF confirm = many.driver->frame("prompt:confirm");
+        EXPECT_NEAR(alternative.width, cancel.width, 1 / scale);
+        EXPECT_NEAR(cancel.width, confirm.width, 1 / scale);
+        EXPECT_LT(alternative.x, cancel.x);
+        EXPECT_LT(cancel.x, confirm.x);
+        EXPECT_LE(confirm.x + confirm.width, width - 16 + 1e-6);
+        for (const char* name : {"prompt:alternative", "prompt:cancel", "prompt:confirm"})
+            expectSnapped(*many.driver, name, scale);
     }
 }
 

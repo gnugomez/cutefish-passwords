@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 add_executable(passwords-secrets-tests
+    access_test.cpp
     crypto_test.cpp
     mapping_test.cpp
+    program_test.cpp
 )
 target_link_libraries(passwords-secrets-tests PRIVATE passwords-secrets GTest::gtest_main)
 target_compile_options(passwords-secrets-tests PRIVATE -Wall -Wextra)
@@ -16,6 +18,7 @@ gtest_discover_tests(passwords-secrets-tests PROPERTIES LABELS logic)
 find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session REQUIRED)
 find_program(SECRETS_TEST_CLIENT_EXECUTABLE secret-tool)
 add_executable(passwords-secrets-bus-tests
+    access_server_test.cpp
     client_test.cpp
     fake_provider.cpp
     importer_test.cpp
@@ -26,6 +29,13 @@ add_executable(passwords-secrets-bus-tests
 )
 target_link_libraries(passwords-secrets-bus-tests PRIVATE passwords-secrets GTest::gtest_main)
 target_compile_options(passwords-secrets-bus-tests PRIVATE -Wall -Wextra)
+# A program that starts the command-line client, copied by the tests under
+# other names to be other programs.
+add_executable(passwords-secrets-test-launcher launcher.cpp)
+target_compile_options(passwords-secrets-test-launcher PRIVATE -Wall -Wextra)
+add_dependencies(passwords-secrets-bus-tests passwords-secrets-test-launcher)
+target_compile_definitions(passwords-secrets-bus-tests PRIVATE
+    PASSWORDS_TEST_LAUNCHER="$<TARGET_FILE:passwords-secrets-test-launcher>")
 if(SECRETS_TEST_CLIENT_EXECUTABLE)
     target_compile_definitions(passwords-secrets-bus-tests PRIVATE
         PASSWORDS_TEST_SECRET_CLIENT="${SECRETS_TEST_CLIENT_EXECUTABLE}")

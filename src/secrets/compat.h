@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <string_view>
 
 // Names an independent KDBX program uses when it serves the Secret Service
@@ -30,5 +31,23 @@ inline constexpr std::string_view TotpAttribute = "TOTP";
 // clients write, so a stored value cannot pull another entry's password
 // through it there.
 inline constexpr std::string_view ReferencePrefix = "{REF:";
+
+} // namespace passwords::secrets::compat
+
+// File names (without trailing version digits) of programs that run
+// another program for the one that asked, so that the asker is found above
+// them: what the access lists of the keyring name (see program.h). Data
+// only; nothing else in this layer may spell them.
+namespace passwords::secrets::compat {
+
+inline constexpr std::array<std::string_view, 10> Shells = {"sh",  "ash", "bash", "dash", "ksh",
+                                                            "mksh", "zsh", "fish", "csh",  "tcsh"};
+inline constexpr std::array<std::string_view, 14> Interpreters = {
+    "python", "pypy", "perl", "ruby", "node", "nodejs", "lua", "luajit", "php", "tclsh", "wish", "guile", "gjs", "Rscript"};
+// The Secret Service's command-line client, and launchers that only run
+// another program.
+inline constexpr std::array<std::string_view, 12> Helpers = {
+    "secret-tool", "env", "nohup", "setsid", "timeout", "nice", "ionice", "stdbuf", "chrt", "taskset", "xargs", "flock"};
+inline constexpr std::array<std::string_view, 2> ServiceManagers = {"systemd", "init"};
 
 } // namespace passwords::secrets::compat

@@ -448,6 +448,49 @@ void AttachmentRow::hoverChanged()
     m_save->setVisible(isHovered());
 }
 
+AppAccessRow::AppAccessRow(size_t index, std::string name, std::string detail)
+{
+    const std::string id = "detail:app:" + std::to_string(index);
+    setName(id);
+    setLayoutHints(fillingWidth());
+    m_name = addChild<Label>(std::move(name));
+    m_name->setElide(Label::Elide::Right);
+    m_detail = addChild<Label>(std::move(detail));
+    m_detail->setElide(Label::Elide::Middle);
+    m_detail->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
+    m_detail->setVisible(!m_detail->text().empty());
+    m_remove = addChild<GlyphButton>("remove");
+    m_remove->setName(id + ":remove");
+    m_remove->setColor(ColorId::DestructiveAction);
+    m_remove->setToolTip(tr("Remove Access"));
+    m_remove->onClicked = [this] {
+        if (onRemove)
+            onRemove();
+    };
+}
+
+SizeF AppAccessRow::sizeHint() const
+{
+    return {0, m_detail->isVisible() ? metrics::twoLineRowHeight : metrics::rowHeight};
+}
+
+void AppAccessRow::layout()
+{
+    const double scale = scaleOf(this);
+    const double width = geometry().width;
+    const double height = geometry().height;
+    const double removeStart = placeTrailing({m_remove}, width, height, scale);
+    const double x = metrics::cardHorizontalPadding;
+    const double textWidth = std::max(0.0, removeStart - metrics::rowSpacing - x);
+    const double nameHeight = std::ceil(m_name->sizeHint().height);
+    const double detailHeight = m_detail->isVisible() ? std::ceil(m_detail->sizeHint().height) : 0;
+    const double top = snap((height - nameHeight - detailHeight) / 2, scale);
+    m_name->setColor(ColorId::Text);
+    m_detail->setColor(ColorId::DisabledText);
+    m_name->setGeometry({x, top, textWidth, nameHeight});
+    m_detail->setGeometry({x, top + nameHeight, textWidth, detailHeight});
+}
+
 NotesCard::NotesCard(std::string notes)
 {
     setName("detail:notes");

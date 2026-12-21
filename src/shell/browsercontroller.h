@@ -78,6 +78,10 @@ public:
     // starts the editor.
     cutefish::base::Signal<model::Uuid> editRequested;
 
+    // Whether the keyring serves the entry: its detail lists the apps with
+    // access. Null: none does.
+    std::function<bool(const model::Uuid&)> keyringItem;
+
 private:
     void stateChanged(app::State state);
     void unlocked();
@@ -98,6 +102,7 @@ private:
     void setFavourite(const model::Uuid& uuid, bool favourite);
     void setQualityCheck(const model::Uuid& uuid, bool check);
     void deletePasskey(const model::Uuid& uuid);
+    void removeAppAccess(const model::Uuid& uuid, const std::string& key);
     // The sidebar's categories and tags the search options cannot express.
     bool matchesSelection(const model::Entry& entry) const;
     void saveAttachment(const std::string& name);

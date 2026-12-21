@@ -160,6 +160,7 @@ private:
     KeyringView* m_keyring = nullptr;
     cutefish::base::Subscription m_keyringRequested;
     cutefish::base::Subscription m_keyringToggled;
+    cutefish::base::Subscription m_keyringAskToggled;
     cutefish::base::Subscription m_keyringAction;
     cutefish::base::Subscription m_keyringPage;
     PreferencesData m_data;

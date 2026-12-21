@@ -103,6 +103,7 @@ public:
     BrowserPrompter& prompter() const { return *m_prompter; }
     UnlockPrompt& unlockPrompt() const { return *m_unlock; }
     Keyring& keyring() const { return *m_keyring; }
+    KeyringPrompter& keyringPrompter() const { return *m_keyringPrompter; }
     app::CopyMerger& copies() const { return *m_copies; }
     bool isQuitting() const { return m_quitting; }
 

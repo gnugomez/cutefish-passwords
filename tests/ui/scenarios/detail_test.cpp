@@ -282,6 +282,34 @@ TEST(DetailScenario, DeletedOffersRecoverAndDelete)
     EXPECT_EQ(deletes, 1);
 }
 
+TEST(DetailScenario, AKeyringItemListsTheAppsWithAccess)
+{
+    DetailScenario scenario(uuidOf(1));
+    EXPECT_FALSE(scenario.driver.shows("detail:appsNote"));
+    EntryDetailData data = *scenario.detail().entry();
+    data.appsWithAccess = std::vector<EntryDetailData::AppAccess>{
+        {"exe\t/usr/bin/mail-reader", "mail-reader", "/usr/bin/mail-reader"},
+        {"app\torg.example.Notes", "org.example.Notes", ""}};
+    scenario.detail().setEntry(data);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.showsText("Apps with Access"));
+    EXPECT_EQ(scenario.driver.texts("detail:app:0"), (std::vector<std::string>{"mail-reader", "/usr/bin/mail-reader"}));
+    EXPECT_EQ(scenario.driver.texts("detail:app:1"), (std::vector<std::string>{"org.example.Notes"}));
+    EXPECT_LT(scenario.driver.frame("detail:app:1").height, scenario.driver.frame("detail:app:0").height);
+    std::vector<std::string> removed;
+    auto subscription = scenario.detail().removeAppAccessRequested.connect(
+        [&removed](const std::string& key) { removed.push_back(key); });
+    // The remove button is always there, not only on hover.
+    ASSERT_TRUE(scenario.driver.click("detail:app:1:remove"));
+    EXPECT_EQ(removed, (std::vector<std::string>{"app\torg.example.Notes"}));
+
+    data.appsWithAccess->clear();
+    scenario.detail().setEntry(data);
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("detail:apps"));
+    EXPECT_EQ(scenario.driver.text("detail:appsNote"), "Every app asks before it uses this item.");
+}
+
 TEST(DetailScenario, SelectingARowShowsIt)
 {
     DetailScenario scenario({});

@@ -31,7 +31,8 @@ class FieldRow;
 // The window's last column: the selected entry's title and when it last
 // changed, a recommendation when its password is weak or reused, a card of
 // its fields and its group, its notes and its attachments, or a note that
-// nothing is selected. A protected value shows while the pointer is over its
+// nothing is selected. An item of the keyring lists the apps that use it
+// without asking, each with a button that takes that away. A protected value shows while the pointer is over its
 // row; a click on a field offers to copy it (and to show it, or open the
 // website), a click on the code copies it. An entry in Deleted offers
 // Delete Permanently; the window's header offers Edit, or Recover for it,
@@ -40,7 +41,9 @@ class FieldRow;
 // Names: "detail:title", "detail:subtitle", "detail:field:<key>" with its
 // "detail:label:" and "detail:value:" parts, "detail:field:otp",
 // "detail:info:group", "detail:recommendation", "detail:changePassword",
-// "detail:notes", "detail:attachment:<name>", "detail:delete",
+// "detail:notes", "detail:attachment:<name>", "detail:apps",
+// "detail:app:<n>" with its "detail:app:<n>:remove", "detail:appsNote",
+// "detail:delete",
 // "detail:empty", "detail:favourite",
 // "detail:hideRecommendation", the passkey's "detail:field::passkey"
 // (kPasskeyRowKey), "detail:info:passkeyUser" and "detail:info:passkeySite".
@@ -89,6 +92,8 @@ public:
     cutefish::base::Signal<> hideRecommendationRequested;
     // The passkey row's Delete Passkey…; the caller confirms.
     cutefish::base::Signal<> deletePasskeyRequested;
+    // An app's access to a keyring item taken away, by its key.
+    cutefish::base::Signal<std::string> removeAppAccessRequested;
     // After setEntry(), for the header's Edit.
     std::function<void()> onEntryChanged;
 

@@ -4,12 +4,14 @@
 #include "shell/browsercontroller.h"
 
 #include "shell/copying.h"
+#include "shell/keyringprompter.h"
 #include "shell/privatefile.h"
 #include "shell/services.h"
 #include "shell/texts.h"
 
 #include "app/preferences.h"
 #include "browser/entry_fields.h"
+#include "secrets/access.h"
 #include "ui/browserview.h"
 #include "ui/dialogs.h"
 #include "ui/entrydetail.h"
@@ -92,6 +94,8 @@ BrowserController::BrowserController(ui::PasswordsWindow& window, Services& serv
     m_subscriptions.push_back(
         detail.hideRecommendationRequested.connect([this, shown] { setQualityCheck(shown(), false); }));
     m_subscriptions.push_back(detail.deletePasskeyRequested.connect([this, shown] { deletePasskey(shown()); }));
+    m_subscriptions.push_back(detail.removeAppAccessRequested.connect(
+        [this, shown](const std::string& key) { removeAppAccess(shown(), key); }));
     m_subscriptions.push_back(
         detail.saveAttachmentRequested.connect([this](std::string name) { saveAttachment(name); }));
     m_subscriptions.push_back(detail.editRequested.connect([this, shown] {
@@ -307,6 +311,14 @@ void BrowserController::showSelected()
             data.weakPassword = issues->weak;
             data.reusedBy = issues->reusedBy;
         }
+        if (keyringItem && !data.inRecentlyDeleted && keyringItem(uuid)) {
+            std::vector<ui::EntryDetailData::AppAccess> apps;
+            for (const secrets::Program& program : secrets::accessListOf(*entry).programs) {
+                const ProgramName name = programName(program);
+                apps.push_back({secrets::programKey(program), name.name, name.notes.empty() ? std::string() : name.notes.front()});
+            }
+            data.appsWithAccess = std::move(apps);
+        }
         m_window.entryDetail().setEntry(std::move(data));
     } else
         m_window.entryDetail().setEntry(std::nullopt);
@@ -403,6 +415,15 @@ void BrowserController::setQualityCheck(const model::Uuid& uuid, bool check)
     edited.qualityCheck = check;
     if (m_services.session.updateEntry(uuid, edited))
         toast(check ? tr("Security recommendations shown again.") : tr("Recommendation hidden."));
+}
+
+void BrowserController::removeAppAccess(const model::Uuid& uuid, const std::string& key)
+{
+    const model::Entry* entry = m_services.session.findEntry(uuid);
+    if (!entry)
+        return;
+    if (const auto value = secrets::accessWithout(*entry, key))
+        m_services.session.setEntryCustomData(uuid, secrets::AccessKey, *value);
 }
 
 void BrowserController::deletePasskey(const model::Uuid& uuid)

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "model/model.h"
 #include "secrets/importer.h"
 #include "shell/keyringsetup.h"
 
@@ -100,6 +101,9 @@ public:
     bool isServing() const { return m_status.state == KeyringStatus::State::Serving; }
     const KeyringStatus& status() const { return m_status; }
     const std::string& groupName() const { return m_options.groupName; }
+    // In the group served, whether serving or not: its access list
+    // applies (secrets/access.h).
+    bool isServedEntry(const model::Uuid& uuid) const;
     secrets::Server* server() const { return m_server.get(); }
     std::string activationFile() const;
     HandOverSteps handOverSteps() const;

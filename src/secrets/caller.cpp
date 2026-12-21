@@ -53,16 +53,17 @@ std::string executableOf(uint32_t processId, int processFd, bool& pinned)
     return executable;
 }
 
-dbus::PendingCall identifyCaller(dbus::Connection* bus, const std::string& busName, std::function<void(Caller)> done)
+dbus::PendingCall identifyCaller(dbus::Connection* bus, const std::string& busName, std::function<void(Caller)> done,
+                                 const ProgramRules& rules)
 {
     if (!bus) {
-        done(Caller{busName, std::nullopt, std::nullopt, {}, false});
+        done(Caller{busName, std::nullopt, std::nullopt, {}, false, {}});
         return {};
     }
     dbus::Message call = bus->newMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                                             "GetConnectionCredentials");
     call.append(busName);
-    return bus->callAsync(call, [busName, done = std::move(done)](const dbus::Reply& reply) {
+    return bus->callAsync(call, [busName, rules, done = std::move(done)](const dbus::Reply& reply) {
         Caller caller;
         caller.busName = busName;
         const std::optional<dbus::VariantMap> credentials = reply.value<dbus::VariantMap>();
@@ -79,6 +80,19 @@ dbus::PendingCall identifyCaller(dbus::Connection* bus, const std::string& busNa
                 fd = descriptor->fd();
             if (caller.processId)
                 caller.executable = executableOf(*caller.processId, fd, caller.pinned);
+            // Only a pinned process is walked from: else its parents could
+            // be another's.
+            if (caller.pinned) {
+                if (const std::optional<ProcessInfo> process = readProcess(*caller.processId, fd))
+                    caller.program = identifyProgram(*process, systemProcesses(), rules);
+            } else if (!caller.executable.empty() && caller.processId) {
+                // A bus without process descriptors: the executable alone.
+                if (const std::optional<ProcessInfo> process = readProcess(*caller.processId, -1)) {
+                    const Program program = identifyProgram(*process, {}, rules);
+                    if (program.kind == Program::Kind::Executable || program.kind == Program::Kind::Script)
+                        caller.program = program;
+                }
+            }
         }
         done(std::move(caller));
     });

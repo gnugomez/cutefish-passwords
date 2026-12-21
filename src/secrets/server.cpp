@@ -32,8 +32,9 @@ Server::Impl::Impl(Store& store, Prompter& prompter, dbus::Connection* bus, Serv
     , knownUnlocked(store.isUnlocked())
 {
     if (!this->options.identify) {
-        this->options.identify = [bus](const std::string& name, std::function<void(Caller)> done) {
-            return identifyCaller(bus, name, std::move(done));
+        this->options.identify = [bus, rules = this->options.programRules](const std::string& name,
+                                                                          std::function<void(Caller)> done) {
+            return identifyCaller(bus, name, std::move(done), rules);
         };
     }
     subscriptions.push_back(store.lockStateChanged.connect([this](bool unlocked) { lockStateChanged(unlocked); }));
@@ -50,6 +51,13 @@ Server::Impl::~Impl()
     subscriptions.clear();
     unlockPrompt.reset();
     identifying.reset();
+    accessPrompt.reset();
+    accessAsks.clear();
+    identities.clear();
+    std::vector<AccessWait> accessCalls = std::move(accessWaits);
+    accessWaits.clear();
+    for (AccessWait& call : accessCalls)
+        call.finish(false);
     std::vector<WaitingCall> calls = std::move(waiting);
     waiting.clear();
     for (WaitingCall& call : calls) {
@@ -125,6 +133,7 @@ void Server::Impl::clientGone(const std::string& name)
     }
     std::erase_if(waiters, [&name](const Waiter& waiter) { return waiter.owner == name; });
     dropPortalRequests(name);
+    forgetConnection(name);
 }
 
 size_t Server::Impl::countOwned(const std::string& owner) const
@@ -219,6 +228,10 @@ void Server::Impl::lockStateChanged(bool unlocked)
         emitCollectionProperties({"Locked", "Items"});
         if (serviceObject && !collectionObjects.empty())
             serviceObject->emitSignal("CollectionChanged", dbus::ObjectPath{collectionObjects.front()->path()});
+    }
+    if (!unlocked) {
+        grants.clear();
+        endAccessQuestions();
     }
     if (unlocked) {
         quiet = false;
@@ -415,7 +428,7 @@ size_t Server::promptCount() const
 
 size_t Server::waitingCallCount() const
 {
-    return d->waiting.size();
+    return d->waiting.size() + d->accessWaits.size();
 }
 
 bool Server::isAskingToUnlock() const

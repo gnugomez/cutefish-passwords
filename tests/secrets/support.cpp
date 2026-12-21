@@ -180,6 +180,36 @@ bool MemoryStore::removeEntry(const model::Uuid& uuid)
     return true;
 }
 
+bool MemoryStore::setEntryCustomData(const model::Uuid& uuid, const std::string& key,
+                                     std::optional<std::string> value)
+{
+    if (!m_unlocked)
+        return false;
+    for (Stored& stored : m_entries) {
+        if (stored.entry.uuid != uuid)
+            continue;
+        std::vector<model::CustomDataItem>& items = stored.entry.customData;
+        const auto found = std::find_if(items.begin(), items.end(),
+                                        [&key](const model::CustomDataItem& item) { return item.key == key; });
+        if (!value) {
+            if (found == items.end())
+                return false;
+            items.erase(found);
+        } else if (found == items.end()) {
+            items.push_back({key, *value, now});
+        } else if (found->value == *value) {
+            return false;
+        } else {
+            found->value = *value;
+            found->lastModification = now;
+        }
+        stored.entry.times.lastModification = now;
+        written();
+        return true;
+    }
+    return false;
+}
+
 bool MemoryStore::setCollectionLabel(const std::string& label)
 {
     if (!m_unlocked || label.empty())
@@ -256,6 +286,35 @@ PromptHandle FakePrompter::unlock(const UnlockRequest& request, std::function<vo
             ++withdrawn;
         }
     });
+}
+
+PromptHandle FakePrompter::access(const AccessRequest& request, std::function<void(AccessDecision)> done)
+{
+    accessRequests.push_back(request);
+    if (accessAnswer) {
+        done(*accessAnswer);
+        return {};
+    }
+    const int generation = ++*m_accessGeneration;
+    std::weak_ptr<int> current = m_accessGeneration;
+    m_accessDone = std::move(done);
+    return PromptHandle([this, current, generation] {
+        const auto alive = current.lock();
+        if (alive && *alive == generation && m_accessDone) {
+            m_accessDone = nullptr;
+            ++accessWithdrawn;
+        }
+    });
+}
+
+bool FakePrompter::answerAccess(AccessDecision decision)
+{
+    if (!m_accessDone)
+        return false;
+    auto done = std::move(m_accessDone);
+    m_accessDone = nullptr;
+    done(decision);
+    return true;
 }
 
 bool FakePrompter::answer(bool unlocked)
