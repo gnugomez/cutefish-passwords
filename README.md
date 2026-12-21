@@ -225,21 +225,22 @@ application does not show are kept.
   socket: a program running as you that takes the socket's place can
   collect it and use it as that browser.
 - Any program running as you can read the Keyring group while the
-  database is unlocked. The application's process stays readable by a
-  debugger (its file dialogs go through the desktop portal, which refuses
-  a process that is not): where the system's ptrace restriction (Yama's
-  `kernel.yama.ptrace_scope`) is 0 or missing, any program running as you
-  can read the memory of an unlocked instance, and Settings > General
-  says so. Passwords protects the file at rest and from other users, not
-  from malware running in your session.
-- No core file is written by the kernel; a crash collector the system
-  pipes cores to decides for itself (the common one honours the limit).
+  database is unlocked. The application's process cannot be debugged or
+  have its memory read by other programs running as you, whatever the
+  system's ptrace policy; root still can. Its file dialogs run in a small
+  helper process, which holds nothing secret, because the desktop portal
+  refuses a process that cannot be inspected. Passwords protects the file
+  at rest and from other users, not from malware running in your session:
+  such a program can still read the Keyring group or a copied password,
+  or change its settings, such as the sync commands it runs.
+- The kernel writes no core file of the application and hands none to a
+  crash collector.
 - With Unlock with System Password on, locking is weaker: the key stays
   in the process, encrypted under a key kept in the kernel's keyring for
   this process only, and anyone who knows your system password can open
-  the locked database in your session. A program that can debug yours
-  (same user) can read it at any time while locked, as it could read an
-  unlocked database: what it gets opens the file and its backups. It is
+  the locked database in your session. Root can read it at any time while
+  locked, as it could read an unlocked database: what it gets opens the
+  file and its backups. It is
   forgotten before a sleep that may write memory to disk, and it is
   unavailable where the system's rules would unlock without asking.
 - Backups are encrypted with the key in use when they were written: after

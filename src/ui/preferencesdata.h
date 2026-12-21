@@ -205,8 +205,6 @@ struct PreferencesData
     bool quickUnlock = false;
     int quickUnlockMinutes = 24 * 60;
     QuickUnlockProblem quickUnlockProblem = QuickUnlockProblem::None;
-    // Other programs of the user may read the application's memory.
-    bool memoryReadableByOthers = false;
     // The entry list in single-line rows.
     bool compactList = false;
 

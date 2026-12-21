@@ -47,8 +47,7 @@ struct Shell::MainWindow
         , controller(window, services)
         , browser(window, services)
         , editing(window, services, browser)
-        , settings(window, services, SettingsSources{&integration, options.backupDirectory, &keyring, sync,
-                                                   options.memoryReadableByOthers})
+        , settings(window, services, SettingsSources{&integration, options.backupDirectory, &keyring, sync})
         , importer(window, services, options.trashDirectory)
         , activity(&window.window(), std::move(onActivity))
     {
@@ -114,9 +113,15 @@ Shell::Shell(Services& services, ShellOptions options)
         applyPreferences();
         quitIfIdle();
     }));
+    m_lastState = m_services.session.state();
     m_subscriptions.push_back(m_services.session.stateChanged.connect([this](app::State state) {
         if (state != app::State::Unlocked)
             m_services.clipboard.clearSecret();
+        // A dialog asked for while unlocked, such as where an attachment
+        // goes, is not answered once locked.
+        if (m_lastState == app::State::Unlocked && state != app::State::Unlocked)
+            m_services.files.cancel();
+        m_lastState = state;
     }));
 
     const std::string path = m_services.preferences.databasePath();
@@ -129,6 +134,7 @@ Shell::Shell(Services& services, ShellOptions options)
 Shell::~Shell()
 {
     *m_alive = false;
+    m_services.files.cancel();
     // The windows' settings follow the keyring and the browsers: they go
     // first.
     m_main.reset();
@@ -206,6 +212,7 @@ void Shell::closeWindow()
         quit();
         return;
     }
+    m_services.files.cancel();
     // The close button's handler is still running on the window: it goes
     // once that is over.
     m_main->window.window().onCloseRequested = nullptr;
@@ -345,6 +352,7 @@ void Shell::quit()
     if (m_quitting)
         return;
     m_quitting = true;
+    m_services.files.cancel();
     // Programs waiting for the keyring are answered and the name released
     // before the last save, which may take a while.
     m_keyring->shutdown();

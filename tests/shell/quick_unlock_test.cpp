@@ -320,25 +320,6 @@ TEST_F(QuickUnlockShellTest, ARuleChangedSinceIsCaughtAtUnlock)
     EXPECT_EQ(driver().text("unlock:error"), "This system’s rules would unlock without asking for your password.");
 }
 
-TEST_F(QuickUnlockShellTest, SettingsWarnWhereOtherProgramsMayReadMemory)
-{
-    startUnlocked();
-    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::General);
-    ASSERT_NE(dialog, nullptr);
-    EXPECT_FALSE(dialog->shows("preferences:memoryNote"));
-    dialog.reset();
-    shell.reset();
-
-    memoryReadableByOthers = true;
-    start();
-    dialog = openSettings(ui::SettingsSection::General);
-    ASSERT_NE(dialog, nullptr);
-    scrollTo(*dialog, "page:general", "preferences:memoryNote");
-    EXPECT_TRUE(dialog->shows("preferences:memoryNote"));
-    EXPECT_EQ(dialog->text("preferences:memoryNote"),
-              "On this system, other programs you run can read this app’s memory, and with it an unlocked database.");
-}
-
 TEST_F(QuickUnlockShellTest, WithoutAKeyringSettingsSaySo)
 {
     keptKeys->available = false;

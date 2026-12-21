@@ -17,6 +17,7 @@
 #include "hardening.h"
 #include "hardware/keys.h"
 #include "shell/desktopservices.h"
+#include "shell/filedialogs.h"
 #include "shell/services.h"
 #include "shell/shell.h"
 
@@ -48,11 +49,12 @@ static constexpr const char* kIcon = "cutefish-passwords";
 
 int main(int argc, char** argv)
 {
+    // Before anything runs that could hold a secret; the file dialogs, which
+    // the portal would refuse from this process, run in a helper.
+    hardening::refuseTracing();
     // A peer that closes its end (a sandboxed app's secret pipe, a client's
     // socket) must fail that write, not end the application.
     std::signal(SIGPIPE, SIG_IGN);
-    // Not hardening::refuseTracing(): see there.
-    hardening::disableCoreDumps();
 
     base::CommandLineParser parser;
     parser.setApplicationDescription("Cutefish Passwords");
@@ -120,13 +122,14 @@ int main(int argc, char** argv)
     app::ToolkitClipboard clipboard;
     app::ClipboardGuard guard(clipboard, app::loopTimers());
     auto resumed = systemEvents.resumed.connect([&guard] { guard.resumed(); });
-    shell::PortalFileDialogs files;
+    shell::HelperFileDialogs::Options fileDialogs;
+    fileDialogs.helperPath = PASSWORDS_FILE_DIALOG_PATH;
+    shell::HelperFileDialogs files(std::move(fileDialogs));
     shell::DesktopUrlOpener urls;
     shell::Services services{session, preferences, guard, files, urls, app::systemClock(), app::loopTimers()};
 
     shell::ShellOptions options;
     options.restoresSize = true;
-    options.memoryReadableByOthers = hardening::othersMayTrace("/proc/sys/kernel/yama/ptrace_scope");
     options.iconSource = kIcon;
     options.exit = [&application] { application.quit(); };
     options.backupDirectory = backups;

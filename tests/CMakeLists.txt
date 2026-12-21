@@ -100,6 +100,7 @@ add_subdirectory(app)
 add_subdirectory(secrets)
 add_subdirectory(browser)
 add_subdirectory(ui)
+add_subdirectory(filedialog)
 add_subdirectory(shell)
 
 # Each bus test program, started without its private bus, refuses to run

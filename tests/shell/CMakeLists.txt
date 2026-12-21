@@ -11,6 +11,17 @@ passwords_add_test(passwords-shell-logic-tests logic
     SOURCES logic_test.cpp trash_test.cpp
     LIBRARIES passwords-shell passwords-app-test-support)
 
+# The application's side of the file dialogs, over a fake helper.
+add_executable(passwords-fake-file-dialog fake_file_dialog.cpp)
+target_link_libraries(passwords-fake-file-dialog PRIVATE passwords-filedialog-protocol)
+target_compile_options(passwords-fake-file-dialog PRIVATE -Wall -Wextra)
+passwords_add_test(passwords-shell-file-dialog-tests logic
+    SOURCES filedialogs_test.cpp
+    LIBRARIES passwords-shell passwords-app-test-support)
+target_compile_definitions(passwords-shell-file-dialog-tests PRIVATE
+    PASSWORDS_TEST_FAKE_FILE_DIALOG="$<TARGET_FILE:passwords-fake-file-dialog>")
+add_dependencies(passwords-shell-file-dialog-tests passwords-fake-file-dialog)
+
 # The whole application, headless, over a real session on scratch files.
 passwords_add_test(passwords-shell-scenario-tests scenario
     SOURCES
