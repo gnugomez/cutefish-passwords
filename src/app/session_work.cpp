@@ -27,6 +27,12 @@ Credentials::~Credentials()
         wipe(*password);
 }
 
+KeyChange::~KeyChange()
+{
+    if (password)
+        wipe(*password);
+}
+
 namespace work {
 
 Keys::~Keys()
@@ -103,24 +109,29 @@ static UnlockError unlockErrorForCode(kdbx::ErrorCode code)
     return UnlockError::UnsupportedFormat;
 }
 
+static std::optional<UnlockError> addKeyFile(const std::string& path, kdbx::CompositeKey& key, std::string& detail)
+{
+    vault::FileRead keyFile = vault::readFile(path, vault::kMaxKeyFileSize);
+    if (!keyFile) {
+        detail = keyFile.detail;
+        return UnlockError::UnreadableKeyFile;
+    }
+    const bool valid = key.setKeyFile(keyFile.bytes);
+    wipe(keyFile.bytes);
+    if (!valid) {
+        detail = "Damaged key file " + path;
+        return UnlockError::UnreadableKeyFile;
+    }
+    return std::nullopt;
+}
+
 // The composite key, or the reason the key file spoiled it.
 static std::optional<UnlockError> compose(const Credentials& credentials, kdbx::CompositeKey& key, std::string& detail)
 {
     if (credentials.password)
         key.setPassword(*credentials.password);
-    if (!credentials.keyFilePath.empty()) {
-        vault::FileRead keyFile = vault::readFile(credentials.keyFilePath, vault::kMaxKeyFileSize);
-        if (!keyFile) {
-            detail = keyFile.detail;
-            return UnlockError::UnreadableKeyFile;
-        }
-        const bool valid = key.setKeyFile(keyFile.bytes);
-        wipe(keyFile.bytes);
-        if (!valid) {
-            detail = "Damaged key file " + credentials.keyFilePath;
-            return UnlockError::UnreadableKeyFile;
-        }
-    }
+    if (!credentials.keyFilePath.empty())
+        return addKeyFile(credentials.keyFilePath, key, detail);
     return std::nullopt;
 }
 
@@ -245,6 +256,33 @@ KeyResult deriveKey(const Credentials& credentials, const kdbx::KdfParameters& p
         return result;
     }
     return derived;
+}
+
+KeyResult changeKey(const Keys& current, const KeyChange& change, const kdbx::KdfParameters& parameters,
+                    const KeyAccess* access)
+{
+    KeyResult result;
+    if (!current.composite) {
+        result.error = UnlockError::WrongKey;
+        return result;
+    }
+    auto composite = std::make_shared<kdbx::CompositeKey>(*current.composite);
+    if (change.replacesPassword) {
+        if (change.password)
+            composite->setPassword(*change.password);
+        else
+            composite->clearPassword();
+    }
+    if (change.replacesKeyFile) {
+        composite->clearKeyFile();
+        if (!change.keyFilePath.empty()) {
+            if (const std::optional<UnlockError> error = addKeyFile(change.keyFilePath, *composite, result.detail)) {
+                result.error = error;
+                return result;
+            }
+        }
+    }
+    return rekey(current, current.hardware, parameters, access, std::move(composite));
 }
 
 CreateResult create(const std::string& path, model::Database database, const Credentials& credentials,

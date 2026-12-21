@@ -7,28 +7,16 @@
 #include "ui/style.h"
 #include "ui/widgets.h"
 
-#include "base/event_loop.h"
 #include "base/i18n.h"
 #include "ui/button.h"
 #include "ui/label.h"
 #include "ui/switch.h"
-
-#include <memory>
 
 using namespace cutefish::ui;
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
 
 namespace passwords::ui {
-
-// A row may be telling of its own press: rows taken out go once the event
-// is done with them.
-static void takeLater(Card* card, View* row)
-{
-    std::shared_ptr<View> old = card->takeChild(row);
-    if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
-        loop->post([old] {});
-}
 
 BrowsersPage::BrowsersPage(SettingsContext& context)
     : SettingsPage(context, "page:browsers")
@@ -52,11 +40,6 @@ BrowsersPage::BrowsersPage(SettingsContext& context)
     m_browsersLabel = add<SectionLabel>();
     m_browsersCard = add<Card>();
     m_browsersCard->setName("preferences:browserList");
-    m_pairingsLabel = add<SectionLabel>();
-    m_pairingsCard = add<Card>();
-    m_pairingsCard->setName("preferences:pairings");
-    m_pairingsNote = add<Footnote>();
-    m_pairingsNote->setName("preferences:pairingsNote");
     retranslate();
 }
 
@@ -77,7 +60,7 @@ static std::string browserState(const PreferencesData::Browser& browser)
 void BrowsersPage::rebuildBrowsers()
 {
     for (SettingRow* row : m_browserRows)
-        takeLater(m_browsersCard, row);
+        removeLater(m_browsersCard, row);
     m_browserRows.clear();
     m_browserSwitches.clear();
     m_shownBrowsers = data().browsers;
@@ -92,23 +75,6 @@ void BrowsersPage::rebuildBrowsers()
         control->onToggled = [this, id](bool on) { m_context.browserToggled.emit(id, on); };
         m_browserRows.push_back(row);
         m_browserSwitches.push_back(control);
-    }
-}
-
-void BrowsersPage::rebuildPairings()
-{
-    for (DetailRow* row : m_pairingRows)
-        takeLater(m_pairingsCard, row);
-    m_pairingRows.clear();
-    m_shownPairings = data().pairings;
-    for (size_t i = 0; i < m_shownPairings.size(); ++i) {
-        const std::string name = m_shownPairings[i];
-        auto* row = m_pairingsCard->addChild<DetailRow>("preferences:pairing:" + name);
-        row->title()->setText(name);
-        row->button()->setText(tr("Remove…"));
-        row->setSeparatorVisible(i + 1 < m_shownPairings.size());
-        row->button()->onClicked = [this, name] { m_context.forgetPairingRequested.emit(name); };
-        m_pairingRows.push_back(row);
     }
 }
 
@@ -158,15 +124,7 @@ void BrowsersPage::update()
     const bool listed = on && !data.browsers.empty();
     m_browsersLabel->setVisible(listed);
     m_browsersCard->setVisible(listed);
-
-    if (data.pairings != m_shownPairings)
-        rebuildPairings();
-    const bool pairings = data.databaseUnlocked && !data.pairings.empty();
-    m_pairingsLabel->setVisible(pairings);
-    m_pairingsCard->setVisible(pairings);
-    m_pairingsNote->setVisible(pairings);
     m_browsersCard->requestLayout();
-    m_pairingsCard->requestLayout();
     relayout();
 }
 
@@ -176,11 +134,6 @@ void BrowsersPage::retranslate()
     m_switchRow->label()->setText(tr("Browser Integration"));
     m_state->label()->setText(tr("Status"));
     m_browsersLabel->label()->setText(tr("Browsers on This Computer"));
-    m_pairingsLabel->label()->setText(tr("Paired with This Database"));
-    m_pairingsNote->setText(tr("A paired browser asks for logins without pairing again. Removing one makes it ask to "
-                               "pair the next time it connects."));
-    m_shownPairings.clear();
-    rebuildPairings();
     m_shownBrowsers.clear();
     update();
 }

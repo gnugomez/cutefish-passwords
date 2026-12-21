@@ -8,11 +8,12 @@
 #include "ui/widgets.h"
 
 #include "base/i18n.h"
-#include "base/locale.h"
 #include "ui/button.h"
 #include "ui/color_provider.h"
 #include "ui/label.h"
 #include "ui/painter.h"
+#include "ui/row_combo_box.h"
+#include "ui/switch.h"
 #include "ui/theme.h"
 
 #include <algorithm>
@@ -21,7 +22,6 @@
 using namespace cutefish::ui;
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
-using cutefish::i18n::trn;
 
 namespace passwords::ui {
 
@@ -108,22 +108,55 @@ protected:
     }
 };
 
+static std::vector<std::string> durationTexts(const std::vector<int>& choices)
+{
+    std::vector<std::string> texts;
+    for (const int seconds : choices)
+        texts.push_back(durationText(seconds));
+    return texts;
+}
+
 GeneralPage::GeneralPage(SettingsContext& context)
     : SettingsPage(context, "page:general")
 {
     m_database = add<DatabaseCard>();
     m_database->reveal->onClicked = [this] { m_context.revealDatabaseRequested.emit(); };
+    auto* settingsCard = add<Card>();
+    m_databaseSettings = settingsCard->addChild<DetailRow>("preferences:databaseSettings");
+    m_databaseSettings->setSeparatorVisible(false);
+    m_databaseSettings->button()->onClicked = [this] { m_context.databaseSettingsRequested.emit(); };
 
-    m_detailsLabel = add<SectionLabel>();
-    m_details = add<Card>();
-    m_format = valueLabel(m_details->addChild<SettingRow>(std::string()), "preferences:format");
-    m_cipher = valueLabel(m_details->addChild<SettingRow>(std::string()), "preferences:cipher");
-    m_kdf = valueLabel(m_details->addChild<SettingRow>(std::string()), "preferences:kdf");
-    auto* contents = m_details->addChild<SettingRow>(std::string());
-    contents->setSeparatorVisible(false);
-    m_contents = valueLabel(contents, "preferences:contents");
-    m_lockedNote = add<Footnote>();
-    m_lockedNote->setName("preferences:lockedNote");
+    m_lockLabel = add<SectionLabel>();
+    auto* lockCard = add<Card>();
+    m_lockAfterRow = lockCard->addChild<SettingRow>(std::string());
+    m_lockAfterRow->setName("preferences:lockAfterRow");
+    m_lockAfter = m_lockAfterRow->setControl<RowComboBox>();
+    m_lockAfter->setName("preferences:lockAfter");
+    m_lockAfter->onActivated = [this](int index) {
+        data().lockAfterSeconds = lockAfterChoices()[size_t(index)];
+        m_context.commit();
+    };
+    m_lockWithScreenRow = lockCard->addChild<SettingRow>(std::string());
+    m_lockWithScreenRow->setName("preferences:lockWithScreenRow");
+    m_lockWithScreenRow->setSeparatorVisible(false);
+    m_lockWithScreen = m_lockWithScreenRow->setControl<Switch>();
+    m_lockWithScreen->setName("preferences:lockWithScreen");
+    m_lockWithScreen->onToggled = [this](bool on) {
+        data().lockWithScreen = on;
+        m_context.commit();
+    };
+
+    m_clipboardLabel = add<SectionLabel>();
+    auto* clipboardCard = add<Card>();
+    m_clearClipboardRow = clipboardCard->addChild<SettingRow>(std::string());
+    m_clearClipboardRow->setName("preferences:clearClipboardRow");
+    m_clearClipboardRow->setSeparatorVisible(false);
+    m_clearClipboard = m_clearClipboardRow->setControl<RowComboBox>();
+    m_clearClipboard->setName("preferences:clearClipboard");
+    m_clearClipboard->onActivated = [this](int index) {
+        data().clearClipboardSeconds = clearClipboardChoices()[size_t(index)];
+        m_context.commit();
+    };
 
     m_otherLabel = add<SectionLabel>();
     auto* actions = add<Card>();
@@ -142,13 +175,6 @@ std::string GeneralPage::title() const
     return tr("General");
 }
 
-static std::string savedText(int64_t seconds)
-{
-    using cutefish::base::DateTime;
-    using cutefish::base::Locale;
-    return Locale::system().toString(DateTime::fromSecondsSinceEpoch(seconds), Locale::FormatType::Short);
-}
-
 void GeneralPage::update()
 {
     const PreferencesData& data = m_context.data;
@@ -161,7 +187,7 @@ void GeneralPage::update()
     if (database && info.sizeBytes) {
         summary = byteSizeText(*info.sizeBytes);
         if (info.modified)
-            summary = format(tr("{size}, saved {date}"), {{"size", summary}, {"date", savedText(*info.modified)}});
+            summary = format(tr("{size}, saved {date}"), {{"size", summary}, {"date", savedDateText(*info.modified)}});
     } else if (database) {
         summary = tr("The file can’t be read now.");
     }
@@ -169,48 +195,28 @@ void GeneralPage::update()
     m_database->reveal->setVisible(database && data.canRevealDatabase);
     m_database->requestLayout();
 
-    m_format->setText(info.format);
-    m_cipher->setText(info.cipher);
-    const cutefish::base::Locale& locale = cutefish::base::Locale::system();
-    if (info.keyDerivation == "AES-KDF") {
-        m_kdf->setText(format(trn("{kdf}, {count} round", "{kdf}, {count} rounds", info.kdfIterations),
-                              {{"kdf", info.keyDerivation}, {"count", locale.toString(int64_t(info.kdfIterations))}}));
-    } else {
-        const std::string memory =
-            info.kdfMemoryBytes >= (1u << 20)
-                ? format(tr("{count} MiB"), {{"count", locale.toString(int64_t(info.kdfMemoryBytes >> 20))}})
-                : format(tr("{count} KiB"), {{"count", locale.toString(int64_t(info.kdfMemoryBytes >> 10))}});
-        m_kdf->setText(format(trn("{kdf}, {memory}, {count} pass", "{kdf}, {memory}, {count} passes",
-                                  info.kdfIterations),
-                              {{"kdf", info.keyDerivation},
-                               {"memory", memory},
-                               {"count", locale.toString(int64_t(info.kdfIterations))}}));
-    }
-    const std::string entries = format(trn("{count} item", "{count} items", info.entries),
-                                       {{"count", locale.toString(int64_t(info.entries))}});
-    const std::string groups = format(trn("{count} group", "{count} groups", info.groups),
-                                      {{"count", locale.toString(int64_t(info.groups))}});
-    m_contents->setText(format(tr("{entries} in {groups}"), {{"entries", entries}, {"groups", groups}}));
-    const bool details = database && info.unlocked;
-    m_detailsLabel->setVisible(database);
-    m_details->setVisible(details);
-    m_lockedNote->setVisible(database && !details);
+    static_cast<View*>(m_databaseSettings->parent())->setVisible(database);
+    m_databaseSettings->detail()->setText(
+        data.databaseUnlocked ? tr("Its name, password, key file and hardware key, and the browsers paired with it.")
+                              : tr("Unlock the database to change its name, password and key file."));
+    m_databaseSettings->button()->setEnabled(data.databaseUnlocked);
+    m_databaseSettings->requestLayout();
 
     m_change->title()->setText(database ? tr("Open Another Database") : tr("Open a Database"));
     m_change->button()->setText(database ? tr("Change…") : tr("Open…"));
     m_syncNote->setVisible(true);
+
+    m_lockAfter->setCurrentIndex(int(choiceIndex(lockAfterChoices(), data.lockAfterSeconds)));
+    m_lockWithScreen->setChecked(data.lockWithScreen);
+    m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), data.clearClipboardSeconds)));
     relayout();
 }
 
 void GeneralPage::retranslate()
 {
     m_database->reveal->setText(tr("Show in Files"));
-    m_detailsLabel->label()->setText(tr("Encryption"));
-    static_cast<SettingRow*>(m_format->parent())->label()->setText(tr("Format"));
-    static_cast<SettingRow*>(m_cipher->parent())->label()->setText(tr("Cipher"));
-    static_cast<SettingRow*>(m_kdf->parent())->label()->setText(tr("Key Derivation"));
-    static_cast<SettingRow*>(m_contents->parent())->label()->setText(tr("Contents"));
-    m_lockedNote->setText(tr("Unlock the database to see how it is encrypted and what it holds."));
+    m_databaseSettings->title()->setText(tr("Database Settings"));
+    m_databaseSettings->button()->setText(tr("Open…"));
     m_otherLabel->label()->setText(tr("Other Databases"));
     m_change->detail()->setText(tr("Passwords works with one database at a time. The one open now stays as it is."));
     m_create->title()->setText(tr("New Database"));
@@ -218,6 +224,16 @@ void GeneralPage::retranslate()
     m_create->button()->setText(tr("New…"));
     m_syncNote->setText(tr("The database is a single file. To use it on other devices, keep it in a folder that a "
                            "sync service carries, and open the same file there with any app that reads KDBX."));
+    m_lockLabel->label()->setText(tr("Locking"));
+    m_lockAfterRow->label()->setText(tr("Lock After Inactivity"));
+    m_lockAfter->setItems(durationTexts(lockAfterChoices()));
+    m_lockWithScreenRow->label()->setText(tr("Lock When the Screen Locks"));
+    m_lockWithScreenRow->setDetail(tr("Also when the computer goes to sleep."));
+    m_clipboardLabel->label()->setText(tr("Clipboard"));
+    m_clearClipboardRow->label()->setText(tr("Clear Copied Passwords"));
+    m_clearClipboardRow->setDetail(tr("A copied password or code leaves the clipboard after this time, if it is "
+                                      "still there."));
+    m_clearClipboard->setItems(durationTexts(clearClipboardChoices()));
     update();
 }
 

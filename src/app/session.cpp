@@ -272,6 +272,11 @@ void Session::lock()
         m_job.cancel();
         m_jobKind = Job::None;
     }
+    // A new password not saved yet does not outlive the lock: the last save
+    // writes what opened the database.
+    const bool keyChangeDropped = m_keyChangeDone != nullptr;
+    if (keyChangeUnsaved() && m_previousKey)
+        revertKeyChange();
 
     const bool unsaved = m_editGeneration > m_savedGeneration || m_previousKey;
     if (unsaved) {
@@ -289,10 +294,17 @@ void Session::lock()
     setState(State::Locked);
     if (credentialsDropped)
         credentialsChanged.emit(false);
+    if (keyChangeDropped) {
+        KeyChangeResult outcome;
+        outcome.locked = true;
+        finishKeyChange(outcome);
+    }
 }
 
 void Session::lockForKeyChange()
 {
+    if (keyChangeUnsaved() && m_previousKey)
+        revertKeyChange();
     const bool unsaved = m_editGeneration > m_savedGeneration || m_previousKey;
     if (unsaved && m_jobKind == Job::None) {
         work::SaveRequest request = saveRequest(true);
@@ -594,6 +606,13 @@ bool Session::setEntryCustomData(const model::Uuid& uuid, const std::string& key
     });
 }
 
+bool Session::renameDatabase(std::string name)
+{
+    return edit({}, [&](model::Database& database, model::Time now) {
+        return vault::renameDatabase(database, std::move(name), now);
+    });
+}
+
 // Saving ------------------------------------------------------------------
 
 void Session::scheduleSave()
@@ -712,6 +731,11 @@ void Session::saveDone(work::SaveOutcome outcome)
         setSaveState(SaveState::Idle);
         if (outcome.merged && vault::merge(*m_database, outcome.database).changed)
             databaseChanged.emit(DatabaseChange{DatabaseChange::Source::Merge, {}});
+        if (keyChangeUnsaved() && m_runningKeyGeneration >= m_keyChangeGeneration) {
+            KeyChangeResult changed;
+            changed.saved = true;
+            finishKeyChange(changed);
+        }
         break;
     case work::SaveOutcome::Kind::KeyChanged:
         lockForKeyChange();
@@ -721,11 +745,20 @@ void Session::saveDone(work::SaveOutcome outcome)
         if (outcome.notReady && retryNotReady(*m_saveTimer))
             break;
         m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure};
+        // The file still takes what opened the database: that stays.
+        const bool keyChangeFailed = keyChangeUnsaved();
+        if (keyChangeFailed && m_previousKey)
+            revertKeyChange();
         if (m_saveState == SaveState::Failed && outcome.keyFailure)
             saveStateChanged.emit(SaveState::Failed);
         setSaveState(SaveState::Failed);
         if (outcome.keyFailure)
             setKeyWait(KeyWait::Save);
+        if (keyChangeFailed) {
+            KeyChangeResult failed;
+            failed.saveFailure = m_saveFailure;
+            finishKeyChange(failed);
+        }
         break;
     }
     runPending();

@@ -5,6 +5,7 @@
 
 #include "shell/settingscontroller.h"
 #include "shell/windowcontroller.h"
+#include "ui/changepassworddialog.h"
 #include "ui/hardwarekeydialog.h"
 #include "ui/newdatabasedialog.h"
 #include "ui/unlockview.h"
@@ -175,7 +176,7 @@ TEST_F(HardwareShellTest, SettingsAddsAndRemovesTheKey)
     startUnlocked();
 
     SettingsController& settings = *shell->settings();
-    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::Security);
+    std::unique_ptr<TestDriver> dialog = openDatabaseSettings(ui::SettingsSection::DatabaseSecurity);
     ASSERT_NE(dialog, nullptr);
     EXPECT_EQ(dialog->text("preferences:hardwareKey"), "None");
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
@@ -223,7 +224,7 @@ TEST_F(HardwareShellTest, DeletingTheOlderBackupsIsOfferedOnceAfterTheChange)
     ASSERT_EQ(before.size(), 2u);
 
     SettingsController& settings = *shell->settings();
-    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::Security);
+    std::unique_ptr<TestDriver> dialog = openDatabaseSettings(ui::SettingsSection::DatabaseSecurity);
     ASSERT_TRUE(dialog->click("preferences:changeHardwareKey"));
     chooseFirstKey(settings.hardwareKeyDialog());
     cutefish::ui::ConfirmDialog* protect = settings.confirmation();
@@ -295,4 +296,55 @@ TEST_F(HardwareShellTest, ANewDatabaseCanBeProtectedWithAKey)
     EXPECT_EQ(session->hardwareKey(), (hardware::KeySlot{kSerial, 2}));
     EXPECT_EQ(preferences->hardwareKey(databasePath), (hardware::KeySlot{kSerial, 2}));
     EXPECT_TRUE(opensWithKey("a much longer passphrase"));
+}
+
+// A new password keeps the key: the key must answer for the change, and
+// without it the password from before stays.
+TEST_F(HardwareShellTest, ANewPasswordKeepsTheKey)
+{
+    writeProtectedDatabase();
+    preferences->setHardwareKey(databasePath, hardware::KeySlot{kSerial, 2});
+    hardwareKeys->plug(softwareKey());
+    start();
+    unlockWith(kPassword);
+    ASSERT_EQ(session->state(), app::State::Unlocked);
+    hardwareKeys->unplug(kSerial);
+    devicesChanged();
+
+    SettingsController& settings = *shell->settings();
+    std::unique_ptr<TestDriver> dialog = openDatabaseSettings(ui::SettingsSection::DatabaseSecurity);
+    ASSERT_NE(dialog, nullptr);
+    EXPECT_EQ(dialog->text("preferences:hardwareKey"), "Key 7654321, slot 2");
+    ASSERT_TRUE(dialog->click("preferences:changePassword"));
+    ui::ChangePasswordDialog* change = settings.changePasswordDialog();
+    ASSERT_NE(change, nullptr);
+    std::unique_ptr<TestDriver> form = driverFor(change->window());
+    const auto submit = [&form] {
+        form->focus("changePassword:current");
+        form->typeKey(cutefish::ui::key::letter('a'), cutefish::ui::ControlModifier);
+        form->typeText(kPassword);
+        form->focus("changePassword:password");
+        form->typeKey(cutefish::ui::key::letter('a'), cutefish::ui::ControlModifier);
+        form->typeText("a new password");
+        form->focus("changePassword:confirm");
+        form->typeKey(cutefish::ui::key::letter('a'), cutefish::ui::ControlModifier);
+        form->typeText("a new password");
+        EXPECT_TRUE(form->click("changePassword:change"));
+    };
+    submit();
+    ASSERT_TRUE(TestDriver::waitFor([this] { return !session->isChangingKey() && !session->isBusy(); }));
+    form->layout();
+    EXPECT_TRUE(change->isOpen());
+    EXPECT_EQ(form->text("changePassword:problem"), "Insert your hardware key.");
+    EXPECT_TRUE(opensWithKey(kPassword));
+    EXPECT_TRUE(session->checkPassword(kPassword));
+
+    hardwareKeys->plug(softwareKey());
+    devicesChanged();
+    submit();
+    ASSERT_TRUE(TestDriver::waitFor([this] { return !session->isChangingKey() && !session->isBusy(); }));
+    EXPECT_FALSE(change->isOpen());
+    EXPECT_TRUE(opensWithKey("a new password"));
+    EXPECT_FALSE(opensWithKey(kPassword));
+    EXPECT_EQ(session->hardwareKey(), (hardware::KeySlot{kSerial, 2}));
 }

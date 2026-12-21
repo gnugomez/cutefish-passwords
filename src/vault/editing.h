@@ -22,6 +22,10 @@ model::Uuid newUuid();
 // creates it), and every Meta timestamp at `now`.
 model::Database createDatabase(std::string name, model::Time now);
 
+// The database's own name, dated `now`; the root group keeps its own. False
+// when it already has that name.
+bool renameDatabase(model::Database& database, std::string name, model::Time now);
+
 // Takes the draft's content; gives it a new UUID, every time at `now` but
 // its expiry, and no history. Nullopt when the group does not exist.
 std::optional<model::Uuid> addEntry(model::Database& database, const model::Uuid& parentGroup, model::Entry draft, model::Time now);

@@ -82,6 +82,12 @@ std::unique_ptr<cutefish::ui::ConfirmDialog> addHardwareKeyConfirmation(cutefish
                                                                         const std::string& keyName);
 // Before the hardware key is taken off: the password alone opens it then.
 std::unique_ptr<cutefish::ui::ConfirmDialog> removeHardwareKeyConfirmation(cutefish::ui::Window* parent);
+// Before a key file is added, or another one takes its place: losing it
+// locks the database for good.
+std::unique_ptr<cutefish::ui::ConfirmDialog> addKeyFileConfirmation(cutefish::ui::Window* parent,
+                                                                    const std::string& fileName, bool replaces);
+// Before the key file is taken off.
+std::unique_ptr<cutefish::ui::ConfirmDialog> removeKeyFileConfirmation(cutefish::ui::Window* parent);
 // After new credentials were saved: the `count` backups kept before still
 // open with the old ones.
 std::unique_ptr<cutefish::ui::ConfirmDialog> deleteOlderBackupsConfirmation(cutefish::ui::Window* parent,

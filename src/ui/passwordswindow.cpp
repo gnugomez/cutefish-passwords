@@ -519,6 +519,13 @@ void PasswordsWindow::bindShortcuts()
             entryEditor().requestCancel();
     });
     m_window.addShortcut(ControlModifier, ',', [this] { preferencesRequested.emit(); });
+    // Shift turns the comma into another character on some layouts.
+    for (const uint32_t key : {uint32_t(','), uint32_t('<')}) {
+        m_window.addShortcut(ControlModifier | ShiftModifier, key, [this, browsing] {
+            if (browsing())
+                databaseSettingsRequested.emit();
+        });
+    }
     m_window.addShortcut(ControlModifier, key::letter('q'), [this] { quit(); });
 }
 
@@ -535,6 +542,12 @@ void PasswordsWindow::buildMainMenu()
     application->addSeparator();
     const size_t preferences = application->addItem(tr("Settings…"), [this] { preferencesRequested.emit(); });
     application->setItemKeyEquivalent(preferences, ",", ctrl);
+    const size_t databaseSettings =
+        application->addItem(tr("Database Settings…"), [this] { databaseSettingsRequested.emit(); });
+    application->setItemKeyEquivalent(databaseSettings, ",", ctrl | ShiftModifier);
+    application->onAboutToShow = [application, databaseSettings, browsing] {
+        application->setItemEnabled(databaseSettings, browsing());
+    };
     application->addSeparator();
     application->addItem(tr("Hide Passwords"), [this] { m_window.hideApplication(); });
     application->addSeparator();
@@ -615,6 +628,10 @@ void PasswordsWindow::openHeaderMenu()
     m_headerMenu->addSeparator();
     const size_t preferences = m_headerMenu->addItem(tr("Settings…"), [this] { preferencesRequested.emit(); });
     m_headerMenu->setItemKeyEquivalent(preferences, ",", ControlModifier);
+    const size_t databaseSettings =
+        m_headerMenu->addItem(tr("Database Settings…"), [this] { databaseSettingsRequested.emit(); });
+    m_headerMenu->setItemKeyEquivalent(databaseSettings, ",", ControlModifier | ShiftModifier);
+    m_headerMenu->setItemEnabled(databaseSettings, browsing);
     m_headerMenu->addItem(tr("About Passwords"), [this] { openAbout(); });
     HeaderButton* button = m_root->bar->menu;
     button->setChecked(true);

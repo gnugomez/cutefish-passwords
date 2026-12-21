@@ -16,6 +16,7 @@ static constexpr const char* kLastSidebarItem = "Interface/lastSidebarItem";
 static constexpr const char* kColumnWidths = "Interface/columnWidths";
 static constexpr const char* kSortOrder = "Interface/sortOrder";
 static constexpr const char* kSettingsSection = "Interface/settingsSection";
+static constexpr const char* kDatabaseSettingsSection = "Interface/databaseSettingsSection";
 static constexpr const char* kBrowserIntegration = "Browser/enabled";
 static constexpr const char* kKeyring = "Keyring/enabled";
 static constexpr const char* kKeyringAsks = "Keyring/askBeforeAccess";
@@ -129,6 +130,16 @@ std::string Preferences::settingsSection() const
 void Preferences::setSettingsSection(const std::string& section)
 {
     store(kSettingsSection, section);
+}
+
+std::string Preferences::databaseSettingsSection() const
+{
+    return m_settings.stringValue(kDatabaseSettingsSection);
+}
+
+void Preferences::setDatabaseSettingsSection(const std::string& section)
+{
+    store(kDatabaseSettingsSection, section);
 }
 
 std::string Preferences::lastSidebarItem() const

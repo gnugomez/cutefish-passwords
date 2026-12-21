@@ -77,20 +77,33 @@ struct KeyringData
     std::vector<std::string> loginLines;
 };
 
-// The pages of the Settings window, in the sidebar's order.
+// The two Settings windows: the application's, which works locked or
+// not, and the open database's, which needs it unlocked.
+enum class SettingsKind {
+    Application,
+    Database,
+};
+
+// The pages of both windows, each window's in its sidebar's order.
 enum class SettingsSection {
     General,
-    Security,
     Files,
     Browsers,
     Keyring,
+    DatabaseGeneral,
+    DatabaseSecurity,
+    DatabasePairings,
     ImportExport,
 };
 
+SettingsKind settingsKindOf(SettingsSection section);
+// The first page of the kind's window.
+SettingsSection firstSettingsSection(SettingsKind kind);
 // The page's identifier in the preferences file; "" for none.
 std::string settingsSectionId(SettingsSection section);
-// General for an identifier that names no section.
-SettingsSection settingsSectionFromId(const std::string& id);
+// The first page of the kind's window for an identifier that names none of
+// its pages.
+SettingsSection settingsSectionFromId(const std::string& id, SettingsKind kind = SettingsKind::Application);
 
 // The database file as the General page describes it. What only the
 // open database tells is there while it is unlocked.
@@ -98,7 +111,8 @@ struct DatabaseInfo
 {
     bool operator==(const DatabaseInfo&) const = default;
 
-    // The file's name and the folder it is in; empty without a database.
+    // The name saved in the database, else the file's name, and the folder
+    // it is in; empty without a database.
     std::string name;
     std::string folder;
     // Unset when the file cannot be read.
@@ -107,6 +121,8 @@ struct DatabaseInfo
     std::optional<int64_t> modified;
 
     bool unlocked = false;
+    // The name saved in the database; empty for none.
+    std::string databaseName;
     // Format and encryption, by their technical names ("KDBX 4.1",
     // "ChaCha20", "Argon2id").
     std::string format;
@@ -140,6 +156,13 @@ struct PreferencesData
     bool hardwareKeysAvailable = false;
     bool databaseUnlocked = false;
     std::string hardwareKey;
+    // What else opens it, while it is unlocked: a password, and a key file,
+    // with the path remembered for it, empty when none is.
+    bool hasPassword = false;
+    bool hasKeyFile = false;
+    std::string keyFilePath;
+    // A change of its password or key file is being made.
+    bool changingKey = false;
 
     // How saves put the file on disk: a new file replacing the old one,
     // or writing over it.

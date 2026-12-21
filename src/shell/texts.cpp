@@ -104,6 +104,18 @@ std::string saveFailureText(const app::SaveFailure& failure)
     }
 }
 
+std::string keyChangeFailureText(const app::KeyChangeResult& result)
+{
+    if (result.keyError)
+        return unlockErrorText(*result.keyError, app::isHardwareKeyError(*result.keyError));
+    if (result.saveFailure)
+        return format(tr("{reason} The database still opens as before."),
+                      {{"reason", saveFailureText(*result.saveFailure)}});
+    if (result.locked)
+        return tr("The database locked before the change was saved. It still opens as before.");
+    return tr("The change couldn’t be made. The database still opens as before.");
+}
+
 std::string touchKeyText()
 {
     return tr("Touch your hardware key.");

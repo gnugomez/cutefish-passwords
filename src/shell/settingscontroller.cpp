@@ -11,6 +11,7 @@
 #include "app/clipboard_guard.h"
 #include "app/preferences.h"
 #include "app/session.h"
+#include "ui/changepassworddialog.h"
 #include "ui/dialog_window.h"
 #include "ui/dialogs.h"
 #include "ui/hardwarekeydialog.h"
@@ -158,6 +159,7 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
     , m_services(services)
     , m_sources(std::move(sources))
     , m_settings(std::make_unique<ui::SettingsWindow>(&window.window()))
+    , m_databaseSettings(std::make_unique<ui::SettingsWindow>(&window.window(), ui::SettingsKind::Database))
 {
     ui::SettingsContext& context = m_settings->context();
     m_subscriptions.push_back(m_window.preferencesRequested.connect([this] { open(); }));
@@ -174,16 +176,7 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
     m_subscriptions.push_back(context.changeBackupFolderRequested.connect([this] { changeBackupFolder(); }));
     m_subscriptions.push_back(
         context.browserToggled.connect([this](std::string id, bool on) { toggleBrowser(id, on); }));
-    m_subscriptions.push_back(context.forgetPairingRequested.connect([this](std::string name) { forgetPairing(name); }));
-    m_subscriptions.push_back(context.hardwareKeyRequested.connect([this] { chooseHardwareKey(); }));
-    m_subscriptions.push_back(context.importRequested.connect([this] {
-        if (onImport)
-            onImport();
-    }));
-    m_subscriptions.push_back(context.saveCopyRequested.connect([this] {
-        if (onSaveCopy)
-            onSaveCopy();
-    }));
+    m_subscriptions.push_back(context.databaseSettingsRequested.connect([this] { openDatabaseSettings(); }));
     m_subscriptions.push_back(m_settings->sectionChanged.connect([this](ui::SettingsSection section) {
         m_services.preferences.setSettingsSection(ui::settingsSectionId(section));
     }));
@@ -191,41 +184,12 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
     app::Session& session = m_services.session;
     // Only while shown: on the way out the browser integration may be gone.
     m_subscriptions.push_back(session.stateChanged.connect([this](app::State) {
-        if (m_settings->isOpen())
+        if (m_settings->isOpen() || m_databaseSettings->isOpen())
             refresh();
     }));
     m_subscriptions.push_back(session.databaseChanged.connect([this](const app::DatabaseChange&) {
-        if (m_settings->isOpen())
+        if (m_settings->isOpen() || m_databaseSettings->isOpen())
             refresh();
-    }));
-    m_subscriptions.push_back(session.hardwareKeysChanged.connect([this] {
-        if (m_keyDialog && m_keyDialog->isOpen())
-            listKeys();
-    }));
-    m_subscriptions.push_back(session.credentialsChanged.connect([this](bool changed) {
-        if (!m_changingTo)
-            return;
-        const std::optional<hardware::KeySlot> key = *m_changingTo;
-        m_changingTo.reset();
-        app::Session& session = m_services.session;
-        if (changed) {
-            m_offerBackupCleanup = true;
-            m_services.preferences.setHardwareKey(session.databasePath(), session.hardwareKey());
-            m_window.toast().show(key ? tr("The database is now protected with the hardware key.")
-                                      : tr("The hardware key no longer protects the database."));
-        } else {
-            const app::UnlockError error = session.credentialFailure().value_or(app::UnlockError::HardwareKeyFailed);
-            m_window.toast().show(unlockErrorText(error, true), cutefish::ui::Toast::Long);
-        }
-        refresh();
-    }));
-    m_subscriptions.push_back(session.saveStateChanged.connect([this](app::SaveState state) {
-        if (state == app::SaveState::Idle)
-            offerBackupCleanup();
-    }));
-    m_subscriptions.push_back(session.stateChanged.connect([this](app::State state) {
-        if (state != app::State::Unlocked)
-            m_offerBackupCleanup = false;
     }));
     if (m_sources.browsers)
         m_subscriptions.push_back(m_sources.browsers->changed.connect([this] { refresh(); }));
@@ -236,6 +200,7 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
         }));
     m_subscriptions.push_back(context.keyringAction.connect(
         [this](ui::KeyringAction action, std::string text) { keyringRequested(action, text); }));
+    connectDatabaseSettings();
 }
 
 void SettingsController::keyringRequested(ui::KeyringAction action, const std::string& text)
@@ -326,8 +291,15 @@ ui::PreferencesData SettingsController::currentData() const
     data.database = databaseInfo(data.databasePath, open ? &session.database() : nullptr,
                                  open ? session.kdfParameters() : std::nullopt);
     data.canRevealDatabase = !data.databasePath.empty() && m_services.urls.canRevealFolders();
-    if (open)
+    if (open) {
         data.pairings = browser::associationNames(session.database());
+        data.database.databaseName = session.database().meta.databaseName;
+        data.hasPassword = session.hasPassword();
+        data.hasKeyFile = session.hasKeyFile();
+        if (data.hasKeyFile)
+            data.keyFilePath = m_services.preferences.keyFilePath(data.databasePath);
+        data.changingKey = session.isChangingKey() || m_changingTo.has_value();
+    }
     if (const std::optional<hardware::KeySlot> key = session.hardwareKey())
         data.hardwareKey = hardwareKeyName(*key);
     if (m_sources.keyring && m_sources.keyring->isAvailable()) {
@@ -359,6 +331,8 @@ void SettingsController::refresh()
     const ui::PreferencesData data = currentData();
     if (data != m_settings->data())
         m_settings->setData(data);
+    if (data != m_databaseSettings->data())
+        m_databaseSettings->setData(data);
 }
 
 void SettingsController::open()
@@ -368,22 +342,6 @@ void SettingsController::open()
     if (!shown)
         m_settings->setSection(ui::settingsSectionFromId(m_services.preferences.settingsSection()));
     m_settings->show();
-}
-
-void SettingsController::forgetPairing(const std::string& name)
-{
-    m_confirmation = ui::forgetPairingConfirmation(dialogParent(), name);
-    m_confirmation->onAccepted = [this, name] {
-        app::Session& session = m_services.session;
-        if (!(session.state() == app::State::Unlocked))
-            return;
-        const bool removed = session.setCustomData(browser::associationKey(name), std::nullopt);
-        session.setCustomData(browser::associationCreatedKey(name), std::nullopt);
-        if (!removed)
-            m_window.toast().show(tr("The pairing can’t be removed now."), cutefish::ui::Toast::Long);
-        refresh();
-    };
-    m_confirmation->show();
 }
 
 void SettingsController::toggleBrowser(const std::string& id, bool on)
@@ -413,72 +371,6 @@ void SettingsController::toggleBrowser(const std::string& id, bool on)
     m_confirmation->show();
     // The switch stays off until the user decides.
     refresh();
-}
-
-void SettingsController::listKeys()
-{
-    std::weak_ptr<char> alive = m_alive;
-    m_services.session.listHardwareKeys([this, alive](std::vector<hardware::KeyInfo> keys) {
-        if (alive.lock() && m_keyDialog)
-            m_keyDialog->setChoices(hardwareKeyChoices(keys));
-    });
-}
-
-void SettingsController::chooseHardwareKey()
-{
-    const bool hasKey = m_services.session.hardwareKey().has_value();
-    ui::HardwareKeyDialog::Options options;
-    options.title = hasKey ? tr("Change the Hardware Key") : tr("Add a Hardware Key");
-    options.message = hasKey ? tr("Choose another key or slot, or take the key off. The key in use now is asked to "
-                                  "confirm the change.")
-                             : tr("The key will be needed, together with the password, to open the database and to "
-                                  "save changes to it.");
-    options.confirmText = hasKey ? tr("Use Key") : tr("Add Key");
-    options.warning = tr("Set up a second key with the same secret as a backup: without a key the database can’t "
-                         "be opened.");
-    options.offersRemoval = hasKey;
-    m_keyDialog = std::make_unique<ui::HardwareKeyDialog>(dialogParent(),
-                                                          std::move(options));
-    m_subscriptions.push_back(
-        m_keyDialog->accepted.connect([this](hardware::KeySlot key) { confirmHardwareKey(key); }));
-    m_subscriptions.push_back(m_keyDialog->removeRequested.connect([this] { confirmHardwareKey(std::nullopt); }));
-    m_keyDialog->setSearching(true);
-    m_keyDialog->show();
-    listKeys();
-}
-
-void SettingsController::confirmHardwareKey(std::optional<hardware::KeySlot> key)
-{
-    cutefish::ui::Window* parent = dialogParent();
-    m_confirmation = key ? ui::addHardwareKeyConfirmation(parent, hardwareKeyName(*key))
-                         : ui::removeHardwareKeyConfirmation(parent);
-    m_confirmation->onAccepted = [this, key] {
-        if (m_services.session.changeHardwareKey(key))
-            m_changingTo = key;
-        else
-            m_window.toast().show(tr("The hardware key can’t be changed now."), cutefish::ui::Toast::Long);
-    };
-    m_confirmation->show();
-}
-
-void SettingsController::offerBackupCleanup()
-{
-    app::Session& session = m_services.session;
-    if (!m_offerBackupCleanup || session.hasUnsavedCredentials() || session.state() != app::State::Unlocked)
-        return;
-    m_offerBackupCleanup = false;
-    const std::vector<std::string> backups = vault::existingBackups(session.databasePath(), session.backupDirectory());
-    if (backups.empty())
-        return;
-    cutefish::ui::Window* parent = dialogParent();
-    m_confirmation = ui::deleteOlderBackupsConfirmation(parent, backups.size());
-    m_confirmation->onAccepted = [this, backups] {
-        const std::vector<std::string> left = vault::removeBackups(backups);
-        m_window.toast().show(left.empty() ? std::string(tr("The older backups are deleted."))
-                                           : std::string(tr("Some older backups could not be deleted.")),
-                              left.empty() ? cutefish::ui::Toast::Normal : cutefish::ui::Toast::Long);
-    };
-    m_confirmation->show();
 }
 
 void SettingsController::changed(const ui::PreferencesData& data)

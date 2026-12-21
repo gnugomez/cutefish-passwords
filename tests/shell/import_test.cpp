@@ -263,7 +263,7 @@ TEST_F(ImportTest, AFileThatIsNotCsvIsRefused)
 TEST_F(ImportTest, SettingsAndTheMenuStartIt)
 {
     startUnlocked();
-    std::unique_ptr<TestDriver> settings = openSettings(ui::SettingsSection::ImportExport);
+    std::unique_ptr<TestDriver> settings = openDatabaseSettings(ui::SettingsSection::ImportExport);
     ASSERT_NE(settings, nullptr);
     files.answers.push_back(std::nullopt);
     ASSERT_TRUE(settings->click("preferences:import"));

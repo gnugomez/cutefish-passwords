@@ -227,6 +227,25 @@ std::unique_ptr<ConfirmDialog> removeHardwareKeyConfirmation(Window* parent)
                        tr("Remove Key"));
 }
 
+std::unique_ptr<ConfirmDialog> addKeyFileConfirmation(Window* parent, const std::string& fileName, bool replaces)
+{
+    auto dialog = std::make_unique<ConfirmDialog>(
+        parent, replaces ? tr("Use This Key File Instead?") : tr("Protect the Database with This Key File?"),
+        format(tr("From now on the database opens only together with “{file}”. If the file is lost or changed, "
+                  "nobody can open the database ever again, you included. Keep a copy of the file somewhere safe, "
+                  "apart from the database."),
+               {{"file", fileName}}));
+    dialog->setConfirmText(tr("Use Key File"));
+    return dialog;
+}
+
+std::unique_ptr<ConfirmDialog> removeKeyFileConfirmation(Window* parent)
+{
+    return destructive(parent, tr("Remove the Key File?"),
+                       tr("The database will open without the key file, with what else opens it now."),
+                       tr("Remove Key File"));
+}
+
 std::unique_ptr<ConfirmDialog> deleteOlderBackupsConfirmation(Window* parent, size_t count)
 {
     auto dialog = destructive(

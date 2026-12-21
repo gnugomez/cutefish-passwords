@@ -112,3 +112,20 @@ TEST(PreferencesTest, FileHandlingDefaultsAndLimits)
     EXPECT_EQ(preferences.backupsToKeep(), 1);
     EXPECT_EQ(preferences.backupDirectory(), "/media/backups");
 }
+
+// Each Settings window opens at the section it last showed.
+TEST(PreferencesTest, EachSettingsWindowRemembersItsSection)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("passwords.conf");
+    {
+        Preferences preferences(file);
+        EXPECT_EQ(preferences.settingsSection(), "");
+        EXPECT_EQ(preferences.databaseSettingsSection(), "");
+        preferences.setSettingsSection("files");
+        preferences.setDatabaseSettingsSection("database-security");
+    }
+    Preferences preferences(file);
+    EXPECT_EQ(preferences.settingsSection(), "files");
+    EXPECT_EQ(preferences.databaseSettingsSection(), "database-security");
+}

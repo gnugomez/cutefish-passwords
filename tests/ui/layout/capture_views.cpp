@@ -5,6 +5,7 @@
 #include "support/browserfill.h"
 #include "support/sampledatabase.h"
 #include "ui/browserview.h"
+#include "ui/changepassworddialog.h"
 #include "ui/dialogs.h"
 #include "ui/entryeditdata.h"
 #include "ui/entryeditor.h"
@@ -12,14 +13,17 @@
 #include "ui/settingswindow.h"
 
 #include "ui/dialog_window.h"
+#include "ui/keys.h"
 #include "ui/menu.h"
 #include "ui/scroll_view.h"
+#include "ui/test_driver.h"
 #include "ui/text_field.h"
 
 #include <algorithm>
 
 namespace passwords::ui::testing {
 
+using cutefish::ui::TestDriver;
 using cutefish::ui::Window;
 
 void captureEditor(const std::string& directory, double scale, bool dark, const model::Database& database)
@@ -92,7 +96,81 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
         settings.show();
         if (settings.window())
             capture.saveWindow(*settings.window(), "settings");
+        // Unlocked, with every section of each window.
+        data.databaseUnlocked = true;
+        data.hardwareKeysAvailable = true;
+        data.browsersAvailable = true;
+        data.browserIntegration = true;
+        data.extensionName = "Browser Extension";
+        data.browsers = {{"one", "First Browser", true, false}, {"two", "Second Browser", false, true}};
+        data.keyringAvailable = true;
+        data.keyring.group = "Keyring";
+        data.keyring.databaseUnlocked = true;
+        data.backupDirectory = "/home/sam/.local/state/passwords/backups";
+        data.database.name = data.database.databaseName = "Household";
+        data.database.unlocked = true;
+        data.database.sizeBytes = 48'213;
+        data.database.modified = 1'700'000'000;
+        data.database.format = "KDBX 4.1";
+        data.database.cipher = "ChaCha20";
+        data.database.keyDerivation = "Argon2id";
+        data.database.kdfIterations = 10;
+        data.database.kdfMemoryBytes = 64ull << 20;
+        data.database.entries = 42;
+        data.database.groups = 6;
+        data.hasPassword = true;
+        data.pairings = {"Laptop browser"};
+        settings.setData(data);
+        for (const SettingsSection section : settings.sections()) {
+            settings.setSection(section);
+            if (settings.window())
+                capture.saveWindow(*settings.window(), "settings-" + settingsSectionId(section));
+        }
         settings.close();
+        SettingsWindow database(&capture.window.window(), SettingsKind::Database);
+        database.setData(data);
+        database.show();
+        for (const SettingsSection section : database.sections()) {
+            database.setSection(section);
+            if (database.window())
+                capture.saveWindow(*database.window(), "database-settings-" + settingsSectionId(section));
+        }
+        data.hasKeyFile = true;
+        data.keyFilePath = "/home/sam/Keys/household.keyx";
+        data.hardwareKey = "Key 7654321, slot 2";
+        data.pairings.clear();
+        database.setData(data);
+        database.setSection(SettingsSection::DatabaseSecurity);
+        if (database.window())
+            capture.saveWindow(*database.window(), "database-settings-security-keys");
+        database.setSection(SettingsSection::DatabasePairings);
+        if (database.window())
+            capture.saveWindow(*database.window(), "database-settings-no-pairings");
+        database.close();
+
+        ChangePasswordDialog change(&capture.window.window(), {});
+        change.strengthOf = [](const std::string& password) { return password.size() > 12 ? 2 : 0; };
+        change.show();
+        if (Window* window = change.window()) {
+            capture.saveWindow(*window, "change-password");
+            TestDriver form(*window, [](const std::string&) {});
+            form.setKeyboardFocus(true);
+            form.typeText("old");
+            form.typeKey(cutefish::ui::key::Return);
+            form.typeText("a new password");
+            form.typeKey(cutefish::ui::key::Return);
+            form.typeText("a new passwo");
+            capture.saveWindow(*window, "change-password-mismatch");
+            form.typeText("rd");
+            change.showProblem("This is not the password the database opens with now.", true);
+            capture.saveWindow(*window, "change-password-wrong");
+        }
+        change.close();
+        ChangePasswordDialog first(&capture.window.window(), {.asksCurrent = false, .allowsEmpty = true});
+        first.show();
+        if (Window* window = first.window())
+            capture.saveWindow(*window, "change-password-none");
+        first.close();
 
         GroupNameDialog group(&capture.window.window(), GroupNameDialog::Mode::New, {}, "Finance");
         group.show();

@@ -64,13 +64,6 @@ TEST_F(ShellTest, SettingsAreAppliedAtOnce)
     std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::General);
     ASSERT_NE(dialog, nullptr);
     EXPECT_EQ(dialog->text("preferences:path"), databasePath);
-    // What the open database is.
-    EXPECT_EQ(dialog->text("preferences:cipher"), "ChaCha20");
-    EXPECT_EQ(dialog->text("preferences:format"), "KDBX 4.1");
-    EXPECT_TRUE(dialog->shows("preferences:contents"));
-
-    shell->settings()->settingsWindow().setSection(ui::SettingsSection::Security);
-    dialog->layout();
     dialog->click("preferences:lockAfter");
     ASSERT_TRUE(dialog->choosePopupItem("15 minutes"));
     EXPECT_EQ(preferences->autoLockMinutes(), 15);
@@ -94,6 +87,7 @@ TEST_F(ShellTest, SettingsAreAppliedAtOnce)
     const std::string other = scratch.file("other.kdbx");
     writeSampleDatabase(other);
     files.answers.push_back(other);
+    ASSERT_TRUE(dialog->click("settings:section:files"));
     ASSERT_TRUE(dialog->click("settings:section:general"));
     dialog->layout();
     EXPECT_EQ(preferences->settingsSection(), "general");

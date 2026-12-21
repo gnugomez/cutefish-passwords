@@ -3,11 +3,13 @@
 
 #pragma once
 
+#include "app/session.h"
 #include "hardware/keys.h"
 #include "kdbx/kdbx.h"
 #include "model/model.h"
 #include "ui/keyringview.h"
 #include "ui/preferencesdata.h"
+#include "ui/settingsrows.h"
 
 #include "base/signal.h"
 
@@ -27,6 +29,7 @@ class Preferences;
 }
 
 namespace passwords::ui {
+class ChangePasswordDialog;
 class HardwareKeyDialog;
 class PasswordsWindow;
 class SettingsWindow;
@@ -48,12 +51,13 @@ struct SettingsSources
     Keyring* keyring = nullptr;
 };
 
-// The Settings window over the preferences: it shows them, and each change
-// is written at once; the shell applies what the preferences hold. It
-// shows what the database is, and while it is unlocked adds, changes or
-// takes off its hardware key, after a confirmation, re-keying and saving
-// the database, and removes browsers' pairings from it. It opens at the
-// section last shown.
+// The two Settings windows. The application's shows the preferences, and
+// each change is written at once; the shell applies what the preferences
+// hold. The database's, offered while it is unlocked and closed when it
+// locks, renames it, changes its password and key file and, after a
+// confirmation, adds, changes or takes off its hardware key, re-keying and
+// saving the database, and removes browsers' pairings from it. Each opens
+// at the section it last showed.
 class SettingsController
 {
 public:
@@ -64,11 +68,17 @@ public:
     SettingsController& operator=(const SettingsController&) = delete;
 
     void open();
+    // Does nothing unless the database is unlocked.
+    void openDatabaseSettings();
     ui::SettingsWindow& settingsWindow() const { return *m_settings; }
+    ui::SettingsWindow& databaseSettingsWindow() const { return *m_databaseSettings; }
     ui::HardwareKeyDialog* hardwareKeyDialog() const { return m_keyDialog.get(); }
+    ui::ChangePasswordDialog* changePasswordDialog() const { return m_passwordDialog.get(); }
     cutefish::ui::ConfirmDialog* confirmation() const { return m_confirmation.get(); }
     // Over the Settings window while shown, else the main window.
     cutefish::ui::Window* dialogParent() const;
+    // Over the Database Settings window while shown, else the main window.
+    cutefish::ui::Window* databaseDialogParent() const;
 
     // What the General and Import & Export sections start; unset, their
     // buttons do nothing.
@@ -81,23 +91,37 @@ private:
     void changeDatabase();
     void changeBackupFolder();
     void toggleBrowser(const std::string& id, bool on);
-    void forgetPairing(const std::string& name);
     void keyringRequested(ui::KeyringAction action, const std::string& text);
+    ui::PreferencesData currentData() const;
+    void refresh();
+
+    // The Database Settings window's, in databasesettings.cpp.
+    void connectDatabaseSettings();
+    void closeDatabaseSettings();
+    void forgetPairing(const std::string& name);
     void chooseHardwareKey();
     void confirmHardwareKey(std::optional<hardware::KeySlot> key);
     void listKeys();
-    // Once the new credentials are on disk: the backups from before still
-    // open with the old ones, so deleting them is offered, once.
+    void changePassword();
+    void keyFileRequested(ui::KeyFileAction action);
+    void confirmKeyFile(const std::string& path, bool created);
+    // Starts the change, `done` called with its outcome while this lives.
+    bool changeKey(app::KeyChange change, std::function<void(const app::KeyChangeResult&)> done);
+    // Once new credentials are on disk: the backups from before still open
+    // with the old ones, so deleting them is offered, once.
     void offerBackupCleanup();
-    ui::PreferencesData currentData() const;
-    void refresh();
+    void showConfirmation(std::unique_ptr<cutefish::ui::ConfirmDialog> confirmation);
 
     ui::PasswordsWindow& m_window;
     Services& m_services;
     SettingsSources m_sources;
     std::unique_ptr<ui::SettingsWindow> m_settings;
+    std::unique_ptr<ui::SettingsWindow> m_databaseSettings;
     std::unique_ptr<cutefish::ui::ConfirmDialog> m_confirmation;
+    // The confirmation is over the Database Settings window.
+    bool m_databaseConfirmation = false;
     std::unique_ptr<ui::HardwareKeyDialog> m_keyDialog;
+    std::unique_ptr<ui::ChangePasswordDialog> m_passwordDialog;
     // The key a change in progress puts on, remembered once it worked.
     std::optional<std::optional<hardware::KeySlot>> m_changingTo;
     bool m_offerBackupCleanup = false;

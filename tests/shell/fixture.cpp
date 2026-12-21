@@ -162,6 +162,20 @@ std::unique_ptr<TestDriver> ShellTest::openSettings(ui::SettingsSection section)
     return result;
 }
 
+std::unique_ptr<TestDriver> ShellTest::openDatabaseSettings(ui::SettingsSection section)
+{
+    shell->settings()->openDatabaseSettings();
+    ui::SettingsWindow& settings = shell->settings()->databaseSettingsWindow();
+    settings.setSection(section);
+    if (!settings.window())
+        return nullptr;
+    auto result = std::make_unique<TestDriver>(*settings.window(), reportFailure);
+    result->setKeyboardFocus(true);
+    result->setActive(true);
+    result->layout();
+    return result;
+}
+
 void ShellTest::answerAlert(const std::string& button)
 {
     std::unique_ptr<TestDriver> alert = dialogDriver();

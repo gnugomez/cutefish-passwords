@@ -196,6 +196,34 @@ TEST(WindowScenario, HeaderButtons)
     EXPECT_EQ(preferences, 1);
 }
 
+// The database's settings are offered next to Settings, only while it is
+// open.
+TEST(WindowScenario, DatabaseSettingsOnlyWhileUnlocked)
+{
+    Scenario scenario;
+    int asked = 0;
+    auto a = scenario.window.databaseSettingsRequested.connect([&] { ++asked; });
+    scenario.window.showContent(PasswordsWindow::Content::Unlock);
+    scenario.driver.layout();
+    scenario.driver.click("header:menu");
+    scenario.driver.choosePopupItem("Database Settings…");
+    scenario.driver.typeKey(key::Escape);
+    scenario.driver.typeKey(',', ControlModifier | ShiftModifier);
+    EXPECT_EQ(asked, 0);
+
+    showDatabase(scenario.window, sampleDatabase());
+    scenario.driver.layout();
+    scenario.driver.click("header:menu");
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Database Settings…"));
+    EXPECT_EQ(asked, 1);
+    scenario.driver.typeKey(',', ControlModifier | ShiftModifier);
+    EXPECT_EQ(asked, 2);
+    scenario.driver.typeKey('<', ControlModifier | ShiftModifier);
+    EXPECT_EQ(asked, 3);
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("Passwords", "Database Settings…"));
+    EXPECT_EQ(asked, 4);
+}
+
 TEST(WindowScenario, MainMenu)
 {
     Scenario scenario;

@@ -26,6 +26,7 @@
 #include <cmath>
 
 using namespace cutefish::ui;
+using cutefish::i18n::format;
 using cutefish::i18n::tr;
 
 namespace passwords::ui {
@@ -40,6 +41,8 @@ static constexpr double kSidebarMargin = 12;
 static constexpr double kItemHeight = 34;
 static constexpr double kItemSpacing = 2;
 static constexpr double kItemBadge = 24;
+// The sidebar's caption over the sections, in the Database Settings.
+static constexpr double kCaptionHeight = 28;
 // The titles of the header and sidebar, as Settings has them.
 static constexpr double kTitlePoints = 10;
 static constexpr double kItemPoints = 8;
@@ -55,10 +58,12 @@ static const std::vector<SectionInfo>& sectionInfos()
 {
     static const std::vector<SectionInfo> infos = {
         {SettingsSection::General, "settings-general", PasswordsColor::SettingsGeneral},
-        {SettingsSection::Security, "settings-security", PasswordsColor::SettingsSecurity},
         {SettingsSection::Files, "settings-files", PasswordsColor::SettingsFiles},
         {SettingsSection::Browsers, "settings-browsers", PasswordsColor::SettingsBrowsers},
         {SettingsSection::Keyring, "settings-keyring", PasswordsColor::SettingsKeyring},
+        {SettingsSection::DatabaseGeneral, "settings-general", PasswordsColor::SettingsGeneral},
+        {SettingsSection::DatabaseSecurity, "settings-security", PasswordsColor::SettingsSecurity},
+        {SettingsSection::DatabasePairings, "settings-browsers", PasswordsColor::SettingsBrowsers},
         {SettingsSection::ImportExport, "settings-import", PasswordsColor::SettingsImport},
     };
     return infos;
@@ -68,12 +73,14 @@ static std::string sectionTitle(SettingsSection section)
 {
     switch (section) {
     case SettingsSection::General:
+    case SettingsSection::DatabaseGeneral:
         return tr("General");
-    case SettingsSection::Security:
+    case SettingsSection::DatabaseSecurity:
         return tr("Security");
     case SettingsSection::Files:
         return tr("Files");
     case SettingsSection::Browsers:
+    case SettingsSection::DatabasePairings:
         return tr("Browsers");
     case SettingsSection::Keyring:
         return tr("Keyring");
@@ -182,13 +189,32 @@ private:
 class SettingsSidebar : public View
 {
 public:
-    SettingsSidebar() { setName("settings:sidebar"); }
+    SettingsSidebar()
+    {
+        setName("settings:sidebar");
+        caption = addChild<Label>();
+        caption->setName("settings:caption");
+        caption->setFontSize(metrics::points(kItemPoints));
+        caption->setWeight(600);
+        caption->setElide(Label::Elide::Right);
+        caption->setVisible(false);
+    }
+
+    // Over the sections, what they belong to; empty for none.
+    void setCaption(const std::string& text)
+    {
+        caption->setText(text);
+        caption->setVisible(!text.empty());
+        requestLayout();
+    }
+
+    Label* caption;
 
     void setSections(const std::vector<SettingsSection>& sections, SettingsSection current)
     {
         std::vector<std::shared_ptr<View>> old;
-        while (!children().empty())
-            old.push_back(takeChild(children().front().get()));
+        for (SettingsSidebarItem* item : m_items)
+            old.push_back(takeChild(item));
         if (!old.empty()) {
             if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
                 loop->post([old = std::move(old)] {});
@@ -224,8 +250,18 @@ public:
 protected:
     void layout() override
     {
+        const double scale = scaleOf(this);
         const double width = std::max(0.0, geometry().width - 2 * kSidebarMargin);
         double y = kHeaderHeight + 4;
+        if (caption->isVisible()) {
+            // In line with the badges, a row of its own above them.
+            const double x = kSidebarMargin + (kItemHeight - kItemBadge) / 2;
+            const double baseline = snap(y + kCaptionHeight / 2 + caption->capHeight() / 2, scale);
+            caption->setColor(ColorId::DisabledText);
+            caption->setGeometry({x, baseline - caption->baselineOffset(), std::max(0.0, geometry().width - 2 * x),
+                                  caption->sizeHint().height});
+            y += kCaptionHeight;
+        }
         for (SettingsSidebarItem* item : m_items) {
             item->setGeometry({kSidebarMargin, y, width, kItemHeight});
             y += kItemHeight + kItemSpacing;
@@ -309,17 +345,24 @@ protected:
 class SettingsRoot : public View
 {
 public:
-    explicit SettingsRoot(SettingsContext& context)
+    SettingsRoot(SettingsContext& context, SettingsKind kind)
     {
         sidebar = addChild<SettingsSidebar>();
         pages = addChild<View>();
         pages->setClipsChildren(true);
-        general = pages->addChild<GeneralPage>(context);
-        security = pages->addChild<SecurityPage>(context);
-        files = pages->addChild<FilesPage>(context);
-        browsers = pages->addChild<BrowsersPage>(context);
-        keyring = pages->addChild<KeyringView>(context);
-        importExport = pages->addChild<ImportExportPage>(context);
+        if (kind == SettingsKind::Application) {
+            add(SettingsSection::General, pages->addChild<GeneralPage>(context));
+            add(SettingsSection::Files, pages->addChild<FilesPage>(context));
+            add(SettingsSection::Browsers, pages->addChild<BrowsersPage>(context));
+            keyring = pages->addChild<KeyringView>(context);
+            add(SettingsSection::Keyring, keyring);
+        } else {
+            add(SettingsSection::DatabaseGeneral, pages->addChild<DatabaseGeneralPage>(context));
+            security = pages->addChild<DatabaseSecurityPage>(context);
+            add(SettingsSection::DatabaseSecurity, security);
+            add(SettingsSection::DatabasePairings, pages->addChild<PairingsPage>(context));
+            add(SettingsSection::ImportExport, pages->addChild<ImportExportPage>(context));
+        }
         header = addChild<WindowHeader>(kHeaderHeight);
         header->setName("settings:header");
         header->setContentUnderButtons(true);
@@ -328,30 +371,18 @@ public:
 
     SettingsPage* page(SettingsSection section) const
     {
-        switch (section) {
-        case SettingsSection::General:
-            return general;
-        case SettingsSection::Security:
-            return security;
-        case SettingsSection::Files:
-            return files;
-        case SettingsSection::Browsers:
-            return browsers;
-        case SettingsSection::Keyring:
-            return keyring;
-        case SettingsSection::ImportExport:
-            return importExport;
+        for (const auto& [each, page] : m_pages) {
+            if (each == section)
+                return page;
         }
-        return general;
+        return m_pages.front().second;
     }
 
     void show(SettingsSection section)
     {
         SettingsPage* shown = page(section);
-        for (SettingsSection each : {SettingsSection::General, SettingsSection::Security, SettingsSection::Files,
-                                     SettingsSection::Browsers, SettingsSection::Keyring,
-                                     SettingsSection::ImportExport})
-            page(each)->setVisible(page(each) == shown);
+        for (const auto& [each, page] : m_pages)
+            page->setVisible(page == shown);
         if (backdrop) {
             std::shared_ptr<View> old = takeChild(backdrop);
             if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
@@ -364,26 +395,23 @@ public:
 
     void updatePages()
     {
-        for (const auto& child : pages->children())
-            static_cast<SettingsPage*>(child.get())->update();
+        for (const auto& [section, page] : m_pages)
+            page->update();
     }
 
     void retranslatePages()
     {
-        for (const auto& child : pages->children())
-            static_cast<SettingsPage*>(child.get())->retranslate();
+        for (const auto& [section, page] : m_pages)
+            page->retranslate();
     }
 
     std::function<void()> onLayout;
 
     SettingsSidebar* sidebar;
     View* pages;
-    GeneralPage* general;
-    SecurityPage* security;
-    FilesPage* files;
-    BrowsersPage* browsers;
-    KeyringView* keyring;
-    ImportExportPage* importExport;
+    // Null in the window that does not have them.
+    KeyringView* keyring = nullptr;
+    DatabaseSecurityPage* security = nullptr;
     HeaderBackdrop* backdrop = nullptr;
     WindowHeader* header;
     SettingsHeaderBar* bar;
@@ -408,16 +436,23 @@ protected:
         if (onLayout)
             onLayout();
     }
+
+private:
+    void add(SettingsSection section, SettingsPage* page) { m_pages.emplace_back(section, page); }
+
+    std::vector<std::pair<SettingsSection, SettingsPage*>> m_pages;
 };
 
-SettingsWindow::SettingsWindow(Window* parent)
+SettingsWindow::SettingsWindow(Window* parent, SettingsKind kind)
     : m_parent(parent)
+    , m_kind(kind)
+    , m_section(firstSettingsSection(kind))
 {
     m_subscriptions.push_back(m_context.subPageChanged.connect([this] { updateHeader(); }));
     m_subscriptions.push_back(Application::instance()->languageChanged.connect([this] {
         if (!m_root)
             return;
-        m_window->setTitle(tr("Settings"));
+        updateTitle();
         m_root->retranslatePages();
         m_root->sidebar->setSections(sections(), m_section);
         updateHeader();
@@ -440,19 +475,40 @@ void SettingsWindow::setData(const PreferencesData& data)
     if (after != before) {
         m_root->sidebar->setSections(after, m_section);
         if (std::ranges::find(after, m_section) == after.end())
-            select(SettingsSection::General, false);
+            select(firstSettingsSection(m_kind), false);
     }
+    updateTitle();
     m_root->updatePages();
     updateHeader();
 }
 
+std::string SettingsWindow::title() const
+{
+    if (m_kind == SettingsKind::Application)
+        return tr("Settings");
+    const std::string& name = m_context.data.database.name;
+    return name.empty() ? std::string(tr("Database Settings"))
+                        : format(tr("{database} — Database Settings"), {{"database", name}});
+}
+
+void SettingsWindow::updateTitle()
+{
+    if (!m_window)
+        return;
+    m_window->setTitle(title());
+    m_root->sidebar->setCaption(m_kind == SettingsKind::Database ? m_context.data.database.name : std::string());
+}
+
 std::vector<SettingsSection> SettingsWindow::sections() const
 {
+    const PreferencesData& data = m_context.data;
     std::vector<SettingsSection> shown;
     for (const SectionInfo& info : sectionInfos()) {
-        if (info.section == SettingsSection::Browsers && !m_context.data.browsersAvailable)
+        if (settingsKindOf(info.section) != m_kind)
             continue;
-        if (info.section == SettingsSection::Keyring && !m_context.data.keyringAvailable)
+        if (info.section == SettingsSection::Browsers && !data.browsersAvailable)
+            continue;
+        if (info.section == SettingsSection::Keyring && !data.keyringAvailable)
             continue;
         shown.push_back(info.section);
     }
@@ -468,7 +524,7 @@ void SettingsWindow::select(SettingsSection section, bool told)
 {
     const std::vector<SettingsSection> shown = sections();
     if (std::ranges::find(shown, section) == shown.end())
-        section = SettingsSection::General;
+        section = firstSettingsSection(m_kind);
     const bool changed = section != m_section;
     m_section = section;
     if (m_root) {
@@ -490,9 +546,14 @@ KeyringView* SettingsWindow::keyringView() const
     return m_root && m_section == SettingsSection::Keyring ? m_root->keyring : nullptr;
 }
 
+DatabaseSecurityPage* SettingsWindow::securityPage() const
+{
+    return m_root ? m_root->security : nullptr;
+}
+
 void SettingsWindow::showKeyring(KeyringView::Page page)
 {
-    if (!m_root)
+    if (!m_root || !m_root->keyring)
         return;
     select(SettingsSection::Keyring, false);
     m_root->keyring->setPage(page);
@@ -537,13 +598,13 @@ void SettingsWindow::build()
 {
     registerGlyphs();
     m_window = std::make_unique<Window>();
-    m_window->setTitle(tr("Settings"));
     m_window->resize({kWidth, kHeight});
     m_window->setMinimumSize({kMinimumWidth, kMinimumHeight});
     m_window->setTransientParent(m_parent, false);
-    auto root = std::make_unique<SettingsRoot>(m_context);
+    auto root = std::make_unique<SettingsRoot>(m_context, m_kind);
     m_root = root.get();
     m_window->setContentView(std::move(root));
+    updateTitle();
     m_root->sidebar->setSections(sections(), m_section);
     m_root->sidebar->onActivated = [this](SettingsSection section) { select(section, true); };
     m_root->bar->back->onClicked = [this] { back(); };

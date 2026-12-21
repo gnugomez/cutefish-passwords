@@ -23,6 +23,15 @@ namespace passwords::ui {
 
 class SettingRow;
 
+// What the Key File row of Database Settings asks for.
+enum class KeyFileAction {
+    // An existing file.
+    Choose,
+    // A new file, made for it.
+    Create,
+    Remove,
+};
+
 enum class KeyringAction {
     Import,
     CancelImport,
@@ -30,8 +39,8 @@ enum class KeyringAction {
     Copy,
 };
 
-// What the Settings window's pages share: the data they show, and what
-// they ask for. A page changes `data` and calls commit().
+// What a Settings window's pages share: the data they show, and what they
+// ask for. A page changes `data` and calls commit().
 struct SettingsContext
 {
     PreferencesData data;
@@ -39,6 +48,12 @@ struct SettingsContext
     void commit() { changed.emit(data); }
 
     cutefish::base::Signal<PreferencesData> changed;
+    // The Database Settings row of the application's General page.
+    cutefish::base::Signal<> databaseSettingsRequested;
+    // The name typed for the database, trimmed.
+    cutefish::base::Signal<std::string> renameDatabaseRequested;
+    cutefish::base::Signal<> changePasswordRequested;
+    cutefish::base::Signal<KeyFileAction> keyFileRequested;
     cutefish::base::Signal<> changeDatabaseRequested;
     cutefish::base::Signal<> newDatabaseRequested;
     cutefish::base::Signal<> revealDatabaseRequested;
@@ -211,6 +226,10 @@ private:
     PageColumn* m_column;
 };
 
+// Takes the row out of its card; it goes once the event being handled,
+// which may be its own press, is done with it.
+void removeLater(cutefish::ui::View* card, cutefish::ui::View* row);
+
 // A value shown at a setting row's end, in the secondary colour.
 cutefish::ui::Label* valueLabel(SettingRow* row, const std::string& name);
 
@@ -218,5 +237,7 @@ cutefish::ui::Label* valueLabel(SettingRow* row, const std::string& name);
 std::string durationText(int seconds);
 // "24 KB", "1.2 MB"…
 std::string byteSizeText(uint64_t bytes);
+// A file's time of change, in the system's short date and time.
+std::string savedDateText(int64_t seconds);
 
 } // namespace passwords::ui

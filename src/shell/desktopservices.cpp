@@ -69,6 +69,12 @@ void PortalFileDialogs::choose(const Request& request, std::function<void(std::o
         chooser.setTitle(tr("Choose Key File"));
         chooser.setAcceptLabel(tr("Choose"));
         break;
+    case Purpose::CreateKeyFile:
+        chooser.setMode(FileChooser::Mode::SaveFile);
+        chooser.setTitle(tr("New Key File"));
+        chooser.setAcceptLabel(tr("Create"));
+        chooser.setCurrentFile(request.suggestedName);
+        break;
     case Purpose::SaveAttachment:
         chooser.setMode(FileChooser::Mode::SaveFile);
         chooser.setTitle(tr("Save Attachment"));

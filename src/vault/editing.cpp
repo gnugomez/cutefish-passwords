@@ -231,6 +231,15 @@ bool setEntryCustomData(model::Database& database, const model::Uuid& uuid, cons
     return true;
 }
 
+bool renameDatabase(model::Database& database, std::string name, model::Time now)
+{
+    if (database.meta.databaseName == name)
+        return false;
+    database.meta.databaseName = std::move(name);
+    database.meta.databaseNameChanged = now;
+    return true;
+}
+
 bool setDatabaseCustomData(model::Database& database, const std::string& key, const std::optional<std::string>& value,
                            model::Time now)
 {

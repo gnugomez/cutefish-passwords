@@ -7,6 +7,7 @@
 #include "ui/style.h"
 #include "ui/widgets.h"
 
+#include "base/event_loop.h"
 #include "base/i18n.h"
 #include "base/locale.h"
 #include "ui/button.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 using namespace cutefish::ui;
 using cutefish::i18n::format;
@@ -70,6 +72,20 @@ std::string byteSizeText(uint64_t bytes)
     if (bytes < 1000 * 1000)
         return format(tr("{count} KB"), {{"count", locale.toString(int64_t((bytes + 500) / 1000))}});
     return format(tr("{count} MB"), {{"count", locale.toString(double(bytes) / 1e6, 1)}});
+}
+
+void removeLater(View* card, View* row)
+{
+    std::shared_ptr<View> old = card->takeChild(row);
+    if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
+        loop->post([old] {});
+}
+
+std::string savedDateText(int64_t seconds)
+{
+    using cutefish::base::DateTime;
+    using cutefish::base::Locale;
+    return Locale::system().toString(DateTime::fromSecondsSinceEpoch(seconds), Locale::FormatType::Short);
 }
 
 Label* valueLabel(SettingRow* row, const std::string& name)

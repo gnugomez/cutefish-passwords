@@ -14,6 +14,8 @@
 #include <botan/pwdhash.h>
 #include <botan/system_rng.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 
 namespace passwords::kdbx {
@@ -118,9 +120,7 @@ void CompositeKey::setPassword(std::string_view password)
 
 bool CompositeKey::setKeyFile(std::string_view bytes)
 {
-    if (m_keyFile)
-        Botan::secure_scrub_memory(m_keyFile->data(), m_keyFile->size());
-    m_keyFile.reset();
+    clearKeyFile();
 
     std::array<uint8_t, 32> key{};
     switch (readXmlKeyFile(bytes, key)) {
@@ -148,6 +148,30 @@ bool CompositeKey::setKeyFile(std::string_view bytes)
     m_keyFile = key;
     Botan::secure_scrub_memory(key.data(), key.size());
     return true;
+}
+
+void CompositeKey::clearPassword()
+{
+    if (m_password)
+        Botan::secure_scrub_memory(m_password->data(), m_password->size());
+    m_password.reset();
+}
+
+void CompositeKey::clearKeyFile()
+{
+    if (m_keyFile)
+        Botan::secure_scrub_memory(m_keyFile->data(), m_keyFile->size());
+    m_keyFile.reset();
+}
+
+bool CompositeKey::matchesPassword(std::string_view password) const
+{
+    if (!m_password)
+        return false;
+    std::array<uint8_t, 32> typed = sha256(password);
+    const bool same = Botan::constant_time_compare(typed.data(), m_password->data(), typed.size());
+    Botan::secure_scrub_memory(typed.data(), typed.size());
+    return same;
 }
 
 void CompositeKey::setChallengeResponse(std::string_view response)
@@ -179,13 +203,44 @@ std::array<uint8_t, 32> CompositeKey::hash() const
 
 void CompositeKey::clear()
 {
-    if (m_password)
-        Botan::secure_scrub_memory(m_password->data(), m_password->size());
-    if (m_keyFile)
-        Botan::secure_scrub_memory(m_keyFile->data(), m_keyFile->size());
-    m_password.reset();
-    m_keyFile.reset();
+    clearPassword();
+    clearKeyFile();
     clearChallengeResponse();
+}
+
+std::string createKeyFile()
+{
+    std::string key(32, '\0');
+    Botan::system_rng().randomize(reinterpret_cast<uint8_t*>(key.data()), key.size());
+    const std::array<uint8_t, 32> digest = sha256(key);
+    std::string hex = encodeHex(key);
+    scrub(key);
+    std::string check = encodeHex(std::string_view(reinterpret_cast<const char*>(digest.data()), 4));
+    const auto upper = [](char c) { return char(std::toupper(uint8_t(c))); };
+    std::ranges::transform(hex, hex.begin(), upper);
+    std::ranges::transform(check, check.begin(), upper);
+
+    std::string file;
+    file.reserve(512);
+    file += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<KeyFile>\n"
+            "    <Meta>\n"
+            "        <Version>2.0</Version>\n"
+            "    </Meta>\n"
+            "    <Key>\n"
+            "        <Data Hash=\"";
+    file += check;
+    file += "\">";
+    for (size_t group = 0; group < 8; ++group) {
+        file += group % 4 == 0 ? "\n            " : " ";
+        file.append(hex, group * 8, 8);
+    }
+    scrub(hex);
+    file += "\n"
+            "        </Data>\n"
+            "    </Key>\n"
+            "</KeyFile>\n";
+    return file;
 }
 
 CompositeKey::~CompositeKey()

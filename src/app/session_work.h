@@ -39,6 +39,23 @@ struct Credentials
     std::optional<hardware::KeySlot> hardwareKey;
 };
 
+// A change of what opens the database, the hardware key aside: what it
+// does not replace stays as it is. The password is wiped when this goes.
+struct KeyChange
+{
+    KeyChange() = default;
+    KeyChange(KeyChange&&) = default;
+    KeyChange& operator=(KeyChange&&) = default;
+    ~KeyChange();
+
+    bool replacesPassword = false;
+    // The new password; nullopt for none. An empty one counts as given.
+    std::optional<std::string> password;
+    bool replacesKeyFile = false;
+    // The new key file; empty for none.
+    std::string keyFilePath;
+};
+
 enum class UnlockError {
     // The password, key file or hardware key does not open the database.
     // Also what a database looks like that other devices protect with a
@@ -196,10 +213,18 @@ struct KeyResult
 KeyResult deriveKey(const Credentials& credentials, const kdbx::KdfParameters& parameters,
                     const KeyAccess* access = nullptr);
 
-// The same credentials as `current` (password and key file) with another
-// hardware key, or none, derived with `parameters`.
+// The same credentials as `current` (password and key file), or those of
+// `composite` when given, with another hardware key, or none, derived with
+// `parameters`. A key on `current` must answer first; when `hardwareKey`
+// is that key, the one that answered is asked for the new seed.
 KeyResult rekey(const Keys& current, std::optional<hardware::KeySlot> hardwareKey,
-                const kdbx::KdfParameters& parameters, const KeyAccess* access);
+                const kdbx::KdfParameters& parameters, const KeyAccess* access,
+                std::shared_ptr<const kdbx::CompositeKey> composite = nullptr);
+
+// `current` with the password or key file `change` replaces, reading the
+// new key file, and the same hardware key; as rekey().
+KeyResult changeKey(const Keys& current, const KeyChange& change, const kdbx::KdfParameters& parameters,
+                    const KeyAccess* access);
 
 struct CreateResult
 {

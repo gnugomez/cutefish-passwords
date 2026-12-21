@@ -105,6 +105,8 @@ public:
     cutefish::base::Signal<> newEntryRequested;
     cutefish::base::Signal<> lockRequested;
     cutefish::base::Signal<> preferencesRequested;
+    // Only while the database is unlocked.
+    cutefish::base::Signal<> databaseSettingsRequested;
     // File > Import Passwords… and Save a Copy…, while browsing.
     cutefish::base::Signal<> importRequested;
     cutefish::base::Signal<> saveCopyRequested;
