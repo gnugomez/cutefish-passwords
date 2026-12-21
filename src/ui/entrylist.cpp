@@ -7,6 +7,7 @@
 #include "ui/widgets.h"
 
 #include "base/i18n.h"
+#include "base/locale.h"
 #include "ui/color_provider.h"
 #include "ui/header_backdrop.h"
 #include "ui/keys.h"
@@ -30,13 +31,52 @@ namespace passwords::ui {
 // A favourite's star at the end of the title's line.
 static constexpr double kStar = 12;
 static constexpr double kCompactStar = 10;
-// Between the title and the user name on a compact row's one line.
-static constexpr double kCompactGap = 6;
-// Narrower than this, a compact row's user name is left out.
-static constexpr double kCompactSubtitleMinimum = 24;
+// The table's arrow beside the sorted column's title, as the file manager's.
+static constexpr double kArrow = 12;
+static constexpr double kArrowGap = 4;
+
+static constexpr const char* kColumnNames[TableColumns::count] = {"title", "userName", "website", "modified"};
+
+static SortOrder::Key keyOfColumn(int column)
+{
+    switch (column) {
+    case TableColumns::UserName:
+        return SortOrder::Key::UserName;
+    case TableColumns::Website:
+        return SortOrder::Key::Website;
+    case TableColumns::Modified:
+        return SortOrder::Key::DateEdited;
+    default:
+        return SortOrder::Key::Title;
+    }
+}
+
+// Where a compact row's title starts, after its tile; the Title column's
+// header starts there too.
+static double tableTitleX()
+{
+    return metrics::listRowPadding + metrics::compactTile + Theme::current().smallSpacing + 2;
+}
+
+// The table's secondary text, and its column titles, as the file manager's:
+// a step under the body text.
+static double tableFontSize()
+{
+    return Theme::current().fontSize() - 1;
+}
+
+// As the detail's dates.
+static std::string shortDate(model::Time time)
+{
+    using cutefish::base::DateTime;
+    using cutefish::base::Locale;
+    if (time == 0)
+        return {};
+    return Locale::system().toString(DateTime::fromSecondsSinceEpoch(time).date, Locale::FormatType::Short);
+}
 
 // One entry: its letter tile, its title and under it the user name or host,
-// or both on one line in the compact list.
+// or in the compact list a table row of its columns.
 class EntryListRow : public View
 {
 public:
@@ -53,24 +93,49 @@ public:
         m_subtitle->setElide(Label::Elide::Right);
         m_star = addChild<Icon>("favourite-filled", kStar);
         m_star->setVisible(false);
+        m_website = addChild<Label>();
+        m_website->setFontSize(tableFontSize());
+        m_website->setElide(Label::Elide::Right);
+        m_website->setVisible(false);
+        m_modified = addChild<Label>();
+        m_modified->setFontSize(tableFontSize());
+        m_modified->setFontFeatures({{"tnum", 1}});
+        m_modified->setElide(Label::Elide::Right);
+        m_modified->setVisible(false);
     }
 
     void bind(size_t index, const EntryRow& row, bool selected, bool compact)
     {
+        // The stripes go by the index, which a reused row changes.
+        if (index % 2 != m_index % 2 || compact != m_compact)
+            requestPaint();
         m_index = index;
         m_compact = compact;
         m_tile->setSize(compact ? metrics::compactTile : metrics::listTile);
         setName("entries:row:" + std::to_string(index));
         m_tile->setText(row.title);
         m_title->setText(row.title.empty() ? std::string(tr("Untitled")) : row.title);
-        m_subtitle->setText(row.subtitle);
-        m_subtitle->setVisible(!row.subtitle.empty());
+        m_subtitle->setText(compact ? userNameCell(row) : row.subtitle);
+        m_subtitle->setVisible(!m_subtitle->text().empty());
         m_warning = row.subtitleIsWarning;
         m_star->setVisible(row.favourite);
+        // The cells only the table shows are filled only for it, the date
+        // formatted once per entry bound rather than per paint.
+        if (compact) {
+            m_website->setText(row.website);
+            if (row.modified != m_modifiedTime || m_modified->text().empty()) {
+                m_modifiedTime = row.modified;
+                m_modified->setText(shortDate(row.modified));
+            }
+        }
+        m_website->setVisible(compact && !row.website.empty());
+        m_modified->setVisible(compact && !m_modified->text().empty());
         const std::string number = std::to_string(index);
         m_title->setName("entries:title:" + number);
         m_subtitle->setName("entries:subtitle:" + number);
         m_star->setName("entries:favourite:" + number);
+        m_website->setName("entries:website:" + number);
+        m_modified->setName("entries:modified:" + number);
         if (selected != m_selected) {
             m_selected = selected;
             requestPaint();
@@ -91,6 +156,12 @@ protected:
             m_subtitle->setColor(theme.highlightedText.withAlpha(0.8));
         else
             m_subtitle->setColor(m_warning ? ColorRecipe(ColorId::DestructiveAction) : ColorRecipe(ColorId::DisabledText));
+        for (Label* cell : {m_website, m_modified}) {
+            if (m_selected)
+                cell->setColor(theme.highlightedText.withAlpha(0.8));
+            else
+                cell->setColor(ColorId::DisabledText);
+        }
         if (m_compact)
             layoutCompact();
         else
@@ -118,46 +189,44 @@ protected:
             m_star->setGeometry({snap(x + width - kStar, scale), snap(top + (titleHeight - kStar) / 2, scale), kStar, kStar});
     }
 
-    // The tile, the title, the user name after it on the same baseline, and
-    // the star at the end. The title gives way to the user name only down to
-    // most of the line.
+    // A table row: the tile and the title, the star at the Title column's
+    // end, then the columns the width has room for, every text on the
+    // title's baseline and cut short at its column's end.
     void layoutCompact()
     {
-        const Theme& theme = Theme::current();
         const double scale = scaleOf(this);
         const double height = geometry().height;
         const double tile = metrics::compactTile;
         const double padding = metrics::listRowPadding;
+        const TableColumns columns = tableColumns(geometry().width);
         m_tile->setGeometry({padding, snap((height - tile) / 2, scale), tile, tile});
 
-        const double x = padding + tile + theme.smallSpacing + 2;
-        const double end = std::max(x, geometry().width - padding);
-        double width = end - x;
+        const double x = tableTitleX();
+        const double end = std::max(x, columns.width[TableColumns::Title] - padding);
+        double titleWidth = end - x;
         if (m_star->isVisible()) {
             m_star->setGeometry({snap(end - kCompactStar, scale), snap((height - kCompactStar) / 2, scale),
                                  kCompactStar, kCompactStar});
-            width = std::max(0.0, width - kCompactStar - theme.smallSpacing);
+            titleWidth = std::max(0.0, titleWidth - kCompactStar - Theme::current().smallSpacing);
         }
-        const SizeF title = m_title->sizeHint();
-        double titleWidth = std::min(std::ceil(title.width), width);
-        double subtitleWidth = 0;
-        if (!m_subtitle->text().empty()) {
-            const double subtitle = std::ceil(m_subtitle->sizeHint().width);
-            if (titleWidth + kCompactGap + subtitle > width)
-                titleWidth = std::min(titleWidth, std::max(width * 0.6, width - kCompactGap - subtitle));
-            subtitleWidth = std::min(subtitle, std::max(0.0, width - titleWidth - kCompactGap));
-            if (subtitleWidth < std::min(subtitle, kCompactSubtitleMinimum)) {
-                subtitleWidth = 0;
-                titleWidth = std::min(std::ceil(title.width), width);
-            }
-        }
-        const double titleHeight = std::ceil(title.height);
+        const double titleHeight = std::ceil(m_title->sizeHint().height);
         const double baseline = snap((height - titleHeight) / 2, scale) + m_title->baselineOffset();
         m_title->setGeometry({x, baseline - m_title->baselineOffset(), titleWidth, titleHeight});
-        m_subtitle->setVisible(subtitleWidth > 0);
-        if (subtitleWidth > 0) {
-            m_subtitle->setGeometry({x + titleWidth + kCompactGap, snap(baseline - m_subtitle->baselineOffset(), scale),
-                                     subtitleWidth, std::ceil(m_subtitle->sizeHint().height)});
+
+        const std::pair<Label*, int> cells[] = {
+            {m_subtitle, TableColumns::UserName},
+            {m_website, TableColumns::Website},
+            {m_modified, TableColumns::Modified},
+        };
+        for (const auto& [label, column] : cells) {
+            if (!columns.shown[column] || label->text().empty()) {
+                label->setVisible(false);
+                continue;
+            }
+            label->setVisible(true);
+            label->setGeometry({columns.x[column] + padding, snap(baseline - label->baselineOffset(), scale),
+                                std::max(0.0, columns.width[column] - 2 * padding),
+                                std::ceil(label->sizeHint().height)});
         }
     }
 
@@ -171,6 +240,8 @@ protected:
             painter.drawRoundedRect(localRect(), shape, color(ColorId::ItemPressed));
         else if (isHovered())
             painter.drawRoundedRect(localRect(), shape, color(PasswordsColor::RowHovered));
+        else if (m_compact && m_index % 2 == 1)
+            painter.drawRoundedRect(localRect(), shape, color(PasswordsColor::AlternateRow));
     }
 
     void hoverChanged() override { requestPaint(); }
@@ -199,10 +270,144 @@ private:
     bool m_pressed = false;
     bool m_warning = false;
     bool m_compact = false;
+    model::Time m_modifiedTime = 0;
     LetterTile* m_tile;
     Label* m_title;
+    // The user name, the host or the recommendation; in the table its
+    // User Name column.
     Label* m_subtitle;
     Icon* m_star;
+    Label* m_website;
+    Label* m_modified;
+};
+
+// One column's title in the table's header, which sorts by the column.
+class EntryHeaderCell : public View
+{
+public:
+    EntryHeaderCell(EntryList& list, int column)
+        : column(column)
+        , m_list(list)
+    {
+        setName(std::string("entries:header:") + kColumnNames[column]);
+        m_title = addChild<Label>();
+        m_title->setFontSize(tableFontSize());
+        m_title->setElide(Label::Elide::Right);
+        m_arrow = addChild<Icon>("chevron-up", kArrow);
+        m_arrow->setName(std::string("entries:header:") + kColumnNames[column] + ":arrow");
+        m_arrow->setVisible(false);
+    }
+
+    const int column;
+
+    void setTitle(std::string title) { m_title->setText(std::move(title)); }
+    const std::string& title() const { return m_title->text(); }
+
+    // The title starts this far into the cell.
+    void setInset(double inset)
+    {
+        m_inset = inset;
+        requestLayout();
+    }
+
+    void setSorted(bool sorted, bool ascending)
+    {
+        m_arrow->setVisible(sorted);
+        m_arrow->setIconName(ascending ? "chevron-up" : "chevron-down");
+        const Theme& theme = Theme::current();
+        m_title->setWeight(sorted ? 600 : 400);
+        m_title->setColor(sorted ? theme.text : theme.disabledText);
+        m_arrow->setColor(sorted ? theme.text : theme.disabledText);
+        requestLayout();
+    }
+
+    bool acceptsPointer() const override { return true; }
+
+protected:
+    void layout() override
+    {
+        const double scale = scaleOf(this);
+        const double height = geometry().height;
+        const double room = std::max(0.0, geometry().width - m_inset - metrics::listRowPadding);
+        const double arrow = m_arrow->isVisible() ? kArrow + kArrowGap : 0;
+        const SizeF hint = m_title->sizeHint();
+        const double titleWidth = std::max(0.0, std::min(std::ceil(hint.width), room - arrow));
+        const double titleHeight = std::ceil(hint.height);
+        m_title->setGeometry({m_inset, snap((height - titleHeight) / 2, scale), titleWidth, titleHeight});
+        // On the window's device pixels: the cell itself may not start on one.
+        const PointF origin = mapToWindow({});
+        m_arrow->setGeometry({snap(origin.x + m_inset + titleWidth + kArrowGap, scale) - origin.x,
+                              snap(origin.y + (height - kArrow) / 2, scale) - origin.y, kArrow, kArrow});
+    }
+
+    void pointerPress(const PointerEvent& event) override { m_pressed = event.button == MouseButton::Left; }
+
+    void pointerRelease(const PointerEvent& event) override
+    {
+        if (!m_pressed)
+            return;
+        m_pressed = false;
+        if (localRect().contains(event.position))
+            m_list.headerClicked(column);
+    }
+
+private:
+    EntryList& m_list;
+    Label* m_title;
+    Icon* m_arrow;
+    double m_inset = 0;
+    bool m_pressed = false;
+};
+
+// The table's column titles over its rows, fixed while they scroll, its
+// columns those of the rows beneath.
+class EntryTableHeader : public View
+{
+public:
+    explicit EntryTableHeader(EntryList& list)
+    {
+        setName("entries:header");
+        for (int column = 0; column < TableColumns::count; ++column)
+            m_cells[column] = addChild<EntryHeaderCell>(list, column);
+    }
+
+    EntryHeaderCell* cell(int column) const { return m_cells[column]; }
+
+    void update(SortOrder order, bool warnings)
+    {
+        for (EntryHeaderCell* cell : m_cells)
+            cell->setSorted(keyOfColumn(cell->column) == order.key, order.ascending);
+        m_cells[TableColumns::Title]->setTitle(tr("Title"));
+        m_cells[TableColumns::UserName]->setTitle(warnings ? tr("Recommendation") : tr("User Name"));
+        m_cells[TableColumns::Website]->setTitle(tr("Website"));
+        m_cells[TableColumns::Modified]->setTitle(tr("Date Edited"));
+        requestLayout();
+    }
+
+protected:
+    void layout() override
+    {
+        // The rows' own width, inside the list's margins.
+        const double margin = metrics::listMargin;
+        const double width = std::max(0.0, geometry().width - 2 * margin);
+        const TableColumns columns = tableColumns(width);
+        const double height = geometry().height;
+        for (EntryHeaderCell* cell : m_cells) {
+            const int column = cell->column;
+            cell->setVisible(columns.shown[column]);
+            cell->setInset(column == TableColumns::Title ? tableTitleX() : metrics::listRowPadding);
+            cell->setGeometry({margin + columns.x[column], 0, columns.width[column], height});
+        }
+    }
+
+    void paint(Painter& painter) override
+    {
+        const double margin = metrics::listMargin;
+        paintHeaderEdge(painter, margin, geometry().height, std::max(0.0, geometry().width - 2 * margin));
+    }
+
+private:
+    EntryHeaderCell* m_cells[TableColumns::count];
 };
 
 // A list that says when it has measured its rows, the first moment it can
@@ -246,6 +451,8 @@ EntryList::EntryList()
     };
     m_backdrop = addChild<HeaderBackdrop>(m_list);
     m_backdrop->setSeparatorVisible(false);
+    m_header = addChild<EntryTableHeader>(*this);
+    m_header->setVisible(false);
     m_emptyState = addChild<EmptyState>();
     m_emptyState->setName("entries:empty");
     m_emptyState->setTopInset(metrics::headerHeight);
@@ -270,6 +477,7 @@ void EntryList::setRows(std::vector<EntryRow> rows)
     m_list->setRowCount(m_rows.size());
     m_list->reload();
     updateEmpty();
+    updateHeader();
     if (!previous.isNull() && !m_selectedIndex)
         selectionChanged.emit(model::Uuid{});
 }
@@ -283,9 +491,52 @@ void EntryList::setCompact(bool compact)
     // when they are reused.
     m_list->setSpacing(compact ? metrics::compactRowGap : metrics::listRowGap);
     m_list->setRowHeight(compact ? metrics::compactRowHeight : metrics::listRowHeight);
+    const double top = topMargin();
+    m_list->setMargins({metrics::listMargin, top, metrics::listMargin, metrics::listMargin});
+    m_list->setVerticalBarPadding(top + ScrollBar::inset, ScrollBar::inset);
+    updateHeader();
+    requestLayout();
     m_list->reload();
     m_scrollPending = m_selectedIndex.has_value();
     m_list->requestLayout();
+}
+
+void EntryList::setSortOrder(SortOrder order)
+{
+    if (order == m_sortOrder)
+        return;
+    m_sortOrder = order;
+    updateHeader();
+}
+
+double EntryList::topMargin() const
+{
+    return metrics::headerHeight + (m_compact ? metrics::tableHeaderHeight : 0);
+}
+
+bool EntryList::showsTableHeader() const
+{
+    return m_compact && !m_rows.empty();
+}
+
+void EntryList::updateHeader()
+{
+    if (m_header->isVisible() != showsTableHeader()) {
+        m_header->setVisible(showsTableHeader());
+        requestLayout();
+    }
+    if (!m_header->isVisible())
+        return;
+    m_header->update(m_sortOrder, m_rows.front().subtitleIsWarning);
+}
+
+void EntryList::headerClicked(int column)
+{
+    const SortOrder::Key key = keyOfColumn(column);
+    SortOrder order{key, startsAscending(key)};
+    if (m_sortOrder.key == key)
+        order.ascending = !m_sortOrder.ascending;
+    sortRequested.emit(order);
 }
 
 void EntryList::setEmpty(Empty empty, std::string query)
@@ -332,6 +583,7 @@ void EntryList::moveSelection(int rows)
 void EntryList::retranslate()
 {
     updateEmpty();
+    updateHeader();
     m_list->reload();
 }
 
@@ -408,7 +660,7 @@ void EntryList::rowPressed(size_t index, const PointerEvent& event, PointF windo
 size_t EntryList::pageRows() const
 {
     const double pitch = m_list->rowHeight() + (m_compact ? metrics::compactRowGap : metrics::listRowGap);
-    const double visible = std::max(0.0, m_list->geometry().height - metrics::headerHeight - metrics::listMargin);
+    const double visible = std::max(0.0, m_list->geometry().height - topMargin() - metrics::listMargin);
     return std::max<size_t>(1, size_t(visible / pitch));
 }
 
@@ -455,7 +707,11 @@ void EntryList::layout()
     m_backdrop->setBaseColor(ColorId::Background);
     m_list->setGeometry(localRect());
     m_emptyState->setGeometry(localRect());
-    m_backdrop->setGeometry({0, 0, geometry().width, metrics::headerHeight});
+    // In the table the frosted bar runs under the column titles too.
+    m_backdrop->setGeometry({0, 0, geometry().width, showsTableHeader() ? topMargin() : metrics::headerHeight});
+    m_header->setGeometry({0, metrics::headerHeight, geometry().width, metrics::tableHeaderHeight});
+    // Its arrow keeps to the window's pixels, which a move of the list shifts.
+    m_header->requestLayout();
 }
 
 void EntryList::paint(Painter& painter)

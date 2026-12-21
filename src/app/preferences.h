@@ -114,6 +114,12 @@ public:
     // The entry list in single-line rows; off until the user turns it on.
     bool compactList() const;
     void setCompactList(bool compact);
+    // The entry list's width in logical pixels, in its normal and its
+    // compact form, each kept on its own; 0 for the default.
+    int listWidth() const;
+    void setListWidth(int width);
+    int compactListWidth() const;
+    void setCompactListWidth(int width);
 
     // Serve the browser extension; off until the user turns it on.
     bool browserIntegration() const;

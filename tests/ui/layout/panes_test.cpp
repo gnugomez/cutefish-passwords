@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "layout/fixture.h"
+#include "ui/browserview.h"
 #include "ui/entrylist.h"
+#include "ui/entryrows.h"
 #include "ui/unlockview.h"
 
+#include "ui/label.h"
 #include "ui/list_view.h"
 
 #include <gtest/gtest.h>
@@ -67,8 +70,9 @@ TEST(Layout, UnlockIconBadgeAndOptions)
     }
 }
 
-// Single-line rows of the compact height, the user name after the title on
-// its line, and the selection kept in sight across the switch.
+// Single-line rows of the compact height under the table's column titles,
+// the user name in its column on the title's line, and the selection kept
+// in sight across the switch.
 TEST(Layout, CompactListRows)
 {
     for (const double scale : kScales) {
@@ -83,7 +87,8 @@ TEST(Layout, CompactListRows)
         EXPECT_NEAR(first.height, metrics::compactRowHeight, 1 / scale) << scale;
         EXPECT_LT(first.height, tall);
         EXPECT_NEAR(second.y - first.bottom(), metrics::compactRowGap, 1 / scale);
-        EXPECT_NEAR(first.y, metrics::headerHeight, 1 / scale);
+        EXPECT_NEAR(first.y, metrics::headerHeight + metrics::tableHeaderHeight, 1 / scale);
+        EXPECT_NEAR(fixture.frame("entries:header").bottom(), first.y, 1e-6);
         size_t subtitles = 0;
         for (size_t row = 0; row < 4; ++row) {
             const std::string n = std::to_string(row);
@@ -95,6 +100,7 @@ TEST(Layout, CompactListRows)
             ++subtitles;
             const RectF subtitle = fixture.frame("entries:subtitle:" + n);
             EXPECT_GE(subtitle.x, title.right() - 1e-6) << n;
+            EXPECT_NEAR(subtitle.x, fixture.frame("entries:header:userName").x + metrics::listRowPadding, 1e-6);
             EXPECT_LT(subtitle.y, title.bottom());
             EXPECT_LE(subtitle.right(), first.right() + 1e-6);
         }
@@ -115,6 +121,57 @@ TEST(Layout, CompactListRows)
         EXPECT_NEAR(row->geometry().height, metrics::listRowHeight, 1 / scale);
         EXPECT_LE(top.y + row->geometry().height, fixture.frame("entries").bottom() + 1e-6);
         EXPECT_GE(top.y, metrics::headerHeight - 1e-6);
+    }
+}
+
+// The column titles start where their cells' text does, share one line, and
+// the sorted one's arrow follows its title; every cell's text shares the
+// title's baseline and ends inside its column.
+TEST(Layout, TableHeaderLinesUpWithItsCells)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale, {1300, metrics::windowHeight});
+        fixture.browse({});
+        BrowserView& browser = fixture.window.browserView();
+        browser.setCompactList(true);
+        browser.setCompactListWidth(700);
+        fixture.window.setSortOrder({SortOrder::Key::Website, false});
+        fixture.driver.layout();
+        const RectF header = fixture.frame("entries:header");
+        EXPECT_NEAR(header.y, metrics::headerHeight, 1e-6);
+        EXPECT_NEAR(header.height, metrics::tableHeaderHeight, 1e-6);
+        const std::string n = "1";
+        const RectF row = fixture.frame("entries:row:" + n);
+        const RectF title = fixture.frame("entries:title:" + n);
+        const auto titleOf = [&fixture](const std::string& column) {
+            View* cell = fixture.driver.find<View>("entries:header:" + column);
+            const RectF local = cell->children().front()->geometry();
+            const PointF origin = cell->mapToWindow({local.x, local.y});
+            return RectF{origin.x, origin.y, local.width, local.height};
+        };
+        EXPECT_NEAR(titleOf("title").x, title.x, 1e-6) << scale;
+        const std::pair<const char*, const char*> cells[] = {
+            {"userName", "entries:subtitle:"}, {"website", "entries:website:"}, {"modified", "entries:modified:"}};
+        const double baseline = title.y + fixture.driver.find<Label>("entries:title:" + n)->baselineOffset();
+        for (const auto& [column, cell] : cells) {
+            ASSERT_TRUE(fixture.driver.shows(cell + n)) << column;
+            const RectF text = fixture.frame(cell + n);
+            const RectF headerCell = fixture.frame(std::string("entries:header:") + column);
+            EXPECT_NEAR(titleOf(column).x, text.x, 1e-6) << column << " at " << scale;
+            EXPECT_GE(text.x, headerCell.x);
+            EXPECT_LE(text.right(), headerCell.right() + 1e-6) << column;
+            EXPECT_NEAR(text.y + fixture.driver.find<Label>(cell + n)->baselineOffset(), baseline, 1 / scale)
+                << column << " at " << scale;
+            EXPECT_NEAR(titleOf(column).y, titleOf("title").y, 1e-6);
+            EXPECT_NEAR(text.y * scale, std::round(text.y * scale), 1e-6) << column << " at " << scale;
+        }
+        EXPECT_LE(fixture.frame("entries:header:modified").right(), row.right() + 1e-6);
+        const RectF arrow = fixture.frame("entries:header:website:arrow");
+        EXPECT_GT(arrow.x, titleOf("website").right() - 1e-6);
+        EXPECT_LE(arrow.right(), fixture.frame("entries:header:website").right());
+        EXPECT_NEAR(arrow.y + arrow.height / 2, header.y + header.height / 2, 1 / scale);
+        fixture.expectSnapped("entries:header:website:arrow");
+        EXPECT_FALSE(fixture.driver.shows("entries:header:title:arrow"));
     }
 }
 

@@ -62,8 +62,9 @@ EntryRow entryRowFor(const model::Entry& entry)
     std::string_view userName = trimmed(entry.value(model::fields::UserName));
     if (userName.empty() && passkey)
         userName = trimmed(passkey->userName);
+    row.userName = std::string(userName);
     if (!userName.empty())
-        row.subtitle = std::string(userName);
+        row.subtitle = row.userName;
     else
         row.subtitle = row.website;
     return row;
@@ -82,6 +83,7 @@ static bool lessIgnoringCase(const std::string& a, const std::string& b)
 
 static constexpr std::pair<SortOrder::Key, std::string_view> kSortKeys[] = {
     {SortOrder::Key::Title, "title"},
+    {SortOrder::Key::UserName, "username"},
     {SortOrder::Key::Website, "website"},
     {SortOrder::Key::DateCreated, "created"},
     {SortOrder::Key::DateEdited, "edited"},
@@ -112,6 +114,24 @@ SortOrder sortOrderFromPreference(std::string_view text)
     return {};
 }
 
+const std::string& userNameCell(const EntryRow& row)
+{
+    return row.subtitleIsWarning ? row.subtitle : row.userName;
+}
+
+// Empty texts last in either direction.
+template<typename Text>
+static void sortByText(std::vector<EntryRow>& rows, bool ascending, Text text)
+{
+    std::stable_sort(rows.begin(), rows.end(), [ascending, &text](const EntryRow& a, const EntryRow& b) {
+        const std::string& first = text(a);
+        const std::string& second = text(b);
+        if (first.empty() || second.empty())
+            return !first.empty() && second.empty();
+        return ascending ? lessIgnoringCase(first, second) : lessIgnoringCase(second, first);
+    });
+}
+
 void sortRows(std::vector<EntryRow>& rows, SortOrder order)
 {
     using Key = SortOrder::Key;
@@ -121,12 +141,11 @@ void sortRows(std::vector<EntryRow>& rows, SortOrder order)
         if (!ascending)
             std::reverse(rows.begin(), rows.end());
         return;
+    case Key::UserName:
+        sortByText(rows, ascending, [](const EntryRow& row) -> const std::string& { return userNameCell(row); });
+        return;
     case Key::Website:
-        std::stable_sort(rows.begin(), rows.end(), [ascending](const EntryRow& a, const EntryRow& b) {
-            if (a.website.empty() || b.website.empty())
-                return !a.website.empty() && b.website.empty();
-            return ascending ? lessIgnoringCase(a.website, b.website) : lessIgnoringCase(b.website, a.website);
-        });
+        sortByText(rows, ascending, [](const EntryRow& row) -> const std::string& { return row.website; });
         return;
     case Key::DateCreated:
         std::stable_sort(rows.begin(), rows.end(), [ascending](const EntryRow& a, const EntryRow& b) {
@@ -139,6 +158,40 @@ void sortRows(std::vector<EntryRow>& rows, SortOrder order)
         });
         return;
     }
+}
+
+TableColumns tableColumns(double width)
+{
+    using Column = TableColumns::Column;
+    const double widths[TableColumns::count] = {0, TableColumns::userNameWidth, TableColumns::websiteWidth,
+                                                TableColumns::modifiedWidth};
+    TableColumns columns;
+    columns.shown[Column::Title] = true;
+    double used = TableColumns::titleMinimum;
+    for (int column = Column::UserName; column < TableColumns::count; ++column) {
+        if (used + widths[column] > width)
+            break;
+        used += widths[column];
+        columns.shown[column] = true;
+    }
+    double fixed = 0;
+    for (int column = Column::UserName; column < TableColumns::count; ++column)
+        fixed += columns.shown[column] ? widths[column] : 0;
+    columns.width[Column::Title] = std::max(0.0, width - fixed);
+    double x = columns.width[Column::Title];
+    for (int column = Column::UserName; column < TableColumns::count; ++column) {
+        if (!columns.shown[column])
+            continue;
+        columns.x[column] = x;
+        columns.width[column] = widths[column];
+        x += widths[column];
+    }
+    return columns;
+}
+
+bool startsAscending(SortOrder::Key key)
+{
+    return key != SortOrder::Key::DateCreated && key != SortOrder::Key::DateEdited;
 }
 
 // The length of the UTF-8 sequence a lead byte starts; 1 for a stray byte.

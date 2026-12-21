@@ -266,6 +266,7 @@ PasswordsWindow::PasswordsWindow(Options options)
             entryEditor().setPassword(password);
     });
     m_generateRequested = entryEditor().generateRequested.connect([this] { openGenerator(); });
+    m_sortRequested = entryList().sortRequested.connect([this](SortOrder order) { chooseSortOrder(order); });
 
     m_root->onLayout = [this] { updateBackground(); };
     m_window.onActiveChanged = [this] {
@@ -384,13 +385,14 @@ void PasswordsWindow::setSearchPlaceholder(std::string text)
 void PasswordsWindow::setSortOrder(SortOrder order)
 {
     m_sortOrder = order;
+    entryList().setSortOrder(order);
 }
 
 void PasswordsWindow::chooseSortOrder(SortOrder order)
 {
     if (order == m_sortOrder)
         return;
-    m_sortOrder = order;
+    setSortOrder(order);
     sortOrderChanged.emit(order);
 }
 
@@ -406,6 +408,7 @@ void PasswordsWindow::fillSortMenu(Menu& menu)
         menu.setItemChecked(index, m_sortOrder.key == key);
     };
     addKey(tr("Title"), Key::Title);
+    addKey(tr("User Name"), Key::UserName);
     addKey(tr("Website"), Key::Website);
     addKey(tr("Date Created"), Key::DateCreated);
     addKey(tr("Date Edited"), Key::DateEdited);

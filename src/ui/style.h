@@ -62,7 +62,11 @@ inline constexpr double tileGlyph = 16;
 
 inline constexpr double listWidth = 280;
 inline constexpr double listMinimumWidth = 240;
-inline constexpr double listMaximumWidth = 380;
+// The compact list, a table that the user widens for its columns.
+inline constexpr double compactListWidth = 360;
+inline constexpr double compactListMinimumWidth = 200;
+// The table's column titles over its rows, as the file manager's list view.
+inline constexpr double tableHeaderHeight = 26;
 inline constexpr double listMargin = 8;
 inline constexpr double listRowHeight = 52;
 // The entry's column keeps this much in a narrow window.
@@ -118,6 +122,8 @@ enum class PasswordsColor : uint16_t {
     SidebarItemCurrent,
     SidebarItemCurrentWash,
     RowHovered,
+    // Every other row of the compact list, as the file manager's list view.
+    AlternateRow,
     // An entry's letter tile, and the same on the selected row's accent.
     Tile,
     TileText,
@@ -186,6 +192,8 @@ double snapUp(double value, double scale);
 // The edge beside a sidebar or a column: the header backdrop's hairline, half
 // a logical pixel, below 2x one device pixel with its alpha scaled down.
 void paintColumnEdge(cutefish::ui::Painter& painter, double x, double height);
+// The same hairline under a header, its bottom at y.
+void paintHeaderEdge(cutefish::ui::Painter& painter, double x, double y, double width);
 
 // The theme's fixed-width family, which secrets are shown in.
 std::string monospaceFamily();

@@ -298,7 +298,7 @@ void GeneralPage::retranslate()
     m_clearClipboard->setItems(durationTexts(clearClipboardChoices()));
     m_appearanceLabel->label()->setText(tr("Appearance"));
     m_compactListRow->label()->setText(tr("Compact List"));
-    m_compactListRow->setDetail(tr("Show more items in the list with smaller rows."));
+    m_compactListRow->setDetail(tr("Show the list as a table of smaller rows, with columns to sort by."));
     update();
 }
 

@@ -380,10 +380,29 @@ the bus call that started it is answered.
 One window, three columns: categories and groups, the entries of the
 selection filtered by the search field, and the selected entry. With
 nothing selected the entry's column shows a key glyph, No Item Selected
-and a line on how to pick or add one. Compact List (Settings > General >
-Appearance, `Appearance/compactList`, off by default) puts each entry on
-one 28 px line, its user name after its title; switching rebinds only the
-rows in sight and keeps the selection in sight.
+and a line on how to pick or add one. The edge between the list and the
+entry drags (a double click puts back the default width); the list grows
+as far as leaves the entry 320 px and, in a narrowing window, gives way
+before the entry does. Its width is kept on release, apart for the normal
+and the compact list (`Appearance/listWidth`,
+`Appearance/compactListWidth`; the sidebar's in `Interface/columnWidths`).
+
+Compact List (Settings > General > Appearance, `Appearance/compactList`,
+off by default) makes the list a table of 28 px rows, as the file
+manager's list view: Title, User Name, Website and Date Edited, the
+columns after Title shown from the left as the width has room for them,
+under a header fixed while the rows scroll, every other row tinted by its
+index. A click on a column's title sorts by it, again the other way round;
+it is the same order as Sort By's (`Interface/sortOrder`), which the
+controller keeps. A row's host and date are made when it is bound, so
+scrolling formats only the rows coming into sight; switching rebinds only
+the rows in sight and keeps the selection in sight. In Security the User
+Name column shows the recommendation, under that title.
+
+The Groups heading shows also without groups, with a New Group button at
+its end; a right click on the sidebar's empty space, on All or on the
+heading offers New Group too. Each makes a group at the top level and
+selects it. No view moves a group yet, though the session can.
 
 A locked database shows the unlock view in place of the columns: the
 application's icon with a lock badge, Passwords Is Locked, a line naming

@@ -62,5 +62,7 @@ struct Capture
 // The editor's states, and those of the popups, dialogs and menus.
 void captureEditor(const std::string& directory, double scale, bool dark, const model::Database& database);
 void captureViews(const std::string& directory, double scale, bool dark, const model::Database& database);
+// The compact list's table and the widened list.
+void captureTable(const std::string& directory, double scale, bool dark, const model::Database& database);
 
 } // namespace passwords::ui::testing

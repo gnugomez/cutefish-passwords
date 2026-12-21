@@ -346,3 +346,275 @@ TEST(BrowserScenario, CompactSwitchBindsOnlyTheRowsInSight)
     EXPECT_LT(views, 60u);
     EXPECT_TRUE(scenario.driver.shows("entries:row:2500"));
 }
+
+namespace {
+
+std::vector<EntryRow> manyRows(size_t count)
+{
+    std::vector<EntryRow> rows;
+    for (uint32_t i = 0; i < count; ++i) {
+        EntryRow row;
+        row.uuid = uuidOf(100000 + i);
+        row.title = "Entry " + std::to_string(i);
+        row.userName = "user" + std::to_string(i);
+        row.subtitle = row.userName;
+        row.website = "site" + std::to_string(i) + ".example";
+        row.modified = 1700000000 + i * 86400;
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+// Drags the divider by its middle, in window coordinates.
+void dragDivider(BrowserScenario& scenario, double by)
+{
+    const RectF divider = scenario.driver.frame("browser:listDivider");
+    const PointF from{divider.x + divider.width / 2, divider.y + divider.height / 2};
+    TestInput::movePointer(scenario.window.window(), from);
+    TestInput::press(scenario.window.window(), from);
+    TestInput::movePointer(scenario.window.window(), {from.x + by / 2, from.y});
+    TestInput::movePointer(scenario.window.window(), {from.x + by, from.y});
+    TestInput::release(scenario.window.window(), {from.x + by, from.y});
+    scenario.driver.layout();
+}
+
+void doubleClickDivider(BrowserScenario& scenario)
+{
+    const RectF divider = scenario.driver.frame("browser:listDivider");
+    const PointF middle{divider.x + divider.width / 2, divider.y + divider.height / 2};
+    TestInput::click(scenario.window.window(), middle);
+    TestInput::click(scenario.window.window(), middle);
+    scenario.driver.layout();
+}
+
+} // namespace
+
+TEST(BrowserScenario, ListDividerDragsWithinItsLimits)
+{
+    BrowserScenario scenario;
+    BrowserView& browser = scenario.window.browserView();
+    int finished = 0;
+    auto counted = browser.columnsResized.connect([&finished] { ++finished; });
+    const double sidebar = browser.sidebarEdge();
+    const double window = scenario.window.window().size().width;
+
+    dragDivider(scenario, 60);
+    EXPECT_EQ(browser.listWidth(), metrics::listWidth + 60);
+    EXPECT_EQ(scenario.driver.frame("entries").width, metrics::listWidth + 60);
+    // Told once, when the drag ends.
+    EXPECT_EQ(finished, 1);
+
+    // As far as leaves the entry its room, and the width kept is the one seen.
+    dragDivider(scenario, 2000);
+    EXPECT_EQ(browser.listWidth(), window - sidebar - metrics::detailMinimumWidth);
+    EXPECT_EQ(scenario.driver.frame("detail").width, metrics::detailMinimumWidth);
+    dragDivider(scenario, -2000);
+    EXPECT_EQ(browser.listWidth(), metrics::listMinimumWidth);
+
+    // A double click puts the default back.
+    dragDivider(scenario, 50);
+    doubleClickDivider(scenario);
+    EXPECT_EQ(browser.listWidth(), metrics::listWidth);
+    EXPECT_EQ(scenario.driver.frame("entries").width, metrics::listWidth);
+}
+
+TEST(BrowserScenario, CompactListKeepsAWidthOfItsOwn)
+{
+    BrowserScenario scenario;
+    BrowserView& browser = scenario.window.browserView();
+    dragDivider(scenario, 40);
+    EXPECT_EQ(browser.listWidth(), metrics::listWidth + 40);
+
+    browser.setCompactList(true);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.list().isCompact());
+    EXPECT_EQ(scenario.driver.frame("entries").width, metrics::compactListWidth);
+    dragDivider(scenario, -1000);
+    // Narrower than the normal list may go.
+    EXPECT_EQ(browser.compactListWidth(), metrics::compactListMinimumWidth);
+    EXPECT_EQ(browser.listWidth(), metrics::listWidth + 40);
+    doubleClickDivider(scenario);
+    EXPECT_EQ(browser.compactListWidth(), metrics::compactListWidth);
+
+    browser.setCompactList(false);
+    scenario.driver.layout();
+    EXPECT_EQ(scenario.driver.frame("entries").width, metrics::listWidth + 40);
+}
+
+TEST(BrowserScenario, ListGivesWayInANarrowWindow)
+{
+    BrowserScenario scenario;
+    BrowserView& browser = scenario.window.browserView();
+    browser.setListWidth(400);
+    scenario.window.window().resize({1100, metrics::windowHeight});
+    scenario.driver.layout();
+    EXPECT_EQ(scenario.driver.frame("entries").width, 400);
+    scenario.window.window().resize({metrics::windowMinimumWidth, metrics::windowHeight});
+    scenario.driver.layout();
+    // The list gives way first; the entry keeps its minimum.
+    EXPECT_EQ(scenario.driver.frame("entries").width, metrics::windowMinimumWidth - browser.sidebarEdge()
+                                                          - metrics::detailMinimumWidth);
+    EXPECT_GE(scenario.driver.frame("detail").width, metrics::detailMinimumWidth);
+    // The width chosen comes back with the room.
+    scenario.window.window().resize({1100, metrics::windowHeight});
+    scenario.driver.layout();
+    EXPECT_EQ(scenario.driver.frame("entries").width, 400);
+    EXPECT_EQ(browser.listWidth(), 400);
+}
+
+TEST(BrowserScenario, TableColumnsAppearAsTheListWidens)
+{
+    BrowserScenario scenario;
+    scenario.window.window().resize({1300, metrics::windowHeight});
+    BrowserView& browser = scenario.window.browserView();
+    browser.setCompactList(true);
+    scenario.driver.layout();
+    ASSERT_TRUE(scenario.driver.shows("entries:header"));
+    const auto columnsAt = [&scenario, &browser](double width) {
+        browser.setCompactListWidth(width);
+        scenario.driver.layout();
+        std::vector<bool> shown;
+        for (const char* column : {"title", "userName", "website", "modified"})
+            shown.push_back(scenario.driver.shows(std::string("entries:header:") + column));
+        return shown;
+    };
+    using Shown = std::vector<bool>;
+    // The rows' width is the list's less its margins.
+    const double margins = 2 * metrics::listMargin;
+    const double title = TableColumns::titleMinimum + margins;
+    EXPECT_EQ(columnsAt(metrics::compactListMinimumWidth), (Shown{true, false, false, false}));
+    EXPECT_EQ(columnsAt(title + TableColumns::userNameWidth), (Shown{true, true, false, false}));
+    EXPECT_EQ(columnsAt(title + TableColumns::userNameWidth + TableColumns::websiteWidth),
+              (Shown{true, true, true, false}));
+    EXPECT_EQ(columnsAt(700), (Shown{true, true, true, true}));
+
+    // The cells follow their header.
+    const size_t index = 1;
+    const EntryRow& row = scenario.list().rows()[index];
+    const std::string n = std::to_string(index);
+    EXPECT_EQ(scenario.driver.text("entries:title:" + n), row.title);
+    if (!row.userName.empty()) {
+        EXPECT_EQ(scenario.driver.text("entries:subtitle:" + n), row.userName);
+    }
+    EXPECT_EQ(scenario.driver.text("entries:website:" + n), row.website);
+    EXPECT_FALSE(scenario.driver.text("entries:modified:" + n).empty());
+
+    columnsAt(title + TableColumns::userNameWidth);
+    EXPECT_FALSE(scenario.driver.shows("entries:website:" + n));
+    EXPECT_FALSE(scenario.driver.shows("entries:modified:" + n));
+
+    // The normal list has none of it.
+    browser.setCompactList(false);
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("entries:header"));
+    EXPECT_FALSE(scenario.driver.shows("entries:website:" + n));
+    EXPECT_FALSE(scenario.driver.shows("entries:modified:" + n));
+}
+
+TEST(BrowserScenario, HeaderClickSortsAsTheSortMenuDoes)
+{
+    BrowserScenario scenario;
+    scenario.window.window().resize({1300, metrics::windowHeight});
+    BrowserView& browser = scenario.window.browserView();
+    browser.setCompactList(true);
+    browser.setCompactListWidth(700);
+    scenario.driver.layout();
+    std::vector<SortOrder> orders;
+    auto subscription = scenario.window.sortOrderChanged.connect([&](SortOrder order) { orders.push_back(order); });
+
+    EXPECT_TRUE(scenario.driver.shows("entries:header:title:arrow"));
+    ASSERT_TRUE(scenario.driver.click("entries:header:website"));
+    ASSERT_EQ(orders.size(), 1u);
+    EXPECT_EQ(orders.back(), (SortOrder{SortOrder::Key::Website, true}));
+    EXPECT_EQ(scenario.window.sortOrder(), orders.back());
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("entries:header:website:arrow"));
+    EXPECT_FALSE(scenario.driver.shows("entries:header:title:arrow"));
+
+    // Again: the other way round.
+    ASSERT_TRUE(scenario.driver.click("entries:header:website"));
+    EXPECT_EQ(orders.back(), (SortOrder{SortOrder::Key::Website, false}));
+    // Dates start with the newest.
+    ASSERT_TRUE(scenario.driver.click("entries:header:modified"));
+    EXPECT_EQ(orders.back(), (SortOrder{SortOrder::Key::DateEdited, false}));
+    ASSERT_TRUE(scenario.driver.click("entries:header:userName"));
+    EXPECT_EQ(orders.back(), (SortOrder{SortOrder::Key::UserName, true}));
+
+    // The menu chooses for the header too.
+    scenario.driver.click("header:sort");
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Title"));
+    scenario.driver.click("header:sort");
+    EXPECT_TRUE(scenario.driver.choosePopupItem("Descending"));
+    EXPECT_EQ(scenario.list().sortOrder(), (SortOrder{SortOrder::Key::Title, false}));
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("entries:header:title:arrow"));
+    EXPECT_FALSE(scenario.driver.shows("entries:header:userName:arrow"));
+    // And set from outside, quietly.
+    const size_t told = orders.size();
+    scenario.window.setSortOrder({SortOrder::Key::DateEdited, true});
+    scenario.driver.layout();
+    EXPECT_EQ(orders.size(), told);
+    EXPECT_TRUE(scenario.driver.shows("entries:header:modified:arrow"));
+}
+
+TEST(BrowserScenario, EveryOtherTableRowIsTinted)
+{
+    BrowserScenario scenario;
+    scenario.list().setRows(manyRows(200));
+    scenario.window.browserView().setCompactList(true);
+    scenario.driver.layout();
+    TestInput::leavePointer(scenario.window.window());
+    const auto tinted = [&scenario](size_t row) {
+        View* item = scenario.list().listView()->itemForRow(row);
+        return item && TestInput::inkRect(*item, 1).width > 0;
+    };
+    for (size_t row = 0; row < 6; ++row)
+        EXPECT_EQ(tinted(row), row % 2 == 1) << row;
+    // By index: reused rows further down stripe the same way.
+    scenario.list().setSelected(uuidOf(100000 + 150));
+    scenario.list().setSelected({});
+    scenario.driver.layout();
+    for (size_t row = 146; row < 154; ++row) {
+        if (scenario.list().listView()->itemForRow(row)) {
+            EXPECT_EQ(tinted(row), row % 2 == 1) << row;
+        }
+    }
+    // The normal list has no stripes.
+    scenario.window.browserView().setCompactList(false);
+    scenario.driver.layout();
+    for (size_t row = 146; row < 150; ++row) {
+        if (scenario.list().listView()->itemForRow(row)) {
+            EXPECT_FALSE(tinted(row)) << row;
+        }
+    }
+}
+
+TEST(BrowserScenario, TableOfManyRowsKeepsFewViews)
+{
+    BrowserScenario scenario;
+    const std::vector<EntryRow> rows = manyRows(5000);
+    scenario.list().setRows(rows);
+    scenario.window.window().resize({1300, metrics::windowHeight});
+    scenario.window.browserView().setCompactList(true);
+    scenario.window.browserView().setCompactListWidth(700);
+    scenario.driver.layout();
+    const auto views = [&scenario, &rows] {
+        size_t count = 0;
+        for (size_t i = 0; i < rows.size(); ++i)
+            count += scenario.list().listView()->itemForRow(i) != nullptr;
+        return count;
+    };
+    EXPECT_LT(views(), 40u);
+    scenario.driver.typeKey(key::End);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.shows("entries:row:4999"));
+    EXPECT_EQ(scenario.driver.text("entries:website:4999"), "site4999.example");
+    EXPECT_LT(views(), 40u);
+    // Under the column titles, not behind them.
+    EXPECT_GE(scenario.driver.frame("entries:row:4999").y,
+              scenario.driver.frame("entries:header").bottom() - 1e-6);
+    scenario.driver.typeKey(key::PageUp);
+    EXPECT_LT(*scenario.list().selectedIndex(), 4999u);
+    const RectF selected = scenario.driver.frame("entries:row:" + std::to_string(*scenario.list().selectedIndex()));
+    EXPECT_GE(selected.y, scenario.driver.frame("entries:header").bottom() - 1e-6);
+}

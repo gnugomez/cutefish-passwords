@@ -9,8 +9,11 @@
 #include "ui/dialogs.h"
 #include "ui/entryeditdata.h"
 #include "ui/entryeditor.h"
+#include "ui/entrylist.h"
+#include "ui/entryrows.h"
 #include "ui/generatorview.h"
 #include "ui/settingswindow.h"
+#include "ui/style.h"
 
 #include "ui/dialog_window.h"
 #include "ui/keys.h"
@@ -65,6 +68,40 @@ void captureEditor(const std::string& directory, double scale, bool dark, const 
     editor.requestCancel();
     if (editor.confirmation() && editor.confirmation()->window())
         capture.saveWindow(*editor.confirmation()->window(), "editor-discard");
+}
+
+void captureTable(const std::string& directory, double scale, bool dark, const model::Database& database)
+{
+    Capture capture(directory, scale, dark);
+    BrowserView& browser = capture.window.browserView();
+    showDatabase(capture.window, database, fullEntryUuid());
+    browser.setCompactList(true);
+    capture.save("table");
+
+    // Wide enough for every column, sorted by website, the pointer away.
+    capture.window.window().resize({1280, metrics::windowHeight});
+    browser.setCompactListWidth(640);
+    const SortOrder byWebsite{SortOrder::Key::Website, false};
+    capture.window.setSortOrder(byWebsite);
+    std::vector<EntryRow> rows = capture.window.entryList().rows();
+    sortRows(rows, byWebsite);
+    capture.window.entryList().setRows(std::move(rows));
+    capture.window.entryList().setSelected(fullEntryUuid());
+    cutefish::ui::TestInput::leavePointer(capture.window.window());
+    capture.save("table-wide");
+    capture.hover("entries:row:4");
+    capture.save("table-wide-hover");
+    cutefish::ui::TestInput::leavePointer(capture.window.window());
+
+    showSecurity(capture.window, database, {uuidOf(52), uuidOf(53), uuidOf(62)});
+    capture.save("table-security");
+
+    // The normal list, widened.
+    showDatabase(capture.window, database, fullEntryUuid());
+    capture.window.setSortOrder({});
+    browser.setCompactList(false);
+    browser.setListWidth(420);
+    capture.save("list-wide");
 }
 
 void captureViews(const std::string& directory, double scale, bool dark, const model::Database& database)

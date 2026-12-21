@@ -20,6 +20,7 @@
 
 #include "ui/keys.h"
 #include "ui/switch.h"
+#include "ui/test_input.h"
 
 #include <filesystem>
 
@@ -29,6 +30,19 @@ using namespace passwords::shell::test;
 namespace key = cutefish::ui::key;
 
 namespace {
+
+// Drags the list's edge by the distance, as the user's hand does.
+void dragListEdge(cutefish::ui::TestDriver& driver, ui::PasswordsWindow& window, double by)
+{
+    using cutefish::ui::TestInput;
+    const cutefish::ui::RectF divider = driver.frame("browser:listDivider");
+    const cutefish::ui::PointF from{divider.x + divider.width / 2, divider.y + divider.height / 2};
+    TestInput::movePointer(window.window(), from);
+    TestInput::press(window.window(), from);
+    TestInput::movePointer(window.window(), {from.x + by, from.y});
+    TestInput::release(window.window(), {from.x + by, from.y});
+    driver.layout();
+}
 
 std::string groupId(app::Session& session, const std::string& name)
 {
@@ -488,7 +502,7 @@ TEST_F(ShellTest, TheCompactListSwitchesAtOnceAndComesBack)
     ASSERT_NE(dialog, nullptr);
     scrollTo(*dialog, "page:general", "preferences:compactList");
     EXPECT_TRUE(dialog->showsText("Compact List"));
-    EXPECT_TRUE(dialog->showsText("Show more items in the list with smaller rows."));
+    EXPECT_TRUE(dialog->showsText("Show the list as a table of smaller rows, with columns to sort by."));
     ASSERT_TRUE(dialog->click("preferences:compactList"));
     EXPECT_TRUE(preferences->compactList());
     driver().layout();
@@ -512,4 +526,56 @@ TEST_F(ShellTest, TheCompactListIsThereFromTheStart)
     std::unique_ptr<cutefish::ui::TestDriver> dialog = openSettings(ui::SettingsSection::General);
     ASSERT_NE(dialog, nullptr);
     EXPECT_TRUE(static_cast<cutefish::ui::Switch*>(dialog->find("preferences:compactList"))->isChecked());
+}
+
+TEST_F(ShellTest, TheTablesHeaderSortsAsTheMenuDoes)
+{
+    preferences->setCompactList(true);
+    startUnlocked();
+    ASSERT_TRUE(driver().shows("entries:header"));
+    EXPECT_TRUE(driver().shows("entries:header:title:arrow"));
+    ASSERT_TRUE(driver().click("entries:header:title"));
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Mail", "Chat", "Bank"}));
+    EXPECT_EQ(preferences->sortOrder(), "title-descending");
+    EXPECT_EQ(window().sortOrder(), (ui::SortOrder{ui::SortOrder::Key::Title, false}));
+    ASSERT_TRUE(driver().click("entries:header:title"));
+    EXPECT_EQ(listedTitles(), (std::vector<std::string>{"Bank", "Chat", "Mail"}));
+    EXPECT_EQ(preferences->sortOrder(), "title-ascending");
+
+    // The menu's choice shows in the header.
+    driver().click("header:sort");
+    ASSERT_TRUE(driver().choosePopupItem("User Name"));
+    EXPECT_EQ(preferences->sortOrder(), "username-ascending");
+    driver().layout();
+    EXPECT_TRUE(driver().shows("entries:header:userName:arrow"));
+    EXPECT_FALSE(driver().shows("entries:header:title:arrow"));
+}
+
+TEST_F(ShellTest, TheListsWidthsAreRememberedForEachForm)
+{
+    keepRunningForBrowsers();
+    startUnlocked();
+    ui::BrowserView& browser = window().browserView();
+    dragListEdge(driver(), window(), 30);
+    EXPECT_EQ(preferences->listWidth(), int(ui::metrics::listWidth) + 30);
+    EXPECT_EQ(preferences->compactListWidth(), 0);
+
+    preferences->setCompactList(true);
+    driver().layout();
+    EXPECT_EQ(driver().frame("entries").width, ui::metrics::compactListWidth);
+    dragListEdge(driver(), window(), -100);
+    EXPECT_EQ(preferences->compactListWidth(), int(ui::metrics::compactListWidth) - 100);
+    EXPECT_EQ(preferences->listWidth(), int(ui::metrics::listWidth) + 30);
+    EXPECT_EQ(browser.listWidth(), ui::metrics::listWidth + 30);
+
+    // A window made again takes both, and shows the compact one.
+    shell->closeWindow();
+    ASSERT_TRUE(cutefish::ui::TestDriver::waitFor([this] { return shell->window() == nullptr; }));
+    shell->activate();
+    driver().layout();
+    EXPECT_EQ(window().browserView().listWidth(), ui::metrics::listWidth + 30);
+    EXPECT_EQ(window().browserView().compactListWidth(), ui::metrics::compactListWidth - 100);
+    preferences->setCompactList(false);
+    driver().layout();
+    EXPECT_EQ(window().browserView().compactListWidth(), ui::metrics::compactListWidth - 100);
 }

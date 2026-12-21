@@ -23,6 +23,8 @@ struct EntryRow
     std::string subtitle;
     // The subtitle is a recommendation, shown in the destructive colour.
     bool subtitleIsWarning = false;
+    // The user name alone, empty for none: the compact list's column.
+    std::string userName;
     // The website's host, empty for none: what sorting by website uses.
     std::string website;
     model::Time created = 0;
@@ -42,6 +44,7 @@ struct SortOrder
 {
     enum class Key {
         Title,
+        UserName,
         Website,
         DateCreated,
         DateEdited,
@@ -59,9 +62,45 @@ std::string sortOrderPreference(SortOrder order);
 SortOrder sortOrderFromPreference(std::string_view text);
 
 // Orders rows that come in title order, as an empty search lists them: ties
-// keep that order, rows without a website go last whatever the direction,
-// and Title only turns the order round when descending.
+// keep that order, rows without a website or user name go last whatever the
+// direction, and Title only turns the order round when descending. User Name
+// goes by userNameCell().
 void sortRows(std::vector<EntryRow>& rows, SortOrder order);
+
+// What the compact list's User Name column shows: the recommendation where
+// the row's subtitle is one, else the user name.
+const std::string& userNameCell(const EntryRow& row);
+
+// The compact list's columns across a row of the width, left to right:
+// Title takes what the others leave, the others have fixed widths and are
+// left out from the right while Title would get less than its minimum.
+struct TableColumns
+{
+    enum Column {
+        Title,
+        UserName,
+        Website,
+        Modified,
+    };
+    static constexpr int count = 4;
+
+    static constexpr double titleMinimum = 110;
+    static constexpr double userNameWidth = 120;
+    static constexpr double websiteWidth = 140;
+    static constexpr double modifiedWidth = 90;
+
+    bool operator==(const TableColumns&) const = default;
+
+    bool shown[count] = {};
+    double x[count] = {};
+    double width[count] = {};
+};
+
+TableColumns tableColumns(double width);
+
+// The direction a column's header starts in when clicked: newest first for
+// dates, A to Z for the others.
+bool startsAscending(SortOrder::Key key);
 
 // The host of a URL, without a user part, a port or a leading "www."; the
 // text itself, trimmed, when it does not look like a URL.

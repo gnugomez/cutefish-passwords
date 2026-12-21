@@ -29,6 +29,7 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::SidebarItemCurrent] = withAlpha(ColorId::Text, dark ? 0.1 : 0.05);
     mixer[PasswordsColor::SidebarItemCurrentWash] = withAlpha(ColorId::Text, 0.05);
     mixer[PasswordsColor::RowHovered] = withAlpha(ColorId::Text, dark ? 0.06 : 0.04);
+    mixer[PasswordsColor::AlternateRow] = withAlpha(ColorId::Text, dark ? 0.03 : 0.025);
     mixer[PasswordsColor::Tile] = withAlpha(ColorId::Text, dark ? 0.12 : 0.07);
     mixer[PasswordsColor::TileText] = withAlpha(ColorId::Text, 0.6);
     mixer[PasswordsColor::SelectedTile] = withAlpha(ColorId::HighlightedText, 0.22);
@@ -116,6 +117,16 @@ void paintColumnEdge(Painter& painter, double x, double height)
     const double lineWidth = devicePixels / scale;
     const Color separator = color(ColorId::HeaderSeparator);
     painter.drawRoundedRect({x - lineWidth, 0, lineWidth, height}, {0},
+                            separator.withAlpha(separator.a / 255.0 * 0.5 * scale / devicePixels));
+}
+
+void paintHeaderEdge(Painter& painter, double x, double y, double width)
+{
+    const double scale = painter.scale();
+    const double devicePixels = std::max(1.0, std::round(0.5 * scale));
+    const double lineHeight = devicePixels / scale;
+    const Color separator = color(ColorId::HeaderSeparator);
+    painter.drawRoundedRect({x, y - lineHeight, width, lineHeight}, {0},
                             separator.withAlpha(separator.a / 255.0 * 0.5 * scale / devicePixels));
 }
 

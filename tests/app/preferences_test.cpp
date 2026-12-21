@@ -219,3 +219,25 @@ TEST(PreferencesTest, TheCompactListIsOffUntilTurnedOn)
     Preferences(file).setCompactList(false);
     EXPECT_FALSE(Preferences(file).compactList());
 }
+
+TEST(PreferencesTest, TheListKeepsAWidthForEachForm)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("passwords.conf");
+    {
+        Preferences preferences(file);
+        EXPECT_EQ(preferences.listWidth(), 0);
+        EXPECT_EQ(preferences.compactListWidth(), 0);
+        // A file from before the list's own key: its width followed the sidebar's.
+        preferences.setColumnWidths({210, 300});
+        EXPECT_EQ(preferences.listWidth(), 300);
+        preferences.setListWidth(320);
+        preferences.setCompactListWidth(560);
+    }
+    Preferences preferences(file);
+    EXPECT_EQ(preferences.listWidth(), 320);
+    EXPECT_EQ(preferences.compactListWidth(), 560);
+    EXPECT_NE(contents(file).find("compactListWidth=560"), std::string::npos);
+    preferences.setCompactListWidth(-5);
+    EXPECT_EQ(Preferences(file).compactListWidth(), 0);
+}
