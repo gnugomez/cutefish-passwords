@@ -76,6 +76,12 @@ foreach(size 16 24 32 48 64 128 256 512)
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
             RENAME cutefish-passwords.png)
 endforeach()
+# The icon's keys reach past its plate, which the desktop takes for a logo
+# without one and draws on a plate of its own unless its icon theme has the
+# icon too.
+install(FILES appicon/512.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/Cutefish/apps/scalable
+        RENAME cutefish-passwords.png)
 
 # Unlocking with the login password asks the system's authorization
 # service for this action, which the user's own password satisfies.
