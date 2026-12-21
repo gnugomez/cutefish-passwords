@@ -56,6 +56,7 @@ protected:
         browserOptions.socketPath = scratch.file("run/browser.socket");
         browserOptions.home = scratch.file("home");
         browserOptions.hostPath = scratch.file("host");
+        browserOptions.stateDirectory = scratch.file("state");
         // A list of public suffixes of its own: sites match by registrable domain.
         browserOptions.publicSuffixListPath = scratch.file("suffixes.dat");
         app::test::writeRaw(browserOptions.publicSuffixListPath, "com\nnet\norg\n");
@@ -214,6 +215,20 @@ protected:
         EXPECT_EQ((*pushed)["action"].toString(), "database-locked");
         // The user is in the browser, not in this window.
         driver().setActive(false);
+    }
+
+    // The integration turned off and on while locked: nothing is known of
+    // the database until it unlocks, as when it was never unlocked with the
+    // integration on. The extension connects again.
+    void forgetTheDatabase()
+    {
+        preferences->setBrowserIntegration(false);
+        preferences->setBrowserIntegration(true);
+        ASSERT_TRUE(shell->browserIntegration().isListening());
+        ASSERT_EQ(shell->browserIntegration().knownDatabase(), nullptr);
+        peer = std::make_unique<Peer>(browser::test::connectTo(browserOptions.socketPath));
+        ASSERT_TRUE(peer->isValid());
+        exchangeKeys();
     }
 
     TestClient client{"extension"};

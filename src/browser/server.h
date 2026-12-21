@@ -40,6 +40,9 @@ struct ServerOptions
     size_t maxQueuedOutput = 4 * 1024 * 1024;
     // Who may connect. Null: processes of this user, by SO_PEERCRED.
     std::function<bool(int fd)> acceptPeer;
+    // What is known of the database while it is locked
+    // (ClientContext::knownDatabase).
+    std::function<const KnownDatabase*()> knownDatabase;
 };
 
 // True when the process at the other end of the connected Unix socket runs
@@ -71,7 +74,8 @@ public:
     // unlocks again, or the question ends.
     cutefish::base::Signal<> unlockRequested;
     // The user dismissed the unlock that was asked for: nothing asks again
-    // for the policy's quiet times (ClientPolicy::quietAfterDismiss).
+    // for the policy's quiet times (ClientPolicy::quietAfterDismiss), and
+    // the requests held for it are answered as declined.
     void unlockDismissed();
     // The unlock was not shown (the main window is in front, where the
     // form is): the next request to unlock asks again.

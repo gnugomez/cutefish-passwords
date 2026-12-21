@@ -157,16 +157,16 @@ void ClientSession::handle(const Value& message)
         replyError(action, Error::ClientPublicKeyNotReceived, requestId);
         return;
     }
-    // Locked, nothing but the key exchange is answered, and without
-    // opening the message: there is nothing it could be used for.
     if (!m_context.store.isUnlocked()) {
-        if (protocol::stringMember(message, "triggerUnlock") == "true" && !m_context.unlockRequested
-            && !isQuiet(m_context.quiet.unlock) && !isQuiet(m_quiet->unlock)) {
-            m_context.unlockRequested = true;
-            m_context.unlockAsker = m_quiet;
-            if (m_context.requestUnlock)
-                m_context.requestUnlock();
+        if (const KnownDatabase* known = m_context.knownDatabase ? m_context.knownDatabase() : nullptr) {
+            handleVeiled(message, action, *known);
+            return;
         }
+        // Locked and unknown, nothing but the key exchange is answered,
+        // and without opening the message: there is nothing it could be
+        // used for.
+        if (protocol::stringMember(message, "triggerUnlock") == "true")
+            askUnlock();
         replyError(action, Error::DatabaseNotOpened, requestId);
         return;
     }
@@ -174,35 +174,51 @@ void ClientSession::handle(const Value& message)
     std::optional<Request> request = open(message, action);
     if (!request)
         return;
+    dispatch(*request);
+}
 
+bool ClientSession::askUnlock()
+{
+    if (m_context.unlockRequested || isQuiet(m_context.quiet.unlock) || isQuiet(m_quiet->unlock))
+        return false;
+    m_context.unlockRequested = true;
+    m_context.unlockAsker = m_quiet;
+    if (m_context.requestUnlock)
+        m_context.requestUnlock();
+    return true;
+}
+
+void ClientSession::dispatch(const Request& request)
+{
+    const std::string& action = request.action;
     if (action == actions::GetDatabaseHash)
-        getDatabaseHash(*request);
+        getDatabaseHash(request);
     else if (action == actions::Associate)
-        associate(*request);
+        associate(request);
     else if (action == actions::TestAssociate)
-        testAssociate(*request);
+        testAssociate(request);
     else if (action == actions::GetLogins)
-        getLogins(*request);
+        getLogins(request);
     else if (action == actions::SetLogin)
-        setLogin(*request);
+        setLogin(request);
     else if (action == actions::GeneratePassword)
-        generatePassword(*request);
+        generatePassword(request);
     else if (action == actions::LockDatabase)
-        lockDatabase(*request);
+        lockDatabase(request);
     else if (action == actions::GetDatabaseGroups)
-        getDatabaseGroups(*request);
+        getDatabaseGroups(request);
     else if (action == actions::CreateNewGroup)
-        createNewGroup(*request);
+        createNewGroup(request);
     else if (action == actions::GetTotp)
-        getTotp(*request);
+        getTotp(request);
     else if (action == actions::PasskeysRegister)
-        passkeysRegister(*request);
+        passkeysRegister(request);
     else if (action == actions::PasskeysGet)
-        passkeysGet(*request);
+        passkeysGet(request);
     else if (action == actions::GetDatabaseEntries)
-        replyError(*request, Error::AccessToAllEntriesDenied);
+        replyError(request, Error::AccessToAllEntriesDenied);
     else
-        replyError(*request, Error::IncorrectAction);
+        replyError(request, Error::IncorrectAction);
 }
 
 void ClientSession::changePublicKeys(const Value& message)
@@ -217,6 +233,8 @@ void ClientSession::changePublicKeys(const Value& message)
     }
     if (m_pending)
         abandonPending();
+    // Their answers would be sealed for keys the client no longer has.
+    declineHeld();
 
     m_keys = std::make_unique<envelope::KeyPair>(envelope::generateKeyPair());
     m_clientKey = *clientKey;

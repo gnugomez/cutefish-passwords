@@ -3,6 +3,7 @@
 
 #include "shell/browserintegration.h"
 
+#include "shell/privatefile.h"
 #include "shell/services.h"
 
 #include "app/preferences.h"
@@ -13,9 +14,15 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <sys/stat.h>
 
 namespace passwords::shell {
+
+static constexpr const char* kKnownDatabaseFile = "browser-pairings.json";
+static constexpr std::uintmax_t kMaxKnownDatabaseBytes = 64 * 1024;
 
 static bool isDirectory(const std::string& path)
 {
@@ -35,6 +42,15 @@ BrowserIntegration::BrowserIntegration(Services& services, browser::Prompter& pr
             m_suffixes = std::make_unique<browser::PublicSuffixList>(std::move(*list));
     }
     m_store = std::make_unique<browser::SessionStore>(m_services.session, m_services.clock);
+    app::Session& session = m_services.session;
+    m_sessionSubscriptions.push_back(session.stateChanged.connect([this](app::State state) {
+        if (state == app::State::Unlocked)
+            refreshKnownDatabase();
+    }));
+    m_sessionSubscriptions.push_back(
+        session.databaseChanged.connect([this](const app::DatabaseChange&) { refreshKnownDatabase(); }));
+    if (m_services.preferences.browserIntegration())
+        loadKnownDatabase();
     apply();
 }
 
@@ -52,8 +68,11 @@ void BrowserIntegration::apply()
         start();
     else if (!wanted && (m_server || !m_error.empty()))
         stop();
-    if (!wanted)
+    if (!wanted) {
+        forgetKnownDatabase();
         return;
+    }
+    refreshKnownDatabase();
     // A manifest of ours that went missing, or names an older path, is put
     // back; another program's is left alone.
     for (const std::string& id : m_services.preferences.browserManifests()) {
@@ -79,6 +98,7 @@ void BrowserIntegration::start()
     options.socketPath = m_options.socketPath;
     options.policy.suffixes = m_suffixes.get();
     options.policy.timers = m_services.timers;
+    options.knownDatabase = [this] { return knownDatabase(); };
     m_server = std::make_unique<browser::Server>(*m_store, m_prompter, std::move(options));
     m_unlock = m_server->unlockRequested.connect([this] { unlockRequested.emit(); });
     if (!m_server->start()) {
@@ -105,6 +125,70 @@ void BrowserIntegration::stop()
 bool BrowserIntegration::isListening() const
 {
     return m_server && m_server->isListening();
+}
+
+const browser::KnownDatabase* BrowserIntegration::knownDatabase() const
+{
+    const app::Session& session = m_services.session;
+    if (!m_known || session.state() == app::State::NoDatabase || m_known->path != session.databasePath())
+        return nullptr;
+    return &*m_known;
+}
+
+std::string BrowserIntegration::knownDatabasePath() const
+{
+    if (m_options.stateDirectory.empty())
+        return {};
+    return m_options.stateDirectory + "/" + kKnownDatabaseFile;
+}
+
+void BrowserIntegration::loadKnownDatabase()
+{
+    const std::string path = knownDatabasePath();
+    std::error_code error;
+    if (path.empty() || std::filesystem::file_size(path, error) > kMaxKnownDatabaseBytes || error)
+        return;
+    std::ifstream file(path, std::ios::binary);
+    std::ostringstream text;
+    text << file.rdbuf();
+    m_known = browser::parseKnownDatabase(text.str());
+}
+
+void BrowserIntegration::refreshKnownDatabase()
+{
+    const app::Session& session = m_services.session;
+    if (!m_options.available || m_shutDown || !m_services.preferences.browserIntegration()
+        || session.state() != app::State::Unlocked)
+        return;
+    std::optional<browser::KnownDatabase> known = browser::knownDatabase(session.database(), session.databasePath());
+    if (known == m_known)
+        return;
+    m_known = std::move(known);
+    writeKnownDatabase();
+}
+
+void BrowserIntegration::forgetKnownDatabase()
+{
+    m_known.reset();
+    writeKnownDatabase();
+}
+
+void BrowserIntegration::writeKnownDatabase()
+{
+    const std::string path = knownDatabasePath();
+    if (path.empty())
+        return;
+    std::error_code error;
+    if (!m_known) {
+        std::filesystem::remove(path, error);
+        return;
+    }
+    if (!std::filesystem::is_directory(m_options.stateDirectory, error)) {
+        std::filesystem::create_directories(m_options.stateDirectory, error);
+        std::filesystem::permissions(m_options.stateDirectory, std::filesystem::perms::owner_all, error);
+    }
+    if (!writePrivateFile(path, browser::serializeKnownDatabase(*m_known)))
+        std::fprintf(stderr, "cutefish-passwords: cannot write %s\n", path.c_str());
 }
 
 std::optional<browser::BrowserLocation> BrowserIntegration::location(const std::string& id) const

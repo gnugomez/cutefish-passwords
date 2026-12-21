@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "browser/known_database.h"
 #include "browser/manifest.h"
 
 #include "base/signal.h"
@@ -36,6 +37,9 @@ struct BrowserOptions
     std::string home;
     // The host program the manifests name.
     std::string hostPath;
+    // Where what is known of the paired database is kept between runs;
+    // empty: only while running.
+    std::string stateDirectory;
 };
 
 // A browser found on this computer, and what its manifest directory holds.
@@ -80,6 +84,13 @@ public:
     const browser::PublicSuffixList* suffixList() const { return m_suffixes.get(); }
     browser::Server* server() const { return m_server.get(); }
 
+    // What the server answers from while the database is locked: what was
+    // known of it at its last unlock, in this run or an earlier one; null
+    // when that was another file or nothing is known.
+    const browser::KnownDatabase* knownDatabase() const;
+    // The file that keeps it; empty without a state directory.
+    std::string knownDatabasePath() const;
+
     // The browsers whose configuration directory exists, in a fixed order.
     std::vector<BrowserState> browsers() const;
 
@@ -103,6 +114,11 @@ private:
     void start();
     void stop();
     std::optional<browser::BrowserLocation> location(const std::string& id) const;
+    void loadKnownDatabase();
+    // Follows the unlocked database's hash and pairings, and keeps them.
+    void refreshKnownDatabase();
+    void forgetKnownDatabase();
+    void writeKnownDatabase();
 
     Services& m_services;
     browser::Prompter& m_prompter;
@@ -110,9 +126,11 @@ private:
     std::unique_ptr<browser::PublicSuffixList> m_suffixes;
     std::unique_ptr<browser::SessionStore> m_store;
     std::unique_ptr<browser::Server> m_server;
+    std::optional<browser::KnownDatabase> m_known;
     std::string m_error;
     cutefish::base::Subscription m_unlock;
     cutefish::base::Subscription m_preferences;
+    std::vector<cutefish::base::Subscription> m_sessionSubscriptions;
 };
 
 } // namespace passwords::shell

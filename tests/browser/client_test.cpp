@@ -29,7 +29,7 @@ protected:
         policy.suffixes = &list;
         policy.timers = timers.factory();
         policy.generator.length = 24;
-        context = std::make_unique<ClientContext>(ClientContext{store, prompter, policy, [this] { ++unlocks; }, 0, false, {}, {}});
+        context = std::make_unique<ClientContext>(ClientContext{store, prompter, policy, [this] { ++unlocks; }, 0, false, {}, {}, {}});
         session = makeSession();
     }
 

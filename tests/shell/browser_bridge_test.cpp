@@ -168,14 +168,14 @@ TEST_F(BrowserBridgeTest, RegistersAndUsesAPasskey)
     EXPECT_EQ(session->search({}, {}).size(), before);
 }
 
-// A page loading while the database is locked: the extension's content
-// script retrieves credentials, which tests the association without
-// triggerUnlock (its retrieveCredentials with force false). It is
-// told the database is not open, and nothing asks the user.
+// A page loading while the database is locked and nothing is known of it:
+// the extension tests the association without triggerUnlock. It is told
+// the database is not open, and nothing asks the user.
 TEST_F(BrowserBridgeTest, LoadingPagesWhileLockedAsksNothing)
 {
     associate();
     lockFromElsewhere();
+    forgetTheDatabase();
 
     for (int page = 0; page < 3; ++page) {
         const std::optional<Value> reply = exchange(hashRequest(false));
@@ -197,8 +197,9 @@ TEST_F(BrowserBridgeTest, LoadingPagesWhileLockedAsksNothing)
     EXPECT_TRUE(shell->prompter().prompts().empty());
 }
 
-// The in-field icon pressed on a locked database (username-field.js
-// iconClicked): get-databasehash with triggerUnlock is answered at once,
+// The in-field icon pressed on a locked database nothing is known of
+// (username-field.js iconClicked): get-databasehash with triggerUnlock is
+// answered at once,
 // as the extension times other requests out, and the unlock prompt shows.
 // A wrong password stays in it; the right one pushes database-unlocked,
 // on which the extension tests the association again (its
@@ -209,6 +210,7 @@ TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
 {
     associate();
     lockFromElsewhere();
+    forgetTheDatabase();
     // The page loaded first.
     std::optional<Value> reply = exchange(hashRequest(false));
     ASSERT_TRUE(reply);
@@ -384,19 +386,19 @@ TEST_F(BrowserBridgeTest, WhenTheSystemCannotAskThePromptComes)
     ASSERT_TRUE(waitForState(app::State::Unlocked));
 }
 
-// Several tabs, and another browser, asking at once: one prompt, and every
-// request answered at once.
+// Several tabs, and another browser, asking at once of a database nothing
+// is known of: one prompt, and every request answered at once.
 TEST_F(BrowserBridgeTest, SeveralRequestsAtOnceShowOnePrompt)
 {
     associate();
+    lockFromElsewhere();
+    forgetTheDatabase();
     TestClient other{"other-browser"};
     Peer second(browser::test::connectTo(browserOptions.socketPath));
     ASSERT_TRUE(second.isValid());
     second.send(other.changePublicKeys());
     std::optional<Value> keys = second.receive(loop());
     ASSERT_TRUE(keys && other.acceptKeys(*keys));
-    lockFromElsewhere();
-    ASSERT_TRUE(second.receive(loop()));
 
     send(hashRequest(true));
     send(hashRequest(true));
@@ -462,6 +464,7 @@ TEST_F(BrowserBridgeTest, NoPromptOverTheFormOrWithoutADatabase)
     associate();
     session->lock();
     ASSERT_TRUE(receive());
+    forgetTheDatabase();
     driver().setActive(true);
     std::optional<Value> reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
