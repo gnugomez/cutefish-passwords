@@ -29,7 +29,9 @@ on any device, and a sync folder of your choice carries it between them.
   copy, merges it in and uploads the result when this side has changes;
   nothing is uploaded when the download fails.
 - Optional: serving the browser extension, and serving the desktop's
-  keyring (the Secret Service API) from one group of the database.
+  keyring (the Secret Service API) from one group of the database. A
+  locked database stays connected for the extension: filling in, saving
+  or using a passkey asks to unlock it and then carries on.
 - Import from another password app's CSV export or from another KDBX
   database, with a summary before anything changes; Save a Copy as KDBX.
 

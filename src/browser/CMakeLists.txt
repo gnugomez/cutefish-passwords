@@ -23,9 +23,11 @@ add_library(passwords-browser STATIC
     client.cpp
     client_logins.cpp
     client_passkeys.cpp
+    client_veiled.cpp
     codec.cpp
     entry_access.cpp
     envelope.cpp
+    known_database.cpp
     manifest.cpp
     passkey.cpp
     passkey_entry.cpp

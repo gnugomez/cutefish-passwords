@@ -529,21 +529,94 @@ closes its window.
 
 ### While locked
 
-Every request on a locked database is answered at once that the database
-is not open: the extension times some requests out after half a second,
-matches an error reply to the oldest request of the same action, and so
-cannot wait for a reply held back. Nothing is answered from memory while
-locked, not the database's hash nor whether a pairing is known: either
-would tell any process that can reach the socket which database is there
-and that a key is paired with it, and a hash reply makes the extension
-take the database as open and ask for logins on every page load.
+A locked database the integration knows stays open to the extension, and
+the first request that needs its contents unlocks it: one step for the
+user, where the extension would otherwise show its locked state and a
+Reopen button to press before trying again.
 
-A request that carries `triggerUnlock` (the extension sends it on a gesture
-in the page: the in-field icon, a fill from the context menu or a shortcut,
-Redetect, Reopen database; never on a page load) shows one unlock prompt,
-unless the main window is in front, where the unlock form already is.
-Further requests while it is open change nothing. A wrong password stays
-in the prompt with the error under it; a key file remembered for the
+The integration knows a database when it was unlocked with the
+integration on, in this run or an earlier one: its database hash and,
+per pairing, the name and a SHA-256 of the identity key
+(`browser::KnownDatabase`, worked out on every unlock and change of the
+database). It is kept in `<state directory>/browser-pairings.json`
+(`~/.local/state/cutefish-passwords`, or the directory of a settings file
+given with `--config`), mode 0600, with the database's path, written only
+when it changes, removed when the integration is turned off or no pairing
+is left, and replaced after an unlock that finds another database or
+other pairings. It holds nothing derived from an entry. Kept outside the
+encrypted file it tells a reader which database is paired, as the
+extension's own storage does, and lets anyone who can reach the socket
+pass the hash and pairing tests; that only makes the application ask the
+user to unlock. Nothing is released, saved or paired before a real unlock
+and the pairing's check against the database itself, and the keys are
+kept as digests, so the file cannot be used to pair.
+
+While the database is locked and known (`ClientSession::handleVeiled`):
+
+- `get-databasehash` answers the known hash and `test-associate` checks
+  the pairing against the digests, at once: the extension times both out
+  after half a second on its status, Reopen and `updateDatabase` paths,
+  and then takes itself as disconnected.
+- `generate-password` is answered, `lock-database` answers that it is
+  locked, `get-totp` is refused (nothing was released since the lock).
+- `get-logins`, `set-login`, `get-database-groups`, `create-new-group`,
+  the passkey requests and `associate` wait for the unlock, which the
+  extension allows: it sends them without a timeout (`sendMessage` without
+  `enableTimeout` in `background/client.js`). Every one but `get-logins`
+  comes from the user (a save from the banner, a passkey ceremony of the
+  page, Connect) and asks for the unlock itself. A `get-logins` asks only
+  after a gesture: the extension's page load
+  (`kpxc.retrieveCredentials` from `initCredentialFields`) sends
+  `get-databasehash` without `triggerUnlock`, while the in-field icon, a
+  fill from the menu or a shortcut, the banner and the popup go through
+  `receiveCredentialsIfNecessary` or a forced retrieval, which set it
+  (`page.retrieveCredentials`'s third argument). A `get-databasehash` with
+  `triggerUnlock` asks for the unlock; a `get-logins` with no unlock asked
+  for is answered that there are none, and asks nothing. Passkeys with
+  `mediation: 'conditional'` never reach the application.
+- The unlock is the one `shell::UnlockPrompt` asks for everyone: the
+  system's authentication with a kept key (see
+  [Unlocking with the system password](#unlocking-with-the-system-password)),
+  otherwise the password prompt, also after a refusal or once the kept key
+  expired. An app of the keyring asking at the same time shares it.
+- Unlocked, the waiting requests go on as if sent then, through the
+  site's access question and the other prompts as usual. A connection
+  whose requests were answered gets no `database-unlocked`: the extension
+  took the database as open all along, and the signal would make it clear
+  the credentials it just filled (`keepass.updateDatabase`,
+  `page.clearAllLogins`). Every other connection gets it, and its visible
+  tabs ask for their logins again (`kpxc.detectDatabaseChange`). Requests
+  of one client wait in order, and only one question per client shows at a
+  time, so a second login request answers with what the site is already
+  allowed.
+- Dismissed, every waiting request is answered as the user declining:
+  no logins found (error 15), which the extension shows as no logins and
+  not as a closed database, a canceled passkey (error 22 in the response),
+  on which the page falls back to the browser's own passkeys (the
+  extension's `passkeysFallback`, on by default), and canceled or denied
+  for the others. A request waits at most `promptTimeout` (two minutes),
+  and a client keeps at most eight.
+- Unlocked into another database than the hash told (the file replaced
+  while locked), the waiting requests fail their pairing and the
+  connection gets `database-unlocked`, on which the extension sees the new
+  hash and tests its pairing again.
+
+Locking still pushes `database-locked`: the extension then clears the
+credentials it holds for every tab, tests the association again, finds the
+database open and asks for the visible tabs' logins, which page loads
+answer with none. A request whose question was open when the database
+locked is answered that the database is not open.
+
+When nothing is known (the integration was off at the last unlock,
+another database was chosen, or the application started without ever
+having unlocked this one with the integration on), every request on the
+locked database is answered at once that the database is not open, and
+nothing is opened or answered from memory. The extension then shows the
+database as locked: a request that carries `triggerUnlock` (Reopen, the
+in-field icon, a fill from the menu or a shortcut) shows one unlock
+prompt, unless the main window is in front, where the unlock form already
+is. Further requests while it is open change nothing. A wrong password
+stays in the prompt with the error under it; a key file remembered for the
 database is used with the password. On unlock the server pushes
 `database-unlocked` to every browser, on which the extension tests the
 association again and the page carries on to its logins, asking the
@@ -551,13 +624,19 @@ site's access as usual. Canceling answers nothing more and does not ask
 again until the next gesture. Locking withdraws every waiting question.
 
 A page cannot bring a dismissed question back in a loop: after the user
-dismisses the unlock prompt, or turns down, abandons or lets a pairing be
-withdrawn, nothing asks the same again for 10 seconds for every browser,
-and for a minute for the connection that asked (`ClientPolicy`'s
-`quietAfterDismiss` and `connectionQuietAfterDismiss`). Meanwhile an
-unlock request is answered as usual, that the database is not open, and a
-pairing is refused as canceled. Unlocking or locking ends the unlock's
-quiet time.
+dismisses the unlock prompt or the system's question, or turns down,
+abandons or lets a pairing be withdrawn, nothing asks the same again for
+10 seconds for every browser, and for a minute for the connection that
+asked (`ClientPolicy`'s `quietAfterDismiss` and
+`connectionQuietAfterDismiss`). Meanwhile a request that would unlock is
+answered as declined, or, when nothing is known, that the database is not
+open, and a pairing is refused as canceled. Unlocking or locking ends the
+unlock's quiet time.
+
+What it costs: on every unlock and change of the database, a pass over
+the database's custom data and one SHA-256 per pairing, compared with
+what is known, and a write of a few hundred bytes when that changed;
+nothing at lock. Per request while locked, one SHA-256 for a pairing test.
 
 `lock-database` is answered only for a paired client: an unpaired process
 that reaches the socket cannot lock the database. `get-databasehash` is
@@ -616,8 +695,8 @@ states and a wrong password in the prompt. Cancel, a close by the
 compositor, a withdrawn request and quitting answer locked; an unlock in
 the main window answers everyone waiting. While the main window is in
 front no prompt opens: the unlock form is there, a toast says which app
-waits, and the app waits for the unlock (a browser's request is declined
-instead, as the browser cannot wait). Quitting answers every waiting app
+waits, and the app waits for the unlock (so does a browser's request for a
+known database; for one nothing is known of, it is answered at once). Quitting answers every waiting app
 and releases the name before the last save.
 
 With a kept key `shell::UnlockPrompt` asks the system in the prompt's

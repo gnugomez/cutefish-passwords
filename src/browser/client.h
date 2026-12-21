@@ -6,6 +6,7 @@
 #include "app/environment.h"
 #include "browser/envelope.h"
 #include "browser/entry_access.h"
+#include "browser/known_database.h"
 #include "browser/prompter.h"
 #include "browser/protocol.h"
 #include "browser/store.h"
@@ -76,6 +77,9 @@ struct ClientContext
     ConnectionQuiet quiet;
     // The connection whose request asked for the unlock.
     std::weak_ptr<ConnectionQuiet> unlockAsker;
+    // What is known of the database while it is locked; null, or a null
+    // result: nothing, and every request is told it is not open.
+    std::function<const KnownDatabase*()> knownDatabase;
 
     // The unlock that was asked for was dismissed by the user.
     void unlockDismissed();
@@ -115,9 +119,16 @@ public:
     // The database locked: the association must be tested again, and a
     // waiting question is withdrawn and its request refused.
     void databaseLocked();
+    // The database unlocked: the requests held for it go on as if they had
+    // come now. True when any did, for the database the client was told of.
+    bool databaseUnlocked();
+    // The unlock the held requests wait for was dismissed: each is answered
+    // as the user declining it.
+    void unlockDeclined();
 
     bool hasKeys() const { return m_keys != nullptr; }
     bool isWaiting() const { return m_pending != nullptr; }
+    size_t heldRequests() const { return m_held.size(); }
 
 private:
     struct Association
@@ -139,6 +150,10 @@ private:
 
     void changePublicKeys(const cutefish::base::json::Value& message);
     std::optional<Request> open(const cutefish::base::json::Value& message, std::string_view action);
+    void dispatch(const Request& request);
+    // Raises the context's requestUnlock unless one is asked for already or
+    // a dismissal keeps it quiet; whether an unlock is asked for now.
+    bool askUnlock();
 
     void reply(const cutefish::base::json::Value& message);
     void replyError(const std::string& action, protocol::Error error, const std::string& requestId = {});
@@ -172,6 +187,16 @@ private:
     void generatePassword(const Request& request);
     void lockDatabase(const Request& request);
 
+    // client_veiled.cpp: locked, with the database known.
+    void handleVeiled(const cutefish::base::json::Value& message, const std::string& action,
+                      const KnownDatabase& known);
+    bool isVeilAssociated(const KnownDatabase& known) const;
+    void testVeiledAssociation(const Request& request, const KnownDatabase& known);
+    void hold(const Request& request);
+    // The answer to a held request whose unlock did not come.
+    void decline(const Request& request);
+    void declineHeld();
+
     // client_logins.cpp
     void getLogins(const Request& request);
     void finishGetLogins(const Request& request, const std::vector<model::Uuid>& allowed);
@@ -197,6 +222,9 @@ private:
     // Entries this client was given by get-logins since it associated.
     std::set<model::Uuid> m_released;
     std::unique_ptr<Pending> m_pending;
+    // Requests waiting for the database to unlock, oldest first.
+    std::vector<Request> m_held;
+    std::unique_ptr<app::Timer> m_heldTimer;
     std::shared_ptr<ConnectionQuiet> m_quiet;
     uint64_t m_promptGeneration = 0;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

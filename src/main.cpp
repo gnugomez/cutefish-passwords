@@ -132,6 +132,8 @@ int main(int argc, char** argv)
     options.browser.publicSuffixListPath = std::string(browser::kSystemPublicSuffixList);
     options.browser.home = base::paths::home();
     options.browser.hostPath = browser::installedHostPath();
+    options.browser.stateDirectory = configPath.empty() ? base::paths::stateHome() + "/cutefish-passwords"
+                                                        : std::filesystem::path(configPath).parent_path().string();
     options.keyring.available = bus != nullptr;
     options.keyring.bus = bus;
     // Only the default instance is the one the bus starts for the keyring:

@@ -16,6 +16,7 @@ passwords_add_test(passwords-shell-scenario-tests scenario
     SOURCES
         browse_test.cpp
         browser_bridge_test.cpp
+        browser_veil_test.cpp
         database_settings_test.cpp
         edit_test.cpp
         fixture.cpp

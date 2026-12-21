@@ -72,6 +72,24 @@ public:
             client.second->databaseLocked();
     }
 
+    // True when a client's held requests were answered for the database
+    // it was told of.
+    bool databaseUnlocked()
+    {
+        const std::weak_ptr<bool> alive = m_alive;
+        bool served = false;
+        for (size_t i = 0; i < m_clients.size() && !alive.expired(); ++i)
+            served = m_clients[i].second->databaseUnlocked() || served;
+        return served;
+    }
+
+    void unlockDeclined()
+    {
+        const std::weak_ptr<bool> alive = m_alive;
+        for (size_t i = 0; i < m_clients.size() && !alive.expired(); ++i)
+            m_clients[i].second->unlockDeclined();
+    }
+
     // Unlocked or locked again: an unlock dismissed before is no reason to
     // stay quiet.
     void endUnlockQuiet()
@@ -185,11 +203,12 @@ Server::Server(Store& store, Prompter& prompter, ServerOptions options, cutefish
     , m_prompter(prompter)
     , m_options(std::move(options))
     , m_loop(loop ? loop : cutefish::base::EventLoop::current())
-    , m_context{store, prompter, m_options.policy, {}, 0, false, {}, {}}
+    , m_context{store, prompter, m_options.policy, {}, 0, false, {}, {}, {}}
 {
     if (!m_options.policy.timers)
         m_options.policy.timers = app::loopTimers();
     m_context.requestUnlock = [this] { unlockRequested.emit(); };
+    m_context.knownDatabase = m_options.knownDatabase;
     m_lockState = m_store.lockStateChanged.connect([this](bool unlocked) { lockStateChanged(unlocked); });
 }
 
@@ -271,6 +290,15 @@ void Server::remove(Connection* connection)
 void Server::unlockDismissed()
 {
     m_context.unlockDismissed();
+    std::vector<Connection*> connections;
+    for (const auto& connection : m_connections)
+        connections.push_back(connection.get());
+    const std::weak_ptr<bool> alive = m_alive;
+    for (Connection* connection : connections) {
+        if (alive.expired())
+            return;
+        connection->unlockDeclined();
+    }
 }
 
 void Server::unlockNotShown()
@@ -300,6 +328,11 @@ void Server::lockStateChanged(bool unlocked)
             return;
         if (!unlocked)
             connection->databaseLocked();
+        // The held requests' answers went to the page that asked, which a
+        // database-unlocked would clear again; the extension took the
+        // database as open all along.
+        else if (connection->databaseUnlocked())
+            continue;
         connection->send(message);
     }
 }
