@@ -55,6 +55,9 @@ public:
     // spells it; empty when none.
     std::string settingsSection() const;
     void setSettingsSection(const std::string& section);
+    // And the Database Settings window's.
+    std::string databaseSettingsSection() const;
+    void setDatabaseSettingsSection(const std::string& section);
 
     // In logical pixels, left to right; empty for the defaults.
     std::vector<int> columnWidths() const;

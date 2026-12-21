@@ -93,7 +93,7 @@ bool Session::mergeCopies(std::vector<std::string> paths,
 
 bool Session::changeCredentials(Credentials credentials)
 {
-    if (!isUnlocked())
+    if (!isUnlocked() || m_keyChangeDone)
         return false;
     CredentialChange change;
     change.credentials = std::move(credentials);
@@ -107,7 +107,7 @@ bool Session::changeCredentials(Credentials credentials)
 
 bool Session::changeHardwareKey(std::optional<hardware::KeySlot> key)
 {
-    if (!isUnlocked())
+    if (!isUnlocked() || m_keyChangeDone)
         return false;
     CredentialChange change;
     change.hardwareKey = key;
@@ -119,6 +119,62 @@ bool Session::changeHardwareKey(std::optional<hardware::KeySlot> key)
     return true;
 }
 
+bool Session::changeKey(KeyChange change, std::function<void(const KeyChangeResult&)> done)
+{
+    if (!isUnlocked() || m_keyChangeDone || m_jobKind == Job::Credentials || m_deferredCredentials
+        || hasUnsavedCredentials())
+        return false;
+    const bool password = change.replacesPassword ? change.password.has_value() : hasPassword();
+    const bool keyFile = change.replacesKeyFile ? !change.keyFilePath.empty() : hasKeyFile();
+    if (!password && !keyFile && !m_key->hardware)
+        return false;
+    m_keyChangeDone = std::move(done);
+    m_keyChangeGeneration = 0;
+    CredentialChange pending;
+    pending.keyChange = std::move(change);
+    if (isBusy()) {
+        m_deferredCredentials = std::move(pending);
+        return true;
+    }
+    startCredentials(std::move(pending));
+    return true;
+}
+
+bool Session::hasPassword() const
+{
+    return isUnlocked() && m_key->composite && m_key->composite->hasPassword();
+}
+
+bool Session::hasKeyFile() const
+{
+    return isUnlocked() && m_key->composite && m_key->composite->hasKeyFile();
+}
+
+bool Session::checkPassword(std::string_view password) const
+{
+    return isUnlocked() && m_key->composite && m_key->composite->matchesPassword(password);
+}
+
+void Session::revertKeyChange()
+{
+    m_key = std::move(m_previousKey);
+    m_previousKey.reset();
+    m_prepared.reset();
+    m_keyFresh = false;
+    // A save still writing the new keys no longer counts as theirs.
+    ++m_keyGeneration;
+    m_keyChangeGeneration = 0;
+    if (m_database)
+        m_database->meta.masterKeyChanged = m_masterKeyChangedBefore;
+}
+
+void Session::finishKeyChange(KeyChangeResult result)
+{
+    m_keyChangeGeneration = 0;
+    if (std::function<void(const KeyChangeResult&)> done = std::exchange(m_keyChangeDone, nullptr))
+        done(result);
+}
+
 void Session::startCredentials(CredentialChange change)
 {
     kdbx::KdfParameters parameters = m_key->transformed.kdf;
@@ -126,6 +182,16 @@ void Session::startCredentials(CredentialChange change)
     m_jobKind = Job::Credentials;
     m_credentialFailure.reset();
     work::KeyAccess access = keyAccess(true);
+    if (change.keyChange) {
+        m_job = m_environment.pool->run(
+            [current = *m_key, keyChange = std::move(*change.keyChange), parameters, access]() mutable {
+                work::KeyResult result = work::changeKey(current, keyChange, parameters, &access);
+                keyChange = KeyChange();
+                return result;
+            },
+            [this](work::KeyResult result) { credentialsDone(std::move(result)); });
+        return;
+    }
     if (change.credentials) {
         m_job = m_environment.pool->run(
             [credentials = std::move(*change.credentials), parameters, access]() mutable {
@@ -147,9 +213,15 @@ void Session::credentialsDone(work::KeyResult result)
 {
     m_jobKind = Job::None;
     setWaitingForTouch(false);
+    const bool keyChange = m_keyChangeDone && m_keyChangeGeneration == 0;
     if (!result.keys) {
         m_credentialFailure = result.error.value_or(UnlockError::UnreadableKeyFile);
         credentialsChanged.emit(false);
+        if (keyChange) {
+            KeyChangeResult outcome;
+            outcome.keyError = m_credentialFailure;
+            finishKeyChange(outcome);
+        }
         runPending();
         return;
     }
@@ -160,6 +232,10 @@ void Session::credentialsDone(work::KeyResult result)
     m_prepared.reset();
     m_keyFresh = true;
     ++m_keyGeneration;
+    if (keyChange) {
+        m_keyChangeGeneration = m_keyGeneration;
+        m_masterKeyChangedBefore = m_database->meta.masterKeyChanged;
+    }
     m_database->meta.masterKeyChanged = m_environment.clock();
     ++m_editGeneration;
     credentialsChanged.emit(true);

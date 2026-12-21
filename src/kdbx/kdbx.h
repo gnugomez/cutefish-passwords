@@ -64,9 +64,11 @@ public:
 
     // A password of any length, the empty one included, counts as given.
     void setPassword(std::string_view password);
+    void clearPassword();
     // The key file's bytes, in any of the formats a key file comes in.
     // False when the bytes are a key file of a known format that is damaged.
     bool setKeyFile(std::string_view bytes);
+    void clearKeyFile();
     // What a hardware key answered to hardwareChallenge() of the KDF
     // parameters this key is derived with (20 bytes of HMAC-SHA1). It is
     // only good for that seed: a key derived with another seed needs that
@@ -76,6 +78,11 @@ public:
     bool hasChallengeResponse() const { return m_response.has_value(); }
 
     bool isEmpty() const { return !m_password && !m_keyFile && !m_response; }
+    bool hasPassword() const { return m_password.has_value(); }
+    bool hasKeyFile() const { return m_keyFile.has_value(); }
+    // Whether `password` is the one given, compared by its hash in
+    // constant time; false when none was given.
+    bool matchesPassword(std::string_view password) const;
     // SHA-256 over the hashes of the parts given: password, key file, then
     // the SHA-256 of the response, the order other programs use.
     std::array<uint8_t, 32> hash() const;
@@ -135,6 +142,11 @@ struct TransformedKey
 
     void clear();
 };
+
+// A new key file in the XML version 2.0 form: 32 random bytes from the
+// system's generator, in hex, checked by the first four bytes of their
+// SHA-256.
+std::string createKeyFile();
 
 // Runs the key derivation: about a second, by design. Blocks; call it off
 // the event loop.

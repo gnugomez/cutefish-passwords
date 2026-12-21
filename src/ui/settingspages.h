@@ -5,12 +5,14 @@
 
 #include "ui/settingsrows.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace cutefish::ui {
 class Button;
 class Label;
+class Menu;
 class RowComboBox;
 class Switch;
 }
@@ -20,18 +22,21 @@ namespace passwords::ui {
 class Card;
 class DatabaseCard;
 class Footnote;
+class FormCard;
 class LinkLabel;
 class SectionLabel;
 class SettingRow;
+class TextFormRow;
 
-// The database: its file, where it is, how big, when it last changed, how
-// it is encrypted and what it holds; opening another one and making a new
-// one. Names: "preferences:database" (its card),
+// The application's first page: the database it opens, with the way to
+// its own settings; locking and the clipboard; then opening another
+// database or making a new one. Names: "preferences:database" (its card),
 // "preferences:databaseName", "preferences:path",
 // "preferences:databaseSummary", "preferences:revealDatabase",
-// "preferences:format", "preferences:cipher", "preferences:kdf",
-// "preferences:contents", "preferences:lockedNote", "preferences:change",
-// "preferences:newDatabase", "preferences:syncNote".
+// "preferences:databaseSettings" (its button), "preferences:change",
+// "preferences:newDatabase", "preferences:syncNote",
+// "preferences:lockAfter", "preferences:lockWithScreen",
+// "preferences:clearClipboard".
 class GeneralPage : public SettingsPage
 {
 public:
@@ -43,34 +48,11 @@ public:
 
 private:
     DatabaseCard* m_database;
-    SectionLabel* m_detailsLabel;
-    Card* m_details;
-    cutefish::ui::Label* m_format;
-    cutefish::ui::Label* m_cipher;
-    cutefish::ui::Label* m_kdf;
-    cutefish::ui::Label* m_contents;
-    Footnote* m_lockedNote;
+    DetailRow* m_databaseSettings;
     SectionLabel* m_otherLabel;
     DetailRow* m_change;
     DetailRow* m_create;
     Footnote* m_syncNote;
-};
-
-// Locking, the clipboard and the hardware key. Names:
-// "preferences:lockAfter", "preferences:lockWithScreen",
-// "preferences:clearClipboard", "preferences:hardwareKey" (its name, or
-// None), "preferences:changeHardwareKey", "preferences:hardwareKeyNote",
-// "preferences:hardwareKeyWarning".
-class SecurityPage : public SettingsPage
-{
-public:
-    explicit SecurityPage(SettingsContext& context);
-
-    std::string title() const override;
-    void update() override;
-    void retranslate() override;
-
-private:
     SectionLabel* m_lockLabel;
     SettingRow* m_lockAfterRow;
     cutefish::ui::RowComboBox* m_lockAfter;
@@ -79,11 +61,75 @@ private:
     SectionLabel* m_clipboardLabel;
     SettingRow* m_clearClipboardRow;
     cutefish::ui::RowComboBox* m_clearClipboard;
+};
+
+// The database's first page: its name, saved in the file, and what the
+// file is: where, how big, when it was saved, how it is encrypted and what
+// it holds. Names: "preferences:databaseNameField", "preferences:file",
+// "preferences:revealFile" (its button), "preferences:size",
+// "preferences:saved",
+// "preferences:format", "preferences:cipher", "preferences:kdf",
+// "preferences:contents".
+class DatabaseGeneralPage : public SettingsPage
+{
+public:
+    explicit DatabaseGeneralPage(SettingsContext& context);
+
+    std::string title() const override;
+    void update() override;
+    void retranslate() override;
+
+private:
+    void rename();
+
+    SectionLabel* m_nameLabel;
+    FormCard* m_nameCard;
+    TextFormRow* m_name;
+    Footnote* m_nameNote;
+    SectionLabel* m_fileLabel;
+    cutefish::ui::Label* m_file;
+    cutefish::ui::Label* m_size;
+    cutefish::ui::Label* m_saved;
+    SectionLabel* m_detailsLabel;
+    cutefish::ui::Label* m_format;
+    cutefish::ui::Label* m_cipher;
+    cutefish::ui::Label* m_kdf;
+    cutefish::ui::Label* m_contents;
+};
+
+// What opens the database: its password, a key file and a hardware key.
+// Names: "preferences:password" (its state), "preferences:changePassword",
+// "preferences:keyFile" (its path, or None), "preferences:changeKeyFile",
+// "preferences:keyFileNote", "preferences:hardwareKey" (its name, or
+// None), "preferences:changeHardwareKey", "preferences:hardwareKeyNote",
+// "preferences:hardwareKeyWarning".
+class DatabaseSecurityPage : public SettingsPage
+{
+public:
+    explicit DatabaseSecurityPage(SettingsContext& context);
+    ~DatabaseSecurityPage() override;
+
+    std::string title() const override;
+    void update() override;
+    void retranslate() override;
+
+    // Add… or Change… beside the key file: what it can do, at the button.
+    void openKeyFileMenu();
+    cutefish::ui::Menu* keyFileMenu() const { return m_keyFileMenu.get(); }
+
+private:
+    SectionLabel* m_passwordLabel;
+    DetailRow* m_password;
+    Footnote* m_passwordNote;
+    SectionLabel* m_keyFileLabel;
+    DetailRow* m_keyFile;
+    Footnote* m_keyFileNote;
     SectionLabel* m_keyLabel;
     Card* m_keyCard;
     DetailRow* m_hardwareKey;
     Footnote* m_keyNote;
     Footnote* m_keyWarning;
+    std::unique_ptr<cutefish::ui::Menu> m_keyFileMenu;
 };
 
 // How the file is written, its backups, and how a synced folder is
@@ -122,13 +168,11 @@ private:
     DetailRow* m_unmerged;
 };
 
-// The browser extension: the switch, whether it listens, each browser
-// found, and the browsers paired with the database. Names:
-// "preferences:browserIntro", "preferences:browserNote",
+// The browser extension: the switch, whether it listens, and each browser
+// found. Names: "preferences:browserIntro", "preferences:browserNote",
 // "preferences:browserIntegration", "preferences:browserState",
 // "preferences:browserStatus", "preferences:browserRow:<id>",
-// "preferences:browser:<id>", "preferences:pairing:<name>" (its Remove
-// button), "preferences:pairingsNote".
+// "preferences:browser:<id>".
 class BrowsersPage : public SettingsPage
 {
 public:
@@ -140,7 +184,6 @@ public:
 
 private:
     void rebuildBrowsers();
-    void rebuildPairings();
 
     PageIntro* m_intro;
     SettingRow* m_switchRow;
@@ -152,11 +195,29 @@ private:
     std::vector<PreferencesData::Browser> m_shownBrowsers;
     std::vector<SettingRow*> m_browserRows;
     std::vector<cutefish::ui::Switch*> m_browserSwitches;
-    SectionLabel* m_pairingsLabel;
-    Card* m_pairingsCard;
-    std::vector<std::string> m_shownPairings;
-    std::vector<DetailRow*> m_pairingRows;
-    Footnote* m_pairingsNote;
+};
+
+// The browsers paired with the database, which keeps their pairings, each
+// with Remove. Names: "preferences:pairing:<name>" (its Remove button),
+// "preferences:noPairings", "preferences:pairingsNote".
+class PairingsPage : public SettingsPage
+{
+public:
+    explicit PairingsPage(SettingsContext& context);
+
+    std::string title() const override;
+    void update() override;
+    void retranslate() override;
+
+private:
+    void rebuild();
+
+    SectionLabel* m_label;
+    Card* m_card;
+    std::vector<std::string> m_shown;
+    std::vector<DetailRow*> m_rows;
+    Card* m_empty;
+    Footnote* m_note;
 };
 
 // Bringing passwords in from another app's export or another database,

@@ -29,6 +29,9 @@ add_library(passwords-ui STATIC
     browserprompt.cpp
     browserspage.cpp
     browserview.cpp
+    changepassworddialog.cpp
+    databasegeneralpage.cpp
+    databasesecuritypage.cpp
     detailrows.cpp
     dialogs.cpp
     entrydetail.cpp
@@ -43,8 +46,8 @@ add_library(passwords-ui STATIC
     importexportpage.cpp
     keyringview.cpp
     newdatabasedialog.cpp
+    pairingspage.cpp
     passwordswindow.cpp
-    securitypage.cpp
     settingsrows.cpp
     settingswindow.cpp
     sidebar.cpp

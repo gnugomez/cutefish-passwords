@@ -25,6 +25,9 @@ std::string createFailureText(const app::CreateFailure& failure);
 // Why a save failed, for the toast that offers to retry.
 std::string saveFailureText(vault::StorageError error);
 std::string saveFailureText(const app::SaveFailure& failure);
+// Why a new password or key file was not saved; what opened the database
+// before still does.
+std::string keyChangeFailureText(const app::KeyChangeResult& result);
 // While work waits for a touch of the hardware key.
 std::string touchKeyText();
 // What waits for the hardware key to be plugged in.

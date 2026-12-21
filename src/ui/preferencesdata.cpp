@@ -26,7 +26,18 @@ const std::vector<int>& backupCountChoices()
     return choices;
 }
 
-static constexpr const char* kPageIds[] = {"general", "security", "files", "browsers", "keyring", "import"};
+static constexpr const char* kPageIds[] = {"general",  "files",             "browsers",          "keyring",
+                                           "database", "database-security", "database-browsers", "import"};
+
+SettingsKind settingsKindOf(SettingsSection section)
+{
+    return section >= SettingsSection::DatabaseGeneral ? SettingsKind::Database : SettingsKind::Application;
+}
+
+SettingsSection firstSettingsSection(SettingsKind kind)
+{
+    return kind == SettingsKind::Database ? SettingsSection::DatabaseGeneral : SettingsSection::General;
+}
 
 std::string settingsSectionId(SettingsSection section)
 {
@@ -34,13 +45,13 @@ std::string settingsSectionId(SettingsSection section)
     return index < std::size(kPageIds) ? kPageIds[index] : "";
 }
 
-SettingsSection settingsSectionFromId(const std::string& id)
+SettingsSection settingsSectionFromId(const std::string& id, SettingsKind kind)
 {
     for (size_t i = 0; i < std::size(kPageIds); ++i) {
-        if (id == kPageIds[i])
+        if (id == kPageIds[i] && settingsKindOf(SettingsSection(i)) == kind)
             return SettingsSection(i);
     }
-    return SettingsSection::General;
+    return firstSettingsSection(kind);
 }
 
 size_t choiceIndex(const std::vector<int>& choices, int seconds)

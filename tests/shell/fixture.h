@@ -105,6 +105,8 @@ protected:
     std::unique_ptr<cutefish::ui::TestDriver> dialogDriver();
     // Opens Settings at the section and drives its window.
     std::unique_ptr<cutefish::ui::TestDriver> openSettings(ui::SettingsSection section);
+    // Null while the database is locked: the window is not offered then.
+    std::unique_ptr<cutefish::ui::TestDriver> openDatabaseSettings(ui::SettingsSection section);
     // Answers the open alert by its button's text.
     void answerAlert(const std::string& button);
     // The row titles the list shows.

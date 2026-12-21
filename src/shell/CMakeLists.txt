@@ -8,6 +8,7 @@ add_library(passwords-shell STATIC
     browserintegration.cpp
     browserprompter.cpp
     copying.cpp
+    databasesettings.cpp
     desktopservices.cpp
     editingcontroller.cpp
     importcontroller.cpp

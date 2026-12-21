@@ -251,7 +251,8 @@ PreparedKeys prepareKeys(const Keys& current, const KeyAccess& access)
 }
 
 KeyResult rekey(const Keys& current, std::optional<hardware::KeySlot> hardwareKey,
-                const kdbx::KdfParameters& parameters, const KeyAccess* access)
+                const kdbx::KdfParameters& parameters, const KeyAccess* access,
+                std::shared_ptr<const kdbx::CompositeKey> replacement)
 {
     KeyResult result;
     if (!current.composite) {
@@ -262,15 +263,18 @@ KeyResult rekey(const Keys& current, std::optional<hardware::KeySlot> hardwareKe
         result.error = UnlockError::HardwareKeyUnsupported;
         return result;
     }
-    // Whoever takes the key off or puts another on holds the one there now.
+    // Whoever changes what opens the database holds the key on it now.
     if (current.hardware) {
         const Identified identified = identifyKey(current, *access);
         if (!identified.key) {
             result.error = identified.failure;
             return result;
         }
+        if (hardwareKey && *hardwareKey == *current.hardware)
+            hardwareKey = identified.key;
     }
-    kdbx::CompositeKey composite = *current.composite;
+    const std::shared_ptr<const kdbx::CompositeKey> base = replacement ? replacement : current.composite;
+    kdbx::CompositeKey composite = *base;
     if (hardwareKey) {
         const std::string& seed = kdbx::hardwareChallenge(parameters);
         const hardware::Response response = access->keys->challenge(*hardwareKey, seed, access->interaction);
@@ -293,7 +297,7 @@ KeyResult rekey(const Keys& current, std::optional<hardware::KeySlot> hardwareKe
     }
     result.keys = Keys();
     result.keys->transformed = *derived.value;
-    result.keys->composite = current.composite;
+    result.keys->composite = base;
     result.keys->hardware = hardwareKey;
     wipe(*derived.value);
     return result;

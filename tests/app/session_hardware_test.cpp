@@ -447,6 +447,44 @@ TEST_F(HardwareSessionTest, ChangingThePasswordKeepsTheKey)
     EXPECT_FALSE(openWithKey(path, "password"));
 }
 
+// A new password through changeKey() keeps the key on the database, which
+// must answer first: without it nothing changes.
+TEST_F(HardwareSessionTest, ANewPasswordKeepsTheKeyAndNeedsIt)
+{
+    keys->plug(softwareKey(kSerial));
+    createWithKey();
+    keys->unplug(kSerial);
+    KeyChange change;
+    change.replacesPassword = true;
+    change.password = "new password";
+    std::optional<KeyChangeResult> outcome;
+    ASSERT_TRUE(session->changeKey(std::move(change), [&outcome](const KeyChangeResult& result) { outcome = result; }));
+    ASSERT_TRUE(runUntil(loop, [&outcome] { return outcome.has_value(); }));
+    EXPECT_FALSE(outcome->saved);
+    EXPECT_EQ(outcome->keyError, UnlockError::HardwareKeyMissing);
+    EXPECT_FALSE(session->hasUnsavedCredentials());
+    EXPECT_TRUE(session->checkPassword("password"));
+    EXPECT_TRUE(openWithKey(path, "password"));
+
+    keys->plug(softwareKey(kSerial));
+    KeyChange again;
+    again.replacesPassword = true;
+    again.password = "new password";
+    outcome.reset();
+    ASSERT_TRUE(session->changeKey(std::move(again), [&outcome](const KeyChangeResult& result) { outcome = result; }));
+    ASSERT_TRUE(runUntil(loop, [&outcome] { return outcome.has_value(); }));
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_TRUE(outcome->saved);
+    EXPECT_EQ(session->hardwareKey(), (hardware::KeySlot{kSerial, 2}));
+    EXPECT_TRUE(openWithKey(path, "new password"));
+    EXPECT_FALSE(openWithKey(path, "password"));
+    EXPECT_FALSE(OtherProgram(path, "new password").open());
+
+    lockAndWait();
+    ASSERT_TRUE(session->unlock(withKey("new password")));
+    EXPECT_TRUE(waitForState(State::Unlocked));
+}
+
 TEST_F(HardwareSessionTest, CopiesUnderAnotherSeedAskTheKey)
 {
     keys->plug(softwareKey(kSerial));

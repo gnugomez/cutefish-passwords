@@ -4,6 +4,7 @@
 #include "scenarios/scenario.h"
 #include "support/browserfill.h"
 #include "support/sampledatabase.h"
+#include "ui/changepassworddialog.h"
 #include "ui/dialogs.h"
 #include "ui/generatorview.h"
 #include "ui/settingswindow.h"
@@ -13,6 +14,7 @@
 #include "ui/dialog_window.h"
 #include "ui/keys.h"
 #include "ui/menu.h"
+#include "ui/text_field.h"
 
 #include <memory>
 
@@ -163,15 +165,13 @@ TEST(SettingsScenario, TellsEachChange)
     EXPECT_FALSE(dialog.shows("settings:section:keyring"));
     EXPECT_EQ(dialog.text("settings:title"), "General");
     EXPECT_EQ(dialog.text("preferences:path"), "/data/household.kdbx");
-    // Locked: what it holds isn't known.
+    EXPECT_EQ(settings.title(), "Settings");
+    // Locked: what it holds isn't known, nor can it be changed.
     EXPECT_FALSE(dialog.shows("preferences:cipher"));
-    EXPECT_TRUE(dialog.shows("preferences:lockedNote"));
-
-    ASSERT_TRUE(dialog.click("settings:section:security"));
-    dialog.layout();
-    EXPECT_EQ(sections, std::vector<SettingsSection>{SettingsSection::Security});
-    EXPECT_EQ(dialog.text("settings:title"), "Security");
-    EXPECT_FALSE(dialog.shows("preferences:path"));
+    ASSERT_TRUE(dialog.shows("preferences:databaseSettings"));
+    EXPECT_FALSE(dialog.find("preferences:databaseSettings")->isEnabled());
+    EXPECT_EQ(dialog.text("preferences:databaseSettingsDetail"),
+              "Unlock the database to change its name, password and key file.");
     EXPECT_EQ(dialog.text("preferences:lockAfter"), "5 minutes");
     EXPECT_EQ(dialog.text("preferences:clearClipboard"), "30 seconds");
 
@@ -195,17 +195,43 @@ TEST(SettingsScenario, TellsEachChange)
     EXPECT_EQ(seen.back().clearClipboardSeconds, 0);
     EXPECT_EQ(settings.data(), seen.back());
 
+    // Unlocked, the database's own settings open from here.
+    int databaseSettings = 0;
+    auto e = context.databaseSettingsRequested.connect([&] { ++databaseSettings; });
+    PreferencesData unlocked = settings.data();
+    unlocked.databaseUnlocked = true;
+    settings.setData(unlocked);
+    dialog.layout();
+    EXPECT_TRUE(dialog.click("preferences:databaseSettings"));
+    EXPECT_EQ(databaseSettings, 1);
+    data = settings.data();
+    data.databaseUnlocked = false;
+    settings.setData(data);
+
+    ASSERT_TRUE(dialog.click("settings:section:files"));
+    dialog.layout();
+    EXPECT_EQ(sections, std::vector<SettingsSection>{SettingsSection::Files});
+    EXPECT_EQ(dialog.text("settings:title"), "Files");
+    EXPECT_FALSE(dialog.shows("preferences:path"));
+    // The database's own sections are in the other window.
+    EXPECT_FALSE(dialog.shows("settings:section:database-security"));
+    EXPECT_FALSE(dialog.shows("settings:section:import"));
+
     // The keyboard moves through the sections.
     dialog.focus("settings:sidebar");
     dialog.typeKey(key::Up);
     dialog.layout();
     EXPECT_EQ(settings.section(), SettingsSection::General);
+    // Opening another database comes last.
+    dialog.scroll("page:general", {.deltaY = 2000});
+    dialog.layout();
     dialog.click("preferences:change");
     EXPECT_EQ(change, 1);
     dialog.click("preferences:newDatabase");
     EXPECT_EQ(created, 1);
 
     // A new path while shown.
+    data = settings.data();
     data.databasePath = "/data/other.kdbx";
     settings.setData(data);
     dialog.layout();
@@ -256,6 +282,213 @@ TEST(SettingsScenario, EscapeGoesBackBeforeClosing)
     EXPECT_FALSE(dialog.shows("settings:section:keyring"));
     dialog.typeKey(key::Escape);
     EXPECT_FALSE(settings.isOpen());
+}
+
+namespace {
+
+PreferencesData unlockedDatabase()
+{
+    PreferencesData data;
+    data.databasePath = "/data/household.kdbx";
+    data.databaseUnlocked = true;
+    data.browsersAvailable = true;
+    data.hasPassword = true;
+    data.database.name = "Household";
+    data.database.databaseName = "Household";
+    data.database.unlocked = true;
+    data.database.format = "KDBX 4.1";
+    data.database.cipher = "AES-256";
+    data.database.keyDerivation = "Argon2id";
+    data.database.kdfIterations = 2;
+    data.database.kdfMemoryBytes = 64u << 20;
+    data.database.entries = 3;
+    data.database.groups = 1;
+    data.pairings = {"Laptop"};
+    return data;
+}
+
+} // namespace
+
+TEST(SettingsScenario, TheDatabaseWindowHasItsOwnSections)
+{
+    Scenario scenario;
+    SettingsWindow settings(&scenario.window.window(), SettingsKind::Database);
+    settings.setData(unlockedDatabase());
+    std::vector<std::string> names;
+    int password = 0;
+    std::vector<KeyFileAction> keyFiles;
+    std::vector<std::string> forgotten;
+    SettingsContext& context = settings.context();
+    auto a = context.renameDatabaseRequested.connect([&](std::string name) { names.push_back(name); });
+    auto b = context.changePasswordRequested.connect([&] { ++password; });
+    auto c = context.keyFileRequested.connect([&](KeyFileAction action) { keyFiles.push_back(action); });
+    auto d = context.forgetPairingRequested.connect([&](std::string name) { forgotten.push_back(name); });
+    settings.show();
+    TestDriver dialog(*settings.window(), reportFailure);
+    dialog.setKeyboardFocus(true);
+    dialog.setActive(true);
+    dialog.layout();
+    EXPECT_EQ(settings.title(), "Household — Database Settings");
+    EXPECT_EQ(dialog.text("settings:caption"), "Household");
+    EXPECT_EQ(settings.sections(),
+              (std::vector<SettingsSection>{SettingsSection::DatabaseGeneral, SettingsSection::DatabaseSecurity,
+                                            SettingsSection::DatabasePairings, SettingsSection::ImportExport}));
+    EXPECT_FALSE(dialog.shows("settings:section:files"));
+    EXPECT_FALSE(dialog.shows("settings:section:keyring"));
+
+    // General: the name is the file's, edited in place; a blank one is not taken.
+    EXPECT_EQ(dialog.text("preferences:databaseNameField"), "Household");
+    EXPECT_EQ(dialog.text("preferences:file"), "/data/household.kdbx");
+    EXPECT_EQ(dialog.text("preferences:cipher"), "AES-256");
+    EXPECT_EQ(dialog.text("preferences:kdf"), "Argon2id, 64 MiB, 2 passes");
+    EXPECT_EQ(dialog.text("preferences:contents"), "3 items in 1 group");
+    ASSERT_TRUE(dialog.focus("preferences:databaseNameField"));
+    dialog.typeKey(key::letter('a'), ControlModifier);
+    dialog.typeText("  Family  ");
+    dialog.typeKey(key::Return);
+    EXPECT_EQ(names, std::vector<std::string>{"Family"});
+    dialog.typeKey(key::letter('a'), ControlModifier);
+    dialog.typeKey(key::BackSpace);
+    dialog.typeKey(key::Return);
+    EXPECT_EQ(names.size(), 1u);
+    EXPECT_EQ(dialog.text("preferences:databaseNameField"), "Household");
+
+    // Security: the password, the key file and what losing it means.
+    ASSERT_TRUE(dialog.click("settings:section:database-security"));
+    dialog.layout();
+    EXPECT_EQ(dialog.text("settings:title"), "Security");
+    EXPECT_EQ(dialog.text("preferences:password"), "In use");
+    EXPECT_EQ(dialog.text("preferences:keyFile"), "None");
+    EXPECT_TRUE(dialog.click("preferences:changePassword"));
+    EXPECT_EQ(password, 1);
+    ASSERT_TRUE(dialog.click("preferences:changeKeyFile"));
+    EXPECT_TRUE(dialog.choosePopupItem("Create a New Key File…"));
+    EXPECT_EQ(keyFiles, std::vector<KeyFileAction>{KeyFileAction::Create});
+
+    PreferencesData data = unlockedDatabase();
+    data.hasKeyFile = true;
+    data.keyFilePath = "/data/household.keyx";
+    settings.setData(data);
+    dialog.layout();
+    EXPECT_EQ(dialog.text("preferences:keyFile"), "/data/household.keyx");
+    EXPECT_NE(dialog.text("preferences:keyFileNote").find("can’t be opened ever again"), std::string::npos);
+    ASSERT_TRUE(dialog.click("preferences:changeKeyFile"));
+    EXPECT_TRUE(dialog.choosePopupItem("Remove the Key File…"));
+    EXPECT_EQ(keyFiles.back(), KeyFileAction::Remove);
+    // Without a password, the file can't go.
+    data.hasPassword = false;
+    settings.setData(data);
+    dialog.layout();
+    ASSERT_TRUE(dialog.click("preferences:changeKeyFile"));
+    EXPECT_TRUE(dialog.choosePopupItem("Remove the Key File…"));
+    EXPECT_EQ(keyFiles.size(), 2u);
+    dialog.typeKey(key::Escape);
+    // While a change is made, nothing else starts.
+    data.changingKey = true;
+    settings.setData(data);
+    dialog.layout();
+    EXPECT_FALSE(dialog.find("preferences:changePassword")->isEnabled());
+    EXPECT_FALSE(dialog.find("preferences:changeKeyFile")->isEnabled());
+
+    // Browsers: the pairings, each removed alone.
+    settings.setData(unlockedDatabase());
+    ASSERT_TRUE(dialog.click("settings:section:database-browsers"));
+    dialog.layout();
+    EXPECT_FALSE(dialog.shows("preferences:noPairings"));
+    EXPECT_TRUE(dialog.click("preferences:pairing:Laptop"));
+    EXPECT_EQ(forgotten, std::vector<std::string>{"Laptop"});
+    data = unlockedDatabase();
+    data.pairings.clear();
+    settings.setData(data);
+    dialog.layout();
+    EXPECT_TRUE(dialog.shows("preferences:noPairings"));
+    EXPECT_FALSE(dialog.shows("preferences:pairing:Laptop"));
+
+    dialog.typeKey(key::Escape);
+    EXPECT_FALSE(settings.isOpen());
+}
+
+TEST(DialogScenario, ChangePasswordAsksForTheSamePasswordTwice)
+{
+    Scenario scenario;
+    ChangePasswordDialog dialog(&scenario.window.window(), {});
+    dialog.strengthOf = [](const std::string& password) { return password.size() > 10 ? 3 : 0; };
+    std::vector<std::pair<std::string, std::string>> accepted;
+    int rejected = 0;
+    auto a = dialog.accepted.connect(
+        [&](std::string current, std::string password) { accepted.emplace_back(current, password); });
+    auto b = dialog.rejected.connect([&] { ++rejected; });
+    dialog.show();
+    ASSERT_TRUE(dialog.isOpen());
+    TestDriver driver(*dialog.window(), reportFailure);
+    driver.setKeyboardFocus(true);
+    driver.setActive(true);
+    driver.layout();
+    EXPECT_TRUE(driver.hasFocus("changePassword:current"));
+    // Nothing typed: an empty password is not taken.
+    EXPECT_FALSE(driver.find("changePassword:change")->isEnabled());
+
+    driver.typeText("old one");
+    driver.typeKey(key::Return);
+    EXPECT_TRUE(driver.hasFocus("changePassword:password"));
+    driver.typeText("correct horse");
+    driver.layout();
+    EXPECT_EQ(driver.text("changePassword:strengthLabel"), "Strong");
+    driver.typeKey(key::Return);
+    driver.typeText("correct hors");
+    driver.layout();
+    EXPECT_EQ(driver.text("changePassword:problem"), "The passwords are not the same.");
+    EXPECT_FALSE(driver.find("changePassword:change")->isEnabled());
+    driver.typeKey(key::Return);
+    EXPECT_TRUE(accepted.empty());
+    driver.typeText("e");
+    driver.layout();
+    EXPECT_FALSE(driver.shows("changePassword:problem"));
+    driver.typeKey(key::Return);
+    ASSERT_EQ(accepted.size(), 1u);
+    EXPECT_EQ(accepted.back(), std::make_pair(std::string("old one"), std::string("correct horse")));
+
+    // The caller's problem shows until the next change.
+    dialog.showProblem("This is not the password the database opens with now.", true);
+    driver.layout();
+    EXPECT_EQ(driver.text("changePassword:problem"), "This is not the password the database opens with now.");
+    EXPECT_TRUE(driver.hasFocus("changePassword:current"));
+    driver.typeText("x");
+    driver.layout();
+    EXPECT_FALSE(driver.shows("changePassword:problem"));
+
+    // Shown as typed, then hidden again.
+    ASSERT_TRUE(driver.click("changePassword:reveal"));
+    EXPECT_EQ(driver.find<TextField>("changePassword:password")->echoMode(), TextField::EchoMode::Normal);
+    ASSERT_TRUE(driver.click("changePassword:reveal"));
+    EXPECT_EQ(driver.find<TextField>("changePassword:password")->echoMode(), TextField::EchoMode::Password);
+
+    // Busy, it can't be left.
+    dialog.setBusy(true);
+    driver.typeKey(key::Escape);
+    EXPECT_TRUE(dialog.isOpen());
+    dialog.setBusy(false);
+    driver.typeKey(key::Escape);
+    EXPECT_FALSE(dialog.isOpen());
+    EXPECT_EQ(rejected, 1);
+}
+
+TEST(DialogScenario, ChangePasswordMayLeaveItEmptyBesideAKeyFile)
+{
+    Scenario scenario;
+    ChangePasswordDialog dialog(&scenario.window.window(), {.asksCurrent = false, .allowsEmpty = true});
+    std::vector<std::string> passwords;
+    auto a = dialog.accepted.connect([&](std::string, std::string password) { passwords.push_back(password); });
+    dialog.show();
+    TestDriver driver(*dialog.window(), reportFailure);
+    driver.setKeyboardFocus(true);
+    driver.setActive(true);
+    driver.layout();
+    EXPECT_FALSE(driver.shows("changePassword:current"));
+    EXPECT_TRUE(driver.hasFocus("changePassword:password"));
+    EXPECT_TRUE(driver.find("changePassword:change")->isEnabled());
+    ASSERT_TRUE(driver.click("changePassword:change"));
+    EXPECT_EQ(passwords, std::vector<std::string>{""});
 }
 
 TEST(DialogScenario, NewGroupTakesATrimmedName)

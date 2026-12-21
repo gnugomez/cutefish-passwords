@@ -63,6 +63,17 @@ TEST(EditingTest, CreateDatabase)
     EXPECT_TRUE(database.root.groups.empty());
 }
 
+TEST(EditingTest, RenameDatabaseDatesTheName)
+{
+    model::Database database = createDatabase("Old", 100);
+    EXPECT_FALSE(renameDatabase(database, "Old", 200));
+    EXPECT_EQ(database.meta.databaseNameChanged, 100);
+    EXPECT_TRUE(renameDatabase(database, "Household", 200));
+    EXPECT_EQ(database.meta.databaseName, "Household");
+    EXPECT_EQ(database.meta.databaseNameChanged, 200);
+    EXPECT_EQ(database.root.name, "Old");
+}
+
 TEST(EditingTest, AddEntry)
 {
     model::Database database = createDatabase("db", 1000);

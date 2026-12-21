@@ -67,6 +67,34 @@ TEST(CompositeKeyTest, ClearForgetsEverything)
     EXPECT_TRUE(key.isEmpty());
 }
 
+TEST(CompositeKeyTest, ThePasswordIsComparedByItsHash)
+{
+    CompositeKey key;
+    EXPECT_FALSE(key.hasPassword());
+    EXPECT_FALSE(key.matchesPassword(""));
+    key.setPassword("secret");
+    EXPECT_TRUE(key.hasPassword());
+    EXPECT_TRUE(key.matchesPassword("secret"));
+    EXPECT_FALSE(key.matchesPassword("Secret"));
+    EXPECT_FALSE(key.matchesPassword(""));
+
+    CompositeKey empty;
+    empty.setPassword("");
+    EXPECT_TRUE(empty.matchesPassword(""));
+}
+
+TEST(CompositeKeyTest, TheKeyFileCanBeTakenOffAlone)
+{
+    CompositeKey key;
+    key.setPassword("pw");
+    ASSERT_TRUE(key.setKeyFile(std::string(32, 'r')));
+    EXPECT_TRUE(key.hasKeyFile());
+    key.clearKeyFile();
+    EXPECT_FALSE(key.hasKeyFile());
+    EXPECT_TRUE(key.hasPassword());
+    EXPECT_EQ(key.hash(), sha256(asString(sha256("pw"))));
+}
+
 TEST(KeyFileTest, RawThirtyTwoBytes)
 {
     std::string raw;
@@ -117,6 +145,30 @@ TEST(KeyFileTest, XmlVersionTwoChecksItsHash)
     CompositeKey other;
     EXPECT_FALSE(other.setKeyFile(damaged));
     EXPECT_TRUE(other.isEmpty());
+}
+
+// A made key file reads back as the XML version 2.0 form, its check
+// holding, and each one holds a key of its own.
+TEST(KeyFileTest, ACreatedKeyFileReadsBack)
+{
+    const std::string file = createKeyFile();
+    EXPECT_NE(file.find("<Version>2.0</Version>"), std::string::npos);
+    const size_t start = file.find("<Data Hash=\"");
+    ASSERT_NE(start, std::string::npos);
+    const size_t open = file.find('>', start);
+    const size_t close = file.find("</Data>", open);
+    const std::optional<std::string> data = decodeHex(file.substr(open + 1, close - open - 1));
+    ASSERT_TRUE(data);
+    ASSERT_EQ(data->size(), 32u);
+    CompositeKey key;
+    ASSERT_TRUE(key.setKeyFile(file));
+    EXPECT_EQ(key.hash(), keyFileOnly(*data));
+
+    const std::string other = createKeyFile();
+    EXPECT_NE(other, file);
+    CompositeKey otherKey;
+    ASSERT_TRUE(otherKey.setKeyFile(other));
+    EXPECT_NE(otherKey.hash(), key.hash());
 }
 
 TEST(KeyFileTest, DamagedXmlKeyFilesAreRefused)

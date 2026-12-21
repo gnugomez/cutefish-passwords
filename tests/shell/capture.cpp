@@ -24,6 +24,7 @@
 #include "shell/texts.h"
 #include "shell/windowcontroller.h"
 #include "ui/browserprompt.h"
+#include "ui/changepassworddialog.h"
 #include "ui/hardwarekeydialog.h"
 #include "ui/importdialog.h"
 #include "ui/newdatabasedialog.h"
@@ -334,8 +335,6 @@ int main(int argc, char** argv)
                 saver.save(*dialog, state);
             };
             section(ui::SettingsSection::General, "settings");
-            section(ui::SettingsSection::Security, "settings-security");
-            section(ui::SettingsSection::ImportExport, "settings-import");
             section(ui::SettingsSection::Files, "settings-files-default");
             // The Files section with direct writes and the backups in a
             // folder beside the database.
@@ -348,7 +347,7 @@ int main(int argc, char** argv)
             section(ui::SettingsSection::Files, "settings-files-no-backups");
             preferences.setBackupsEnabled(true);
             // Browsers, as the data would show them: one connected, one
-            // used by another app, and a pairing.
+            // used by another app.
             {
                 ui::PreferencesData data = settingsWindow.data();
                 data.browsersAvailable = true;
@@ -357,14 +356,44 @@ int main(int argc, char** argv)
                 data.browsers = {{"one", "First Browser", true, false},
                                  {"two", "Second Browser", false, true},
                                  {"three", "Third Browser", false, false}};
-                data.pairings = {"Laptop browser"};
                 settingsWindow.setData(data);
                 section(ui::SettingsSection::Browsers, "settings-browsers");
                 data.browserIntegration = false;
                 settingsWindow.setData(data);
                 section(ui::SettingsSection::Browsers, "settings-browsers-off");
             }
-            section(ui::SettingsSection::Security, "settings-security");
+        }
+        // The database's own settings, over the database open now.
+        shell.settings()->openDatabaseSettings();
+        ui::SettingsWindow& databaseWindow = shell.settings()->databaseSettingsWindow();
+        if (cutefish::ui::Window* dialog = databaseWindow.window()) {
+            dialog->setScale(scale);
+            const auto section = [&](ui::SettingsSection shown, const std::string& state) {
+                databaseWindow.setSection(shown);
+                driverFor(*dialog)->layout();
+                saver.save(*dialog, state);
+            };
+            section(ui::SettingsSection::DatabaseGeneral, "database-settings");
+            section(ui::SettingsSection::DatabaseSecurity, "database-settings-security");
+            section(ui::SettingsSection::ImportExport, "database-settings-import");
+            {
+                const ui::PreferencesData shown = databaseWindow.data();
+                ui::PreferencesData data = shown;
+                data.pairings.clear();
+                databaseWindow.setData(data);
+                section(ui::SettingsSection::DatabasePairings, "database-settings-browsers-empty");
+                data.pairings = {"Laptop browser", "Work browser"};
+                databaseWindow.setData(data);
+                section(ui::SettingsSection::DatabasePairings, "database-settings-browsers");
+                // With a key file and a hardware key, as the data would say.
+                data.hasKeyFile = true;
+                data.keyFilePath = scratch.file("Household.keyx");
+                data.hardwareKey = "Key 7654321, slot 2";
+                databaseWindow.setData(data);
+                section(ui::SettingsSection::DatabaseSecurity, "database-settings-security-keys");
+                databaseWindow.setData(shown);
+            }
+            section(ui::SettingsSection::DatabaseSecurity, "database-settings-security");
             std::unique_ptr<TestDriver> settings = driverFor(*dialog);
             settings->click("preferences:changeHardwareKey");
             if (ui::HardwareKeyDialog* keys = shell.settings()->hardwareKeyDialog(); keys && keys->window()) {
@@ -381,7 +410,49 @@ int main(int argc, char** argv)
                     saver.save(*confirm->window(), "settings-hardware-key-confirm");
                     driverFor(*confirm->window())->clickText("Cancel");
                 }
+                keys->close();
+                // The dialog goes once the event loop runs.
+                TestDriver::waitFor([&dialog] { return driverFor(*dialog)->dialog() == nullptr; });
             }
+            // The password's change, as it opens, with the new passwords
+            // not the same, and with a wrong current one.
+            settings = driverFor(*dialog);
+            settings->click("preferences:changePassword");
+            if (ui::ChangePasswordDialog* change = shell.settings()->changePasswordDialog();
+                change && change->window()) {
+                cutefish::ui::Window* window = change->window();
+                window->setScale(scale);
+                std::unique_ptr<TestDriver> form = driverFor(*window);
+                saver.save(*window, "change-password");
+                form->typeText("not the password");
+                form->typeKey(cutefish::ui::key::Return);
+                form->typeText("a much longer new password");
+                form->typeKey(cutefish::ui::key::Return);
+                form->typeText("a much longer new passwor");
+                form->layout();
+                saver.save(*window, "change-password-mismatch");
+                form->typeText("d");
+                form->click("changePassword:change");
+                form->layout();
+                saver.save(*window, "change-password-wrong");
+                form->typeKey(cutefish::ui::key::Escape);
+                TestDriver::waitFor([&dialog] { return driverFor(*dialog)->dialog() == nullptr; });
+            }
+            // The key file's choices.
+            settings = driverFor(*dialog);
+            settings->click("preferences:changeKeyFile");
+            cutefish::ui::Window* menu = nullptr;
+            for (cutefish::ui::Window* window : cutefish::ui::Application::instance()->windows()) {
+                if (window->isPopup() && window->parentWindow() == dialog && !window->isHidden())
+                    menu = window;
+            }
+            if (menu) {
+                menu->setScale(scale);
+                driverFor(*menu)->layout();
+                saver.save(*menu, "database-settings-key-file-menu");
+                driverFor(*menu)->typeKey(cutefish::ui::key::Escape);
+            }
+            databaseWindow.close();
         }
         // The Keyring pages, each state given to the window as its data.
         if (cutefish::ui::Window* dialog = settingsWindow.window()) {

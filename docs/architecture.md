@@ -173,6 +173,18 @@ Elements the model has no field for are kept as XML and written back.
   saves; the key is then derived again, off the event loop.
 - **Lock** drops the database and the key. It happens on request, after
   inactivity, and when the session locks or the machine goes to sleep.
+- **Change of key** (`Session::changeKey`) gives the database a new
+  password, key file, or both, keeping its hardware key. It runs as the
+  hardware key's change does: a `Credentials` job builds the new composite
+  key from the one in use (the key file read, the hardware key asked to
+  answer the new seed), derives it, and the change is saved at once
+  through the usual save. It is kept only once that save is on disk: a
+  failed save, a key that does not answer, or a lock before the save puts
+  the key from before back, so the file and the session always agree, and
+  the caller is told why. The current password is checked against the
+  SHA-256 the composite key keeps of it, in constant time
+  (`Session::checkPassword`); the session keeps no password. A change that
+  would leave nothing to open the database with is refused.
 
 ### Hardware keys
 
@@ -246,30 +258,54 @@ badge's colour darkened only as far as its white text needs
 
 ### Settings
 
-Settings is a window of its own beside the main one (`ui::SettingsWindow`),
-laid out as the desktop's Settings app: a translucent sidebar of sections,
-each with a coloured badge, and the section's page beside it under a header
-with its title. The sections are General (what the database is: file,
-size, last save, format, cipher and key derivation, contents; opening
-another or making a new one), Security (locking, clipboard, hardware key),
-Files (how saves are written, backups, what synced folders do), Browsers
-and Keyring (each only where available, each with an introduction and a
-status line), and Import & Export. The Keyring's report and hand-over
-steps are pages of its own, with a back button in the header; Escape goes
-back, then closes. The section last shown is remembered in the preferences.
+There are two Settings windows, each a window of its own beside the main
+one, both a `ui::SettingsWindow` given its kind and laid out as the
+desktop's Settings app: a translucent sidebar of sections, each with a
+coloured badge, and the section's page beside it under a header with its
+title.
 
-Every page is a `ui::SettingsPage` over one `ui::SettingsContext`: the
-`PreferencesData` shown, and the signals the pages raise. The pages are
+- **Settings**, the application's, works locked or unlocked. General
+  shows the database file (name, path, size, last save; opening another or
+  making a new one), locking and the clipboard, and a row that opens the
+  database's settings, disabled with the reason while it is locked. Files
+  (how saves are written, backups, what synced folders do), Browsers (the
+  switch, its status and one row per browser found) and Keyring follow,
+  the last two only where available.
+- **Database Settings** (Control+Shift+comma, and beside Settings in the
+  application menu and the header menu) is offered only while the
+  database is unlocked, and closes with its dialogs when it locks. Its
+  title and the caption over its sections name the database. General
+  edits the name saved in the file and shows what the file is (location,
+  size, last save, format, cipher, key derivation, contents). Security
+  changes the password (`ui::ChangePasswordDialog`: the current password,
+  the new one twice, its strength, and the problem in place of the
+  strength), adds, replaces or removes the key file (an existing one, or a
+  new XML 2.0 key file of 32 random bytes from the system's generator,
+  never written over another file), and the hardware key. Each asks
+  first, saying that a lost key file or key locks the database for good.
+  Browsers lists the browsers paired with the database, each removable,
+  and Import & Export follows.
+
+The Keyring's report and hand-over steps are pages of its own, with a back
+button in the header; Escape goes back, then closes. Each window's last
+section is remembered in the preferences.
+
+Every page is a `ui::SettingsPage` over its window's `ui::SettingsContext`:
+the `PreferencesData` shown, and the signals the pages raise. The pages are
 passive; `shell::SettingsController` fills the data from the preferences,
 the session, the browser integration and the keyring, writes each change
-to the preferences at once, and runs what needs a dialog (the hardware key,
-removing a browser's pairing, the file choosers).
+to the preferences at once, and runs what needs a dialog (the password,
+the key file and the hardware key, in `shell/databasesettings.cpp`;
+removing a browser's pairing; the file choosers). After a new password,
+key file or hardware key is saved it offers, once, to delete the backups
+that still open the old way, and it remembers the key file's path for the
+unlock form.
 
 ### Import and Save a Copy
 
-Import (File > Import Passwords…, or Settings > Import & Export) reads a
-CSV export or another KDBX database into the open one, in three steps that
-change nothing until the last:
+Import (File > Import Passwords…, or Database Settings > Import & Export)
+reads a CSV export or another KDBX database into the open one, in three
+steps that change nothing until the last:
 
 1. `vault/csv.h` reads RFC 4180 CSV as exports write it (byte order mark,
    CRLF, quoted multi-line fields, comma, semicolon or tab), refusing text
@@ -517,8 +553,6 @@ start a keyring at login. These are only shown, never run.
 
 ## Not built yet
 
-- Changing the database's password: the session can re-key
-  (`Session::changeCredentials`), but no view offers it yet.
 - More than one open database: Settings speaks of "the database" so that
   General can become a list.
 - Naming the site in the unlock prompt: the extension's unlock request

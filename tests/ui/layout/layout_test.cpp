@@ -4,6 +4,7 @@
 #include "support/browserfill.h"
 #include "support/sampledatabase.h"
 #include "ui/browserview.h"
+#include "ui/changepassworddialog.h"
 #include "ui/dialogs.h"
 #include "ui/entrydetail.h"
 #include "ui/generatorview.h"
@@ -536,7 +537,46 @@ static PreferencesData settingsData()
 }
 
 // The sidebar's items, the page's cards and the controls at their ends
-// line up on whole device pixels, at the default and the smallest size.
+// line up on whole device pixels, at the default and the smallest size,
+// in both Settings windows.
+static void expectSettingsSidebar(Other& other, const SettingsWindow& settings, double scale)
+{
+    const RectF sidebar = other.frame("settings:sidebar");
+    EXPECT_EQ(sidebar.x, 0);
+    double previous = -1;
+    if (other.driver.shows("settings:caption")) {
+        const RectF caption = other.frame("settings:caption");
+        EXPECT_GE(caption.x, 12);
+        EXPECT_LE(caption.right(), sidebar.right() - 12 + 1e-6);
+        previous = caption.bottom();
+    }
+    for (const SettingsSection section : settings.sections()) {
+        const std::string name = "settings:section:" + settingsSectionId(section);
+        const RectF item = other.frame(name);
+        EXPECT_NEAR(item.height, 34, 1e-6) << name;
+        EXPECT_NEAR(item.x, 12, 1e-6) << name;
+        EXPECT_NEAR(item.right(), sidebar.right() - 12, 1 / scale) << name;
+        EXPECT_GT(item.y, previous) << name;
+        previous = item.bottom();
+        other.expectSnapped(name);
+    }
+}
+
+static void expectSettingsPages(Other& other, SettingsWindow& settings, double width)
+{
+    const RectF sidebar = other.frame("settings:sidebar");
+    EXPECT_GE(other.frame("settings:title").x, sidebar.right());
+    EXPECT_LE(other.frame("settings:title").right(), width + 1e-6);
+    for (const SettingsSection section : settings.sections()) {
+        settings.setSection(section);
+        other.driver.layout();
+        const std::string page = "page:" + settingsSectionId(section);
+        const RectF frame = other.frame(page);
+        EXPECT_NEAR(frame.x, sidebar.right(), 1e-6) << page;
+        EXPECT_NEAR(frame.right(), width, 1e-6) << page;
+    }
+}
+
 TEST(Layout, SettingsWindow)
 {
     for (const double scale : kScales) {
@@ -550,30 +590,9 @@ TEST(Layout, SettingsWindow)
                 settings.window()->resize({640, 440});
             Other other(*settings.window(), scale);
             const double width = settings.window()->size().width;
-            const RectF sidebar = other.frame("settings:sidebar");
-            EXPECT_EQ(sidebar.x, 0);
-            double previous = -1;
-            for (const SettingsSection section : settings.sections()) {
-                const std::string name = "settings:section:" + settingsSectionId(section);
-                const RectF item = other.frame(name);
-                EXPECT_NEAR(item.height, 34, 1e-6) << name;
-                EXPECT_NEAR(item.x, 12, 1e-6) << name;
-                EXPECT_NEAR(item.right(), sidebar.right() - 12, 1 / scale) << name;
-                EXPECT_GT(item.y, previous) << name;
-                previous = item.bottom();
-                other.expectSnapped(name);
-            }
-            EXPECT_GE(other.frame("settings:title").x, sidebar.right());
-            EXPECT_LE(other.frame("settings:title").right(), width + 1e-6);
-
-            for (const SettingsSection section : settings.sections()) {
-                settings.setSection(section);
-                other.driver.layout();
-                const std::string page = "page:" + settingsSectionId(section);
-                const RectF frame = other.frame(page);
-                EXPECT_NEAR(frame.x, sidebar.right(), 1e-6) << page;
-                EXPECT_NEAR(frame.right(), width, 1e-6) << page;
-            }
+            EXPECT_FALSE(other.driver.shows("settings:caption"));
+            expectSettingsSidebar(other, settings, scale);
+            expectSettingsPages(other, settings, width);
 
             settings.setSection(SettingsSection::General);
             other.driver.layout();
@@ -582,30 +601,29 @@ TEST(Layout, SettingsWindow)
             EXPECT_NEAR(card.x, page.x + 24, 1 / scale);
             EXPECT_NEAR(card.right(), page.right() - 24, 1 / scale);
             const RectF reveal = other.frame("preferences:revealDatabase");
-            EXPECT_NEAR(reveal.right(), card.right() - metrics::cardHorizontalPadding, 1 / scale);
+            const double end = card.right() - metrics::cardHorizontalPadding;
+            EXPECT_NEAR(reveal.right(), end, 1 / scale);
             EXPECT_LE(other.frame("preferences:path").right(), reveal.x + 1e-6);
             EXPECT_LE(other.frame("preferences:databaseName").right(), reveal.x + 1e-6);
+            const RectF databaseSettings = other.frame("preferences:databaseSettings");
+            EXPECT_NEAR(databaseSettings.right(), end, 1 / scale);
+            EXPECT_LE(other.frame("preferences:databaseSettingsDetail").right(), databaseSettings.x + 1e-6);
             const RectF change = other.frame("preferences:change");
-            EXPECT_NEAR(change.right(), card.right() - metrics::cardHorizontalPadding, 1 / scale);
+            EXPECT_NEAR(change.right(), end, 1 / scale);
             EXPECT_LE(other.frame("preferences:changeDetail").right(), change.x + 1e-6);
-            for (const char* name : {"preferences:database", "preferences:revealDatabase", "preferences:change",
-                                     "preferences:newDatabase", "preferences:cipher"})
-                other.expectSnapped(name);
-
-            settings.setSection(SettingsSection::Security);
-            other.driver.layout();
             const RectF screen = other.frame("preferences:lockWithScreen");
-            EXPECT_NEAR(screen.right(), card.right() - metrics::cardHorizontalPadding, 1 / scale);
-            EXPECT_NEAR(other.frame("preferences:changeHardwareKey").right(), screen.right(), 1 / scale);
+            EXPECT_NEAR(screen.right(), end, 1 / scale);
             EXPECT_LE(other.frame("preferences:lockWithScreenRowDetail").right(), screen.x + 1e-6);
-            for (const char* name : {"preferences:lockAfter", "preferences:lockWithScreen",
-                                     "preferences:clearClipboard", "preferences:changeHardwareKey"})
+            for (const char* name : {"preferences:database", "preferences:revealDatabase",
+                                     "preferences:databaseSettings", "preferences:change", "preferences:newDatabase",
+                                     "preferences:lockAfter", "preferences:lockWithScreen",
+                                     "preferences:clearClipboard"})
                 other.expectSnapped(name);
 
             settings.setSection(SettingsSection::Files);
             other.driver.layout();
             const RectF folder = other.frame("preferences:changeBackupFolder");
-            EXPECT_NEAR(folder.right(), screen.right(), 1 / scale);
+            EXPECT_NEAR(folder.right(), end, 1 / scale);
             EXPECT_LE(other.frame("preferences:backups").right(), folder.x + 1e-6);
             for (const char* name : {"preferences:saveMethod", "preferences:keepBackups", "preferences:changeBackupFolder"})
                 other.expectSnapped(name);
@@ -613,21 +631,116 @@ TEST(Layout, SettingsWindow)
             settings.setSection(SettingsSection::Browsers);
             other.driver.layout();
             const RectF browser = other.frame("preferences:browser:one");
-            EXPECT_NEAR(browser.right(), screen.right(), 1 / scale);
-            EXPECT_NEAR(other.frame("preferences:browserIntegration").right(), screen.right(), 1 / scale);
-            const RectF remove = other.frame("preferences:pairing:A pairing with a long name, as a browser might give it");
-            EXPECT_NEAR(remove.right(), screen.right(), 1 / scale);
+            EXPECT_NEAR(browser.right(), end, 1 / scale);
+            EXPECT_NEAR(other.frame("preferences:browserIntegration").right(), end, 1 / scale);
+            // The pairings are the database's.
+            EXPECT_FALSE(other.driver.shows("preferences:pairing:A pairing with a long name, as a browser might give it"));
             for (const char* name : {"preferences:browserIntegration", "preferences:browser:one", "preferences:browser:two"})
                 other.expectSnapped(name);
 
             settings.setSection(SettingsSection::Keyring);
             other.driver.layout();
-            EXPECT_NEAR(other.frame("keyring:enabled").right(), screen.right(), 1 / scale);
-            EXPECT_NEAR(other.frame("keyring:import").right(), screen.right(), 1 / scale);
+            EXPECT_NEAR(other.frame("keyring:enabled").right(), end, 1 / scale);
+            EXPECT_NEAR(other.frame("keyring:import").right(), end, 1 / scale);
             other.expectSnapped("keyring:enabled");
             other.expectSnapped("keyring:import");
             TestInput::presentFrame(*settings.window());
         }
+    }
+}
+
+TEST(Layout, DatabaseSettingsWindow)
+{
+    for (const double scale : kScales) {
+        for (const bool smallest : {false, true}) {
+            Fixture fixture(scale);
+            SettingsWindow settings(&fixture.window.window(), SettingsKind::Database);
+            PreferencesData data = settingsData();
+            data.database.databaseName = data.database.name;
+            data.hasPassword = true;
+            data.hasKeyFile = true;
+            data.keyFilePath = "/home/sam/a/rather/long/path/to/the/folder/that/holds/the/household.keyx";
+            data.hardwareKey = "Key 12345678, slot 2";
+            settings.setData(data);
+            settings.show();
+            ASSERT_NE(settings.window(), nullptr);
+            if (smallest)
+                settings.window()->resize({640, 440});
+            Other other(*settings.window(), scale);
+            const double width = settings.window()->size().width;
+            ASSERT_TRUE(other.driver.shows("settings:caption"));
+            expectSettingsSidebar(other, settings, scale);
+            expectSettingsPages(other, settings, width);
+
+            settings.setSection(SettingsSection::DatabaseGeneral);
+            other.driver.layout();
+            const RectF page = other.frame("page:database");
+            const RectF field = other.frame("preferences:databaseNameField");
+            EXPECT_LE(field.right(), page.right() - 24 + 1e-6);
+            const RectF reveal = other.frame("preferences:revealFile");
+            const double end = page.right() - 24 - metrics::cardHorizontalPadding;
+            EXPECT_NEAR(reveal.right(), end, 1 / scale);
+            EXPECT_LE(other.frame("preferences:file").right(), reveal.x + 1e-6);
+            EXPECT_NEAR(other.frame("preferences:cipher").right(), end, 1 / scale);
+            // The field sits on the row's baseline, as text does.
+            for (const char* name : {"preferences:revealFile", "preferences:size", "preferences:cipher",
+                                     "preferences:kdf"})
+                other.expectSnapped(name);
+
+            settings.setSection(SettingsSection::DatabaseSecurity);
+            other.driver.layout();
+            const RectF password = other.frame("preferences:changePassword");
+            EXPECT_NEAR(password.right(), end, 1 / scale);
+            const RectF keyFile = other.frame("preferences:changeKeyFile");
+            EXPECT_NEAR(keyFile.right(), end, 1 / scale);
+            EXPECT_LE(other.frame("preferences:keyFile").right(), keyFile.x + 1e-6);
+            const RectF hardwareKey = other.frame("preferences:changeHardwareKey");
+            EXPECT_NEAR(hardwareKey.right(), end, 1 / scale);
+            EXPECT_LE(other.frame("preferences:hardwareKey").right(), hardwareKey.x + 1e-6);
+            EXPECT_TRUE(other.driver.shows("preferences:hardwareKeyWarning"));
+            for (const char* name : {"preferences:changePassword", "preferences:changeKeyFile",
+                                     "preferences:changeHardwareKey"})
+                other.expectSnapped(name);
+
+            settings.setSection(SettingsSection::DatabasePairings);
+            other.driver.layout();
+            const RectF remove = other.frame("preferences:pairing:A pairing with a long name, as a browser might give it");
+            EXPECT_NEAR(remove.right(), end, 1 / scale);
+            TestInput::presentFrame(*settings.window());
+        }
+    }
+}
+
+TEST(Layout, ChangePasswordDialog)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale);
+        ChangePasswordDialog dialog(&fixture.window.window(), {});
+        dialog.strengthOf = [](const std::string&) { return 1; };
+        dialog.show();
+        ASSERT_NE(dialog.window(), nullptr);
+        Other other(*dialog.window(), scale);
+        const RectF field = other.frame("changePassword:password");
+        // The fields sit on their rows' baselines, as text does.
+        for (const char* name : {"changePassword:current", "changePassword:password", "changePassword:confirm"})
+            EXPECT_NEAR(other.frame(name).x, field.x, 1e-6) << name;
+        const RectF reveal = other.frame("changePassword:reveal");
+        EXPECT_GE(reveal.x, field.right() - 1e-6);
+        const RectF change = other.frame("changePassword:change");
+        const RectF cancel = other.frame("changePassword:cancel");
+        EXPECT_LE(cancel.right(), change.x);
+        EXPECT_NEAR(cancel.y, change.y, 1e-6);
+        EXPECT_GT(change.y, other.frame("changePassword:note").bottom());
+        // A problem takes the strength's place and pushes nothing off.
+        dialog.showProblem("This is not the password the database opens with now, and it says so at some "
+                           "length to wrap.");
+        other.driver.layout();
+        const RectF problem = other.frame("changePassword:problem");
+        EXPECT_FALSE(other.driver.shows("changePassword:strengthLabel"));
+        EXPECT_LE(problem.bottom(), other.frame("changePassword:note").y + 1e-6);
+        EXPECT_LE(other.frame("changePassword:change").bottom(), dialog.window()->size().height);
+        other.expectSnapped("changePassword:cancel", "changePassword:change");
+        TestInput::presentFrame(*dialog.window());
     }
 }
 

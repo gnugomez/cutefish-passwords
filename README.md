@@ -102,7 +102,7 @@ program.
 
 ### Importing
 
-File > Import Passwords… (or Settings > Import & Export) takes:
+File > Import Passwords… (or Database Settings > Import & Export) takes:
 
 - A CSV export with a header row. The columns of the common exports
   (Title, URL, Username, Password, Notes, OTPAuth) are recognised by
@@ -121,8 +121,24 @@ holds every password unprotected: afterwards Passwords offers to move it
 to the trash. Passkeys can't be exported to CSV; add them again on each
 site.
 
-There is no CSV export. Settings > Import & Export > Save a Copy writes a
-KDBX copy that opens with the same password and key.
+There is no CSV export. Database Settings > Import & Export > Save a Copy
+writes a KDBX copy that opens with the same password and key.
+
+### Settings
+
+Settings (Control+comma) holds what belongs to the application: which
+database file it opens, locking, the clipboard, how files are saved,
+browsers and the keyring. Database Settings (Control+Shift+comma, or
+Settings > General > Database Settings) holds what belongs to the database
+and needs it unlocked: its name, its password, its key file, its hardware
+key, the browsers paired with it, and importing and saving a copy.
+
+Change Password asks for the current password and the new one twice. A key
+file can be added (an existing file, or a new one Passwords makes),
+replaced or removed. Each change is saved at once, and is kept only if the
+save succeeds; otherwise the database still opens as before. Keep a copy
+of a key file apart from the database: without it the database can't be
+opened.
 
 ### Hardware keys
 

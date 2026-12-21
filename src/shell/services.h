@@ -35,6 +35,8 @@ public:
         // Where a new database goes.
         CreateDatabase,
         KeyFile,
+        // Where a new key file goes; `suggestedName` is its name.
+        CreateKeyFile,
         // Where an attachment is written; `suggestedName` is its name.
         SaveAttachment,
         // A folder for the backups.

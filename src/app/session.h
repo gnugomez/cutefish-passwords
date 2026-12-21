@@ -121,6 +121,21 @@ struct CreateFailure
     std::string detail;
 };
 
+// How changeKey() ended.
+struct KeyChangeResult
+{
+    // The file is saved with the new password and key file.
+    bool saved = false;
+    // Not saved: the key file could not be read, or the hardware key did
+    // not answer.
+    std::optional<UnlockError> keyError;
+    // Not saved: the save failed. The database stays open with what opened
+    // it before, which the file still takes.
+    std::optional<SaveFailure> saveFailure;
+    // Not saved: the database locked first.
+    bool locked = false;
+};
+
 struct DatabaseChange
 {
     enum class Source {
@@ -259,6 +274,8 @@ public:
     // nothing changed.
     bool setCustomData(const std::string& key, std::optional<std::string> value);
     bool setEntryCustomData(const model::Uuid& uuid, const std::string& key, std::optional<std::string> value);
+    // The name saved in the database (vault::renameDatabase).
+    bool renameDatabase(std::string name);
 
     // New credentials with a new KDF seed, derived on the pool, then saved;
     // credentialsChanged tells the outcome. False when not unlocked.
@@ -267,6 +284,22 @@ public:
     // a key on the database now must answer first, and the new one must be
     // plugged in. Then as changeCredentials().
     bool changeHardwareKey(std::optional<hardware::KeySlot> key);
+    // A new password or key file, or neither, keeping the hardware key,
+    // which must answer first: derived on the pool, then saved through the
+    // usual save. Until that save gets through, the file opens only with
+    // what opened it before, and should it fail, or the session lock first,
+    // that stays in force. `done` gets the outcome, and is not called when
+    // the session goes first. False, with nothing done, when not unlocked,
+    // while another change of credentials is under way or not saved, or
+    // when nothing would be left to open the database with.
+    bool changeKey(KeyChange change, std::function<void(const KeyChangeResult&)> done);
+    bool isChangingKey() const { return m_keyChangeDone != nullptr; }
+    // While unlocked: what the database opens with besides a hardware key.
+    bool hasPassword() const;
+    bool hasKeyFile() const;
+    // Whether `password` is the database's, compared by its hash in
+    // constant time; false without one, or when not unlocked.
+    bool checkPassword(std::string_view password) const;
     // New credentials are in use but the file on disk is still encrypted
     // with the ones before: their save has not got through yet.
     bool hasUnsavedCredentials() const { return m_previousKey.has_value(); }
@@ -379,6 +412,7 @@ private:
     {
         std::optional<Credentials> credentials;
         std::optional<hardware::KeySlot> hardwareKey;
+        std::optional<KeyChange> keyChange;
     };
 
     void setState(State state);
@@ -414,6 +448,12 @@ private:
 
     void startCredentials(CredentialChange change);
     void credentialsDone(work::KeyResult result);
+    // A changeKey() whose keys are in use and whose save has not got
+    // through yet.
+    bool keyChangeUnsaved() const { return m_keyChangeDone && m_keyChangeGeneration != 0; }
+    // Puts the keys from before such a change back in use.
+    void revertKeyChange();
+    void finishKeyChange(KeyChangeResult result);
 
     // How a job reaches the hardware key; a new cancel flag for each.
     work::KeyAccess keyAccess(bool mayBlock);
@@ -471,6 +511,11 @@ private:
     std::optional<Credentials> m_deferredUnlock;
     std::optional<CredentialChange> m_deferredCredentials;
     std::optional<UnlockError> m_credentialFailure;
+    // Of changeKey(): where its outcome goes, the key generation it made
+    // (0 until its keys are derived), and the time it replaced.
+    std::function<void(const KeyChangeResult&)> m_keyChangeDone;
+    uint64_t m_keyChangeGeneration = 0;
+    model::Time m_masterKeyChangedBefore = 0;
     // Locked while a save ran: the edits that save did not hold, written
     // when it is done.
     std::unique_ptr<work::SaveRequest> m_finalSave;
