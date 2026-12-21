@@ -31,7 +31,9 @@ struct Services;
 // that failed, of a key changed elsewhere and of conflict copies. While
 // the hardware key is missing at unlock the password stays and the unlock
 // is tried again when a key is plugged in; while it waits for a touch the
-// view says so and offers Cancel.
+// view says so and offers Cancel. While a key is kept for the system's
+// authentication the unlock view offers that first; a denial, or a system
+// that cannot ask, brings the password form.
 class WindowController
 {
 public:
@@ -45,6 +47,9 @@ public:
     void openDatabase();
     // A place for a new database, then its name and password.
     void createDatabase();
+    // The user opened the window: with a key kept, the system's
+    // authentication is asked for at once, once per window.
+    void windowOpened();
 
     ui::NewDatabaseDialog* newDatabaseDialog() const { return m_newDatabase.get(); }
     ui::HardwareKeyDialog* hardwareKeyDialog() const { return m_keyDialog.get(); }
@@ -60,6 +65,10 @@ private:
     void keyWaitChanged(app::KeyWait wait);
     void askForNewDatabase(const std::string& path);
     void saveStateChanged(app::SaveState state);
+    void startQuickUnlock();
+    void quickUnlockFinished(app::QuickUnlockResult result);
+    // The unlock with the kept key failed for another reason than the key.
+    void quickUnlockFailed(app::UnlockError error);
 
     ui::PasswordsWindow& m_window;
     Services& m_services;
@@ -78,6 +87,9 @@ private:
     // The unlock failed for want of the hardware key: plugging one in
     // tries again.
     bool m_awaitingKey = false;
+    // The unlock under way was asked for with the system's authentication
+    // from this window.
+    bool m_quickAttempt = false;
     std::shared_ptr<char> m_alive = std::make_shared<char>();
     std::vector<cutefish::base::Subscription> m_subscriptions;
 };

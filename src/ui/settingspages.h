@@ -36,7 +36,8 @@ class TextFormRow;
 // "preferences:databaseSettings" (its button), "preferences:change",
 // "preferences:newDatabase", "preferences:syncNote",
 // "preferences:lockAfter", "preferences:lockWithScreen",
-// "preferences:clearClipboard".
+// "preferences:quickUnlock" (its switch), "preferences:quickUnlockRow",
+// "preferences:quickUnlockAfter", "preferences:clearClipboard".
 class GeneralPage : public SettingsPage
 {
 public:
@@ -58,6 +59,10 @@ private:
     cutefish::ui::RowComboBox* m_lockAfter;
     SettingRow* m_lockWithScreenRow;
     cutefish::ui::Switch* m_lockWithScreen;
+    SettingRow* m_quickUnlockRow;
+    cutefish::ui::Switch* m_quickUnlock;
+    SettingRow* m_quickUnlockAfterRow;
+    cutefish::ui::RowComboBox* m_quickUnlockAfter;
     SectionLabel* m_clipboardLabel;
     SettingRow* m_clearClipboardRow;
     cutefish::ui::RowComboBox* m_clearClipboard;

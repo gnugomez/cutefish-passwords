@@ -48,6 +48,8 @@ Session::Session(SessionEnvironment environment)
     m_idleTimer->onTimeout = [this] { lock(); };
     m_deviceTimer = m_environment.timers();
     m_deviceTimer->onTimeout = [this] { devicesChanged(); };
+    if (m_environment.authorizer)
+        m_environment.authorizer->availabilityChanged = [this] { quickUnlockChanged.emit(); };
     if (m_environment.hardwareKeys && m_environment.hardwareKeys->isSupported() && m_environment.deviceWatches) {
         m_deviceWatch = m_environment.deviceWatches(m_environment.hardwareKeys->deviceDirectories(), [this] {
             m_deviceTimer->start(m_environment.deviceSettleDelay);
@@ -85,6 +87,12 @@ Session::~Session()
     m_copyJob.cancel();
     m_listJob.cancel();
     dropDatabase();
+    if (m_environment.keptKeys)
+        m_environment.keptKeys->forget();
+    if (m_environment.authorizer) {
+        m_environment.authorizer->cancel();
+        m_environment.authorizer->availabilityChanged = nullptr;
+    }
 }
 
 std::string Session::fileName() const
@@ -120,8 +128,10 @@ bool Session::setDatabasePath(const std::string& path)
 {
     if (m_state == State::Unlocked || m_state == State::Unlocking)
         lock();
-    if (path != m_path)
+    if (path != m_path) {
         m_toldReplacementRefused = false;
+        forgetQuickUnlock();
+    }
     m_path = path;
     const bool exists = fileExists(path);
     setState(exists ? State::Locked : State::NoDatabase);
@@ -133,6 +143,7 @@ bool Session::createDatabase(const std::string& path, std::string name, Credenti
     if (m_state == State::Unlocking || m_state == State::Unlocked || isBusy() || path.empty() || fileExists(path))
         return false;
     const State before = m_state;
+    forgetQuickUnlock();
     m_path = path;
     model::Database database = vault::createDatabase(std::move(name), m_environment.clock());
     const kdbx::KdfParameters parameters = m_environment.newKdfParameters();
@@ -198,8 +209,15 @@ void Session::unlockDone(work::UnlockResult result)
     m_jobKind = Job::None;
     setWaitingForTouch(false);
     if (!result.opened) {
+        const UnlockError error = result.error.value_or(UnlockError::UnreadableFile);
+        const bool outdated = std::exchange(m_quickUnlocking, false) && error == UnlockError::WrongKey;
+        if (outdated)
+            forgetQuickUnlock();
         setState(State::Locked);
-        unlockFailed.emit(result.error.value_or(UnlockError::UnreadableFile));
+        if (outdated)
+            keptKeyOutdated.emit();
+        else
+            unlockFailed.emit(error);
         runPending();
         return;
     }
@@ -224,6 +242,7 @@ void Session::becomeUnlocked(work::Opened& opened)
     setKeyWait(KeyWait::None);
     watchFile();
     restartIdleTimer();
+    quickUnlockUnlocked();
     setState(State::Unlocked);
     runPending();
 }
@@ -244,6 +263,7 @@ void Session::dropDatabase()
 void Session::lock()
 {
     m_deferredUnlock.reset();
+    m_quickUnlocking = false;
     // Whatever waits on the hardware key stops; a save keeps its edits for
     // the last save below.
     if (m_cancel)
@@ -291,6 +311,7 @@ void Session::lock()
             runSave(std::move(request), true);
         }
     }
+    keepForQuickUnlock();
     dropDatabase();
     setKeyWait(KeyWait::None);
     setState(State::Locked);
@@ -305,6 +326,7 @@ void Session::lock()
 
 void Session::lockForKeyChange()
 {
+    forgetQuickUnlock();
     if (keyChangeUnsaved() && m_previousKey)
         revertKeyChange();
     const bool unsaved = m_editGeneration > m_savedGeneration || m_previousKey;
@@ -323,6 +345,7 @@ void Session::lockForKeyChange()
 void Session::shutdown(std::function<void()> done)
 {
     lock();
+    forgetQuickUnlock();
     if (!isBusy()) {
         if (done)
             done();

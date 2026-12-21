@@ -171,3 +171,32 @@ TEST(PreferencesTest, SyncIsKeptPerDatabase)
     EXPECT_FALSE(Preferences(file).lastSync(first));
     EXPECT_EQ(contents(file).find("SyncDownload/2f686f6d652f6d652f50617373776f7264732e6b646278"), std::string::npos);
 }
+
+TEST(PreferencesTest, UnlockingWithTheSystemPasswordIsOffForADay)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("passwords.conf");
+    {
+        Preferences preferences(file);
+        EXPECT_FALSE(preferences.quickUnlock());
+        EXPECT_EQ(preferences.quickUnlockMinutes(), 24 * 60);
+        preferences.setQuickUnlock(true);
+        preferences.setQuickUnlockMinutes(0);
+    }
+    {
+        Preferences preferences(file);
+        EXPECT_TRUE(preferences.quickUnlock());
+        EXPECT_EQ(preferences.quickUnlockMinutes(), 0);
+        for (const int minutes : Preferences::quickUnlockChoices()) {
+            preferences.setQuickUnlockMinutes(minutes);
+            EXPECT_EQ(preferences.quickUnlockMinutes(), minutes);
+        }
+        // Only the choices offered.
+        preferences.setQuickUnlockMinutes(90);
+        EXPECT_EQ(preferences.quickUnlockMinutes(), 24 * 60);
+    }
+    writeRaw(file, "[Security]\nquickUnlock=true\nquickUnlockMinutes=-5\n");
+    Preferences preferences(file);
+    EXPECT_TRUE(preferences.quickUnlock());
+    EXPECT_EQ(preferences.quickUnlockMinutes(), 24 * 60);
+}

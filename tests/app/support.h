@@ -262,6 +262,10 @@ protected:
     std::string backupDirectory;
     // What makeSession() gives the session; null: none.
     std::shared_ptr<hardware::HardwareKeys> hardwareKeys;
+    // The same for unlocking with the system's authentication.
+    std::shared_ptr<KeptKeyStore> keptKeys;
+    std::shared_ptr<SystemAuthorizer> authorizer;
+    ElapsedClock elapsed;
     FakeDirectoryWatches deviceWatches;
     FakeDirectoryWatches folderWatches;
     std::unique_ptr<Session> session;

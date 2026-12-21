@@ -32,6 +32,12 @@ const std::vector<int>& syncTimeoutChoices()
     return choices;
 }
 
+const std::vector<int>& quickUnlockChoices()
+{
+    static const std::vector<int> choices = {60, 4 * 60, 24 * 60, 7 * 24 * 60, 0};
+    return choices;
+}
+
 static constexpr const char* kPageIds[] = {"general",       "files",
                                            "browsers",      "keyring",
                                            "database",      "database-security",

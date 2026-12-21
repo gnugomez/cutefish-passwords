@@ -31,12 +31,17 @@ class UnlockForm;
 // password, an optional key file and hardware key, and Unlock. Return in
 // the field unlocks. While the hardware key waits for a touch the line
 // under the field says so, with Cancel.
+//
+// While a key is kept for the system's authentication, it offers that
+// first: Unlock, which asks the system, and Use Password Instead, which
+// shows the form.
 // Names: "unlock:name" (the heading), "unlock:path" (the sentence),
 // "unlock:password", "unlock:keyFile" (choose), "unlock:keyFileName",
 // "unlock:clearKeyFile", "unlock:hardwareKey" (choose),
 // "unlock:hardwareKeyName", "unlock:clearHardwareKey", "unlock:error",
 // "unlock:hint", "unlock:busy", "unlock:cancelTouch", "unlock:submit",
-// "unlock:other".
+// "unlock:other", "unlock:quick" (Unlock with the system's authentication),
+// "unlock:usePassword".
 class UnlockView : public cutefish::ui::View
 {
 public:
@@ -53,6 +58,16 @@ public:
     const std::optional<hardware::KeySlot>& hardwareKey() const { return m_hardwareKey; }
     // Without, no way to choose a hardware key is offered.
     void setHardwareKeysAvailable(bool available);
+    // Offers unlocking with the system's authentication in place of the
+    // form, or no longer does.
+    void setQuickUnlock(bool offered);
+    bool isQuickUnlockShown() const { return m_quickShown; }
+    // The form in place of the system's authentication, as Use Password
+    // Instead shows it.
+    void showPasswordForm();
+    // While the system asks for the user's password: Unlock waits, and Use
+    // Password Instead still withdraws the question.
+    void setAuthorizing(bool authorizing);
 
     // While the key is derived: the controls disabled and the indicator
     // turning; the indicator stops when it ends.
@@ -69,6 +84,7 @@ public:
     bool isWaitingForTouch() const { return m_waitingForTouch; }
     // Back to a fresh form: no password, no message, not busy.
     void reset();
+    // The password field, or Unlock while that is offered in its place.
     void focusPassword();
 
     void retranslate();
@@ -83,19 +99,29 @@ public:
     cutefish::base::Signal<> chooseHardwareKeyRequested;
     cutefish::base::Signal<> cancelTouchRequested;
     cutefish::base::Signal<> openOtherRequested;
+    // Unlock, with the system's authentication.
+    cutefish::base::Signal<> quickUnlockRequested;
+    // Use Password Instead; the form is shown already.
+    cutefish::base::Signal<> passwordInsteadRequested;
 
 protected:
     void layout() override;
+    // Return on Unlock, where a form's default button would take it.
+    bool keyPress(const cutefish::ui::KeyEvent& event) override;
     void paint(cutefish::ui::Painter& painter) override;
 
 private:
     void updateState();
+    void layoutStatus(double y, double width, double wideLeft, double wide);
+    void layoutKeys(double y, double width, double inner, double keyHeight, bool hardwareLine);
 
     std::string m_keyFile;
     std::optional<hardware::KeySlot> m_hardwareKey;
     std::string m_hardwareKeyLabel;
     bool m_hardwareKeysAvailable = false;
     bool m_waitingForTouch = false;
+    bool m_quickShown = false;
+    bool m_authorizing = false;
     std::string m_databaseName;
     std::string m_databasePath;
     cutefish::ui::Icon* m_glyph;
@@ -111,6 +137,8 @@ private:
     GlyphButton* m_clearHardwareKey;
     LinkLabel* m_cancelTouch;
     LinkLabel* m_other;
+    cutefish::ui::DialogButton* m_quickUnlock;
+    LinkLabel* m_usePassword;
 };
 
 } // namespace passwords::ui

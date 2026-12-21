@@ -110,6 +110,8 @@ ui::PreferencesData preferencesData(const app::Preferences& preferences)
     data.lockAfterSeconds = preferences.autoLockMinutes() * 60;
     data.lockWithScreen = preferences.lockOnScreenLock();
     data.clearClipboardSeconds = preferences.clipboardClearSeconds();
+    data.quickUnlock = preferences.quickUnlock();
+    data.quickUnlockMinutes = preferences.quickUnlockMinutes();
     data.writeInPlace = preferences.writeInPlace();
     data.backupsEnabled = preferences.backupsEnabled();
     data.backupsToKeep = preferences.backupsToKeep();
@@ -126,6 +128,10 @@ void applyPreferencesData(const ui::PreferencesData& data, app::Preferences& pre
     const int seconds = std::max(0, data.clearClipboardSeconds);
     if (seconds != preferences.clipboardClearSeconds())
         preferences.setClipboardClearSeconds(seconds);
+    if (data.quickUnlockProblem == ui::QuickUnlockProblem::None && data.quickUnlock != preferences.quickUnlock())
+        preferences.setQuickUnlock(data.quickUnlock);
+    if (data.quickUnlockMinutes != preferences.quickUnlockMinutes())
+        preferences.setQuickUnlockMinutes(data.quickUnlockMinutes);
     if (data.writeInPlace != preferences.writeInPlace())
         preferences.setWriteInPlace(data.writeInPlace);
     if (data.backupsEnabled != preferences.backupsEnabled())
@@ -185,6 +191,10 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
     // Only while shown: on the way out the browser integration may be gone.
     m_subscriptions.push_back(session.stateChanged.connect([this](app::State) {
         if (m_settings->isOpen() || m_databaseSettings->isOpen())
+            refresh();
+    }));
+    m_subscriptions.push_back(session.quickUnlockChanged.connect([this] {
+        if (m_settings->isOpen())
             refresh();
     }));
     m_subscriptions.push_back(session.databaseChanged.connect([this](const app::DatabaseChange&) {
@@ -287,6 +297,10 @@ ui::PreferencesData SettingsController::currentData() const
     data.canRevealBackups = !data.backupDirectory.empty() && m_services.urls.canRevealFolders();
     const app::Session& session = m_services.session;
     data.hardwareKeysAvailable = session.hardwareKeysSupported();
+    if (!session.keptKeysAvailable())
+        data.quickUnlockProblem = ui::QuickUnlockProblem::NoKeyring;
+    else if (!session.systemAuthorizationAvailable())
+        data.quickUnlockProblem = ui::QuickUnlockProblem::NoAuthorization;
     data.databaseUnlocked = (session.state() == app::State::Unlocked);
     const bool open = data.databaseUnlocked && session.databasePath() == data.databasePath;
     data.database = databaseInfo(data.databasePath, open ? &session.database() : nullptr,

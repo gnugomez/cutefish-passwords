@@ -190,7 +190,10 @@ UnlockResult unlock(const std::string& path, const Credentials& credentials, con
         return result;
     }
     auto composite = std::make_shared<kdbx::CompositeKey>();
-    if (const std::optional<UnlockError> error = compose(credentials, *composite, result.detail)) {
+    if (credentials.keptKey) {
+        *composite = *credentials.keptKey;
+        composite->clearChallengeResponse();
+    } else if (const std::optional<UnlockError> error = compose(credentials, *composite, result.detail)) {
         result.error = error;
         return result;
     }

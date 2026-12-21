@@ -86,6 +86,13 @@ public:
     // SHA-256 over the hashes of the parts given: password, key file, then
     // the SHA-256 of the response, the order other programs use.
     std::array<uint8_t, 32> hash() const;
+    // The password's and the key file's hashes as bytes, to keep them aside
+    // while a database is locked; never the response, which is good for one
+    // seed only. The caller wipes them.
+    std::string parts() const;
+    // Takes back what parts() gave, the response left as it is; false, with
+    // nothing changed, for anything else.
+    bool setParts(std::string_view parts);
     // Overwrites the hashes held.
     void clear();
     ~CompositeKey();

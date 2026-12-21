@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "app/authorization.h"
 #include "app/clipboard_guard.h"
 #include "app/commands.h"
+#include "app/kept_key.h"
 #include "app/preferences.h"
 #include "app/service.h"
 #include "app/session.h"
@@ -106,6 +108,8 @@ int main(int argc, char** argv)
     environment.systemEvents = &systemEvents;
     environment.backupDirectory = backups;
     environment.hardwareKeys = hardware::systemKeys();
+    environment.keptKeys = app::kernelKeyringStore();
+    environment.authorizer = app::busAuthorizer(base::dbus::Connection::system(&application.loop()));
     app::Session session(std::move(environment));
     app::ToolkitClipboard clipboard;
     app::ClipboardGuard guard(clipboard, app::loopTimers());

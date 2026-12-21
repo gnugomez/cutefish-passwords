@@ -360,6 +360,34 @@ TEST(Layout, WelcomeAndUnlockAreCentred)
     }
 }
 
+// With the system's password offered: Unlock where the field was, the
+// way back to the password under it.
+TEST(Layout, QuickUnlockIsCentred)
+{
+    for (const double scale : kScales) {
+        Fixture fixture(scale);
+        fixture.window.unlockView().setDatabase("Household", "/srv/vaults/household.kdbx");
+        fixture.window.unlockView().setQuickUnlock(true);
+        fixture.window.showContent(PasswordsWindow::Content::Unlock);
+        fixture.driver.layout();
+        const double middle = metrics::windowWidth / 2;
+        EXPECT_FALSE(fixture.driver.shows("unlock:password"));
+        EXPECT_FALSE(fixture.driver.shows("unlock:submit"));
+        EXPECT_FALSE(fixture.driver.shows("unlock:keyFile"));
+        const RectF quick = fixture.frame("unlock:quick");
+        const RectF instead = fixture.frame("unlock:usePassword");
+        const RectF path = fixture.frame("unlock:path");
+        EXPECT_NEAR(quick.x + quick.width / 2, middle, 1 / scale);
+        EXPECT_EQ(quick.width, metrics::fieldWidth);
+        EXPECT_GT(quick.y, path.bottom());
+        EXPECT_NEAR(instead.x + instead.width / 2, middle, 1 / scale);
+        EXPECT_GT(instead.y, quick.bottom());
+        EXPECT_LE(instead.bottom(), fixture.frame("unlock:other").y + 1e-6);
+        fixture.expectSnapped("unlock:quick");
+        fixture.expectSnapped("unlock:usePassword");
+    }
+}
+
 TEST(Layout, MinimumSize)
 {
     Fixture fixture(1);
@@ -614,10 +642,19 @@ TEST(Layout, SettingsWindow)
             const RectF screen = other.frame("preferences:lockWithScreen");
             EXPECT_NEAR(screen.right(), end, 1 / scale);
             EXPECT_LE(other.frame("preferences:lockWithScreenRowDetail").right(), screen.x + 1e-6);
+            const RectF quick = other.frame("preferences:quickUnlock");
+            EXPECT_NEAR(quick.right(), end, 1 / scale);
+            EXPECT_LE(other.frame("preferences:quickUnlockRowDetail").right(), quick.x + 1e-6);
+            EXPECT_GT(other.frame("preferences:quickUnlockRow").y, other.frame("preferences:lockWithScreenRow").y);
+            const RectF after = other.frame("preferences:quickUnlockAfter");
+            EXPECT_EQ(after.right(), other.frame("preferences:lockAfter").right());
+            EXPECT_GE(after.y, other.frame("preferences:quickUnlockRow").bottom() - 1e-6);
+            // The long name keeps clear of its choice.
+            EXPECT_LE(other.frame("preferences:quickUnlockAfterRow").x, after.x);
             for (const char* name : {"preferences:database", "preferences:revealDatabase",
                                      "preferences:databaseSettings", "preferences:change", "preferences:newDatabase",
-                                     "preferences:lockAfter", "preferences:lockWithScreen",
-                                     "preferences:clearClipboard"})
+                                     "preferences:lockAfter", "preferences:lockWithScreen", "preferences:quickUnlock",
+                                     "preferences:quickUnlockAfter", "preferences:clearClipboard"})
                 other.expectSnapped(name);
 
             settings.setSection(SettingsSection::Files);

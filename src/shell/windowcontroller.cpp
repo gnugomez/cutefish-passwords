@@ -19,6 +19,7 @@
 #include "ui/toast.h"
 
 #include <filesystem>
+#include <utility>
 
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
@@ -37,6 +38,11 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
     m_subscriptions.push_back(session.stateChanged.connect([this](app::State state) { stateChanged(state); }));
     m_subscriptions.push_back(session.unlockFailed.connect([this](app::UnlockError error) {
         m_unlockKeyFile.reset();
+        // Unlocking with the kept key, from here or for a browser or app.
+        if (std::exchange(m_quickAttempt, false) || m_window.unlockView().isQuickUnlockShown()) {
+            quickUnlockFailed(error);
+            return;
+        }
         ui::UnlockView& view = m_window.unlockView();
         view.setBusy(false);
         const bool supported = m_services.session.hardwareKeysSupported();
@@ -64,6 +70,19 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
     }));
     m_subscriptions.push_back(
         session.saveStateChanged.connect([this](app::SaveState state) { saveStateChanged(state); }));
+    m_subscriptions.push_back(session.quickUnlockChanged.connect([this] {
+        ui::UnlockView& view = m_window.unlockView();
+        if (view.isQuickUnlockShown() && !m_services.session.canQuickUnlock() && !m_quickAttempt)
+            view.setQuickUnlock(false);
+    }));
+    m_subscriptions.push_back(session.quickUnlockFinished.connect(
+        [this](app::QuickUnlockResult result) { quickUnlockFinished(result); }));
+    m_subscriptions.push_back(session.keptKeyOutdated.connect([this] {
+        m_quickAttempt = false;
+        ui::UnlockView& view = m_window.unlockView();
+        view.showPasswordForm();
+        view.showError(tr("The database’s password or key file was changed. Enter the new one to unlock."));
+    }));
     m_subscriptions.push_back(session.keyChangedElsewhere.connect([this] {
         m_window.unlockView().showError(
             tr("The database’s password or key file was changed on another device. Unlock it with the new one."));
@@ -90,6 +109,9 @@ WindowController::WindowController(ui::PasswordsWindow& window, Services& servic
     m_subscriptions.push_back(
         unlock.cancelTouchRequested.connect([this] { m_services.session.cancelHardwareKey(); }));
     m_subscriptions.push_back(unlock.openOtherRequested.connect([this] { openDatabase(); }));
+    m_subscriptions.push_back(unlock.quickUnlockRequested.connect([this] { startQuickUnlock(); }));
+    m_subscriptions.push_back(
+        unlock.passwordInsteadRequested.connect([this] { m_services.session.cancelQuickUnlock(); }));
     m_subscriptions.push_back(m_window.lockRequested.connect([this] { m_services.session.lock(); }));
     // Another locked database leaves the state as it was.
     m_subscriptions.push_back(m_services.preferences.changed.connect([this] {
@@ -132,6 +154,7 @@ void WindowController::stateChanged(app::State state)
                                                   m_services.session.hardwareKey());
         }
         m_awaitingKey = false;
+        m_quickAttempt = false;
         m_window.unlockView().reset();
         m_window.showContent(Content::Browser);
         break;
@@ -149,8 +172,70 @@ void WindowController::showUnlock()
     view.setHardwareKeysAvailable(m_services.session.hardwareKeysSupported());
     const std::optional<hardware::KeySlot> key = m_services.preferences.hardwareKey(path);
     view.setHardwareKey(key, key ? hardwareKeyName(*key) : std::string());
+    view.setQuickUnlock(m_services.session.canQuickUnlock());
     m_awaitingKey = false;
     m_window.showContent(Content::Unlock);
+}
+
+void WindowController::windowOpened()
+{
+    if (m_services.session.canQuickUnlock() && !m_services.session.isAuthorizing()
+        && m_window.unlockView().isQuickUnlockShown())
+        startQuickUnlock();
+}
+
+void WindowController::startQuickUnlock()
+{
+    ui::UnlockView& view = m_window.unlockView();
+    if (!m_services.session.quickUnlock()) {
+        // Expired meanwhile, or the system cannot be asked.
+        if (!m_services.session.isAuthorizing())
+            view.showPasswordForm();
+        return;
+    }
+    m_quickAttempt = true;
+    view.setAuthorizing(true);
+}
+
+void WindowController::quickUnlockFinished(app::QuickUnlockResult result)
+{
+    ui::UnlockView& view = m_window.unlockView();
+    view.setAuthorizing(false);
+    if (result == app::QuickUnlockResult::Unlocking) {
+        view.setBusy(true);
+        return;
+    }
+    m_quickAttempt = false;
+    view.setBusy(false);
+    switch (result) {
+    case app::QuickUnlockResult::Unlocking:
+    case app::QuickUnlockResult::Cancelled:
+        break;
+    case app::QuickUnlockResult::Denied:
+        view.showPasswordForm();
+        view.showError(tr("Your system password wasn’t accepted. Enter the database’s password instead."));
+        break;
+    case app::QuickUnlockResult::Unavailable:
+        view.showPasswordForm();
+        view.showNotice(tr("Your system password can’t be asked for now. Enter the database’s password instead."));
+        break;
+    }
+}
+
+void WindowController::quickUnlockFailed(app::UnlockError error)
+{
+    ui::UnlockView& view = m_window.unlockView();
+    view.setBusy(false);
+    const bool hardwareKey = m_services.preferences.hardwareKey(m_services.session.databasePath()).has_value();
+    const std::string text = unlockErrorText(error, hardwareKey);
+    const std::string hint = unlockErrorHint(error, hardwareKey, m_services.session.hardwareKeysSupported());
+    // The kept key was not at fault: Unlock asks again once the key is there.
+    if (app::isHardwareKeyError(error) && error != app::UnlockError::HardwareKeyOther) {
+        view.showNotice(text, hint);
+        return;
+    }
+    view.showPasswordForm();
+    view.showError(text, hint);
 }
 
 void WindowController::unlock(std::string password, const std::string& keyFile)

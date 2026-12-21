@@ -255,3 +255,56 @@ TEST(HardwareKeyDialogScenario, OffersTheKeysPluggedInAndSaysWhenThereAreNone)
     EXPECT_EQ(accepted, (std::vector<passwords::hardware::KeySlot>{{1, 1}}));
     EXPECT_FALSE(dialog.isOpen());
 }
+
+TEST(UnlockScenario, TheSystemsPasswordInTheFormsPlace)
+{
+    UnlockScenario scenario;
+    int quick = 0;
+    int instead = 0;
+    auto asked = scenario.unlock().quickUnlockRequested.connect([&] { ++quick; });
+    auto declined = scenario.unlock().passwordInsteadRequested.connect([&] { ++instead; });
+    scenario.unlock().setHardwareKeysAvailable(true);
+    scenario.unlock().setQuickUnlock(true);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.unlock().isQuickUnlockShown());
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Unlock “Household” with your system password.");
+    EXPECT_FALSE(scenario.driver.shows("unlock:password"));
+    EXPECT_FALSE(scenario.driver.shows("unlock:hardwareKey"));
+    EXPECT_EQ(scenario.driver.text("unlock:quick"), "Unlock");
+    EXPECT_EQ(scenario.driver.text("unlock:usePassword"), "Use Password Instead");
+
+    ASSERT_TRUE(scenario.driver.click("unlock:quick"));
+    EXPECT_EQ(quick, 1);
+    // While the system asks: Unlock waits, the way back stays.
+    scenario.unlock().setAuthorizing(true);
+    scenario.driver.layout();
+    EXPECT_EQ(scenario.driver.text("unlock:quick"), "Unlocking…");
+    EXPECT_FALSE(scenario.driver.find("unlock:quick")->isEnabled());
+    EXPECT_TRUE(scenario.driver.find("unlock:usePassword")->isEnabled());
+
+    ASSERT_TRUE(scenario.driver.click("unlock:usePassword"));
+    scenario.driver.layout();
+    EXPECT_EQ(instead, 1);
+    EXPECT_FALSE(scenario.unlock().isQuickUnlockShown());
+    EXPECT_TRUE(scenario.driver.shows("unlock:password"));
+    EXPECT_TRUE(scenario.driver.hasFocus("unlock:password"));
+    EXPECT_TRUE(scenario.driver.shows("unlock:hardwareKey"));
+    EXPECT_EQ(scenario.driver.text("unlock:path"), "Enter the password for “Household” to unlock.");
+    scenario.driver.typeText("pw");
+    scenario.driver.typeKey(key::Return);
+    ASSERT_EQ(scenario.requests.size(), 1u);
+    EXPECT_EQ(scenario.requests[0].first, "pw");
+}
+
+TEST(UnlockScenario, ReturnAsksTheSystem)
+{
+    UnlockScenario scenario;
+    int quick = 0;
+    auto asked = scenario.unlock().quickUnlockRequested.connect([&] { ++quick; });
+    scenario.unlock().setQuickUnlock(true);
+    scenario.driver.layout();
+    EXPECT_TRUE(scenario.driver.hasFocus("unlock:quick"));
+    scenario.driver.typeKey(key::Return);
+    EXPECT_EQ(quick, 1);
+    EXPECT_TRUE(scenario.requests.empty());
+}

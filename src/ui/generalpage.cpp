@@ -116,6 +116,14 @@ static std::vector<std::string> durationTexts(const std::vector<int>& choices)
     return texts;
 }
 
+// Exact: "until the application quits" is 0 but no shorter time.
+static size_t quickUnlockIndex(int minutes)
+{
+    const std::vector<int>& choices = quickUnlockChoices();
+    const auto found = std::ranges::find(choices, minutes);
+    return found != choices.end() ? size_t(found - choices.begin()) : 2;
+}
+
 GeneralPage::GeneralPage(SettingsContext& context)
     : SettingsPage(context, "page:general")
 {
@@ -138,11 +146,28 @@ GeneralPage::GeneralPage(SettingsContext& context)
     };
     m_lockWithScreenRow = lockCard->addChild<SettingRow>(std::string());
     m_lockWithScreenRow->setName("preferences:lockWithScreenRow");
-    m_lockWithScreenRow->setSeparatorVisible(false);
     m_lockWithScreen = m_lockWithScreenRow->setControl<Switch>();
     m_lockWithScreen->setName("preferences:lockWithScreen");
     m_lockWithScreen->onToggled = [this](bool on) {
         data().lockWithScreen = on;
+        m_context.commit();
+    };
+    m_quickUnlockRow = lockCard->addChild<SettingRow>(std::string());
+    m_quickUnlockRow->setName("preferences:quickUnlockRow");
+    m_quickUnlock = m_quickUnlockRow->setControl<Switch>();
+    m_quickUnlock->setName("preferences:quickUnlock");
+    m_quickUnlock->onToggled = [this](bool on) {
+        data().quickUnlock = on;
+        m_quickUnlockAfter->setEnabled(on);
+        m_context.commit();
+    };
+    m_quickUnlockAfterRow = lockCard->addChild<SettingRow>(std::string());
+    m_quickUnlockAfterRow->setName("preferences:quickUnlockAfterRow");
+    m_quickUnlockAfterRow->setSeparatorVisible(false);
+    m_quickUnlockAfter = m_quickUnlockAfterRow->setControl<RowComboBox>();
+    m_quickUnlockAfter->setName("preferences:quickUnlockAfter");
+    m_quickUnlockAfter->onActivated = [this](int index) {
+        data().quickUnlockMinutes = quickUnlockChoices()[size_t(index)];
         m_context.commit();
     };
 
@@ -208,6 +233,24 @@ void GeneralPage::update()
 
     m_lockAfter->setCurrentIndex(int(choiceIndex(lockAfterChoices(), data.lockAfterSeconds)));
     m_lockWithScreen->setChecked(data.lockWithScreen);
+    const bool quickUnlockAvailable = data.quickUnlockProblem == QuickUnlockProblem::None;
+    m_quickUnlock->setChecked(quickUnlockAvailable && data.quickUnlock);
+    m_quickUnlock->setEnabled(quickUnlockAvailable);
+    switch (data.quickUnlockProblem) {
+    case QuickUnlockProblem::None:
+        m_quickUnlockRow->setDetail(tr("A locked database then opens with the password you log in with, until the "
+                                       "time below passes."));
+        break;
+    case QuickUnlockProblem::NoKeyring:
+        m_quickUnlockRow->setDetail(tr("Not available: this system has no safe place to keep the key while the "
+                                       "database is locked."));
+        break;
+    case QuickUnlockProblem::NoAuthorization:
+        m_quickUnlockRow->setDetail(tr("Not available: the system’s authentication service isn’t running."));
+        break;
+    }
+    m_quickUnlockAfter->setCurrentIndex(int(quickUnlockIndex(data.quickUnlockMinutes)));
+    m_quickUnlockAfter->setEnabled(quickUnlockAvailable && data.quickUnlock);
     m_clearClipboard->setCurrentIndex(int(choiceIndex(clearClipboardChoices(), data.clearClipboardSeconds)));
     relayout();
 }
@@ -229,6 +272,12 @@ void GeneralPage::retranslate()
     m_lockAfter->setItems(durationTexts(lockAfterChoices()));
     m_lockWithScreenRow->label()->setText(tr("Lock When the Screen Locks"));
     m_lockWithScreenRow->setDetail(tr("Also when the computer goes to sleep."));
+    m_quickUnlockRow->label()->setText(tr("Unlock with System Password"));
+    m_quickUnlockAfterRow->label()->setText(tr("Ask for the Database Password Again After"));
+    std::vector<std::string> lifetimes;
+    for (const int minutes : quickUnlockChoices())
+        lifetimes.push_back(quickUnlockLifetimeText(minutes));
+    m_quickUnlockAfter->setItems(std::move(lifetimes));
     m_clipboardLabel->label()->setText(tr("Clipboard"));
     m_clearClipboardRow->label()->setText(tr("Clear Copied Passwords"));
     m_clearClipboardRow->setDetail(tr("A copied password or code leaves the clipboard after this time, if it is "

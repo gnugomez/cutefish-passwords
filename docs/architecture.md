@@ -302,6 +302,67 @@ exits. The bus starts the application for that name with `--background`,
 which opens no window; open, lock and quit called on it then do what
 they say, open showing the window.
 
+### Unlocking with the system password
+
+Off by default (`Security/quickUnlock`). With it on, `Session::lock` keeps
+the parts of the composite key, the SHA-256 of the password and of the
+key file (`kdbx::CompositeKey::parts`, 65 bytes: a flag byte and two
+hashes), never the password typed and never a hardware key's answer, and
+the hardware key's serial and slot. Nothing is kept while it is off, and
+the first unlock after a start is always a real one: the time counts from
+the last unlock with the password, key file or hardware key.
+
+`app::KeptKeyStore` holds the parts. The real store (`kernelKeyringStore`,
+`app/kernel_keyring.cpp`) seals them with ChaCha20-Poly1305 from Botan
+under a fresh random 32-byte key each time, and puts that key in the
+kernel's keyring of this process (`add_key` of a `user` key on
+`KEY_SPEC_PROCESS_KEYRING`, permissions narrowed to the possessor) through
+the raw system calls, no library. The sealed bytes stay in the process.
+The key is invalidated, and the sealed bytes wiped, on every way out: when
+the parts are read back to unlock, on expiry, when the switch goes off, a
+denial, a new password or key file, another database opened or created, a
+key changed by another program, quit, and the session's destruction. The
+process keyring goes with the process. Without a process keyring the
+feature is unavailable and nothing falls back to plain memory.
+
+Unlock then asks `app::SystemAuthorizer`. The real one
+(`app/bus_authorizer.cpp`) calls `CheckAuthorization` of
+`org.freedesktop.PolicyKit1.Authority` on the system bus for the action
+`org.cutefish.passwords.unlock` (installed with the application: the
+active user enters their own password, never retained; inactive and
+remote sessions are refused). The subject is this process (`unix-process` with a
+pidfd, the pid and its start time), interaction is allowed, and the call
+gives up after five minutes, cancelling with `CancelCheckAuthorization`.
+Authorized: the parts unlock through the usual job, the hardware key
+asked again for the current seed. Refused: the key is forgotten and the
+password form shows. Dismissed: nothing changes. No service, no agent
+(a challenge the agent cannot answer) or no answer in time: the password
+form for this attempt, the key kept. A file whose key changed elsewhere
+fails with `WrongKey`, which forgets the key and says so
+(`keptKeyOutdated`). The authorization service's presence is watched, so
+Settings follows it.
+
+The expiry (`Security/quickUnlockMinutes`: 1 hour, 4 hours, 1 day, the
+default, 1 week, or 0 for until quit) uses `CLOCK_BOOTTIME`
+(`app::bootClock`), which counts sleep, through a session timer that
+re-checks that clock when it fires; an expired key is also refused when
+read, so a timer late after sleep changes nothing.
+
+What it gives away: a locked database opens for anyone who knows the
+system password and sits at the session, and its key stays in the
+process. A program running as the same user that may trace this one
+(`ptrace`) can read the sealed bytes and the keyring key, as it could read
+an unlocked database; the process stays dumpable as before. The keyring
+only keeps the key out of core dumps, swap and stray memory reads, and
+ties it to this process's lifetime. The hardware key is asked again
+because its answer is what the file's key needs: keeping it would make
+the key the only factor.
+
+Locking costs, with the feature on, one serialization of 65 bytes, a
+random key and nonce, one AEAD seal and a few system calls (microseconds);
+the unlock costs the authorization's round trip and the same key
+derivation as any unlock. Off, nothing is added.
+
 ### Lifetime
 
 There is no menu bar item. One rule: the application keeps running while
@@ -318,7 +379,12 @@ the bus call that started it is answered.
 
 One window, three columns: categories and groups, the entries of the
 selection filtered by the search field, and the selected entry. A locked
-database shows the unlock view in place of the columns.
+database shows the unlock view in place of the columns. With a kept key
+(see [Unlocking with the system password](#unlocking-with-the-system-password))
+the view offers Unlock in place of the password field, and Use Password
+Instead brings the form back and withdraws a question being asked. The
+system is asked by itself once each time the window opens on a locked
+database, and otherwise only on Unlock: never again after a dismissal.
 
 Views are passive: they are given data, draw it, and raise signals. The
 window connects them to the session. This keeps each view testable without
@@ -341,7 +407,10 @@ title.
 - **Settings**, the application's, works locked or unlocked. General
   shows the database file (name, path, size, last save; opening another or
   making a new one), locking and the clipboard, and a row that opens the
-  database's settings, disabled with the reason while it is locked. Files
+  database's settings, disabled with the reason while it is locked.
+  Locking holds Unlock with System Password and how long its key is kept,
+  disabled with the reason when the keyring or the authorization service
+  is missing. Files
   (how saves are written, backups, what synced folders do), Browsers (the
   switch, its status and one row per browser found) and Keyring follow,
   the last two only where available.
@@ -551,6 +620,11 @@ waits, and the app waits for the unlock (a browser's request is declined
 instead, as the browser cannot wait). Quitting answers every waiting app
 and releases the name before the last save.
 
+With a kept key `shell::UnlockPrompt` asks the system in the prompt's
+place, for the browsers and the apps alike. A dismissal is a dismissed
+prompt (the browsers' and the keyring's quiet time after it apply); a
+refusal, or a system that cannot ask, opens the usual prompt.
+
 ### Which app may use an item
 
 With "Ask Before an App Uses Another App's Secret" on (the default), each
@@ -637,7 +711,8 @@ start a keyring at login. These are only shown, never run.
   carries no address.
 - Passkeys while locked: the extension does not ask to unlock for them, and
   the page falls back to its other sign-in.
-- Unlocking with a fingerprint.
+- Unlocking with a fingerprint: the system's authorization already asks
+  for one where the agent offers it.
 - Hardware keys over a smart card reader daemon or NFC.
 
 ## Tests

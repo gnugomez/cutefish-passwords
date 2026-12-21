@@ -201,6 +201,38 @@ std::array<uint8_t, 32> CompositeKey::hash() const
     return digest;
 }
 
+// A byte of flags (1: password, 2: key file), then both hashes, zeros for a
+// part not given.
+static constexpr size_t PartsLength = 1 + 2 * 32;
+
+std::string CompositeKey::parts() const
+{
+    std::string bytes(PartsLength, '\0');
+    bytes[0] = char((m_password ? 1 : 0) | (m_keyFile ? 2 : 0));
+    if (m_password)
+        std::memcpy(bytes.data() + 1, m_password->data(), 32);
+    if (m_keyFile)
+        std::memcpy(bytes.data() + 1 + 32, m_keyFile->data(), 32);
+    return bytes;
+}
+
+bool CompositeKey::setParts(std::string_view parts)
+{
+    if (parts.size() != PartsLength || (uint8_t(parts[0]) & ~3u) != 0)
+        return false;
+    clearPassword();
+    clearKeyFile();
+    if (parts[0] & 1) {
+        m_password.emplace();
+        std::memcpy(m_password->data(), parts.data() + 1, 32);
+    }
+    if (parts[0] & 2) {
+        m_keyFile.emplace();
+        std::memcpy(m_keyFile->data(), parts.data() + 1 + 32, 32);
+    }
+    return true;
+}
+
 void CompositeKey::clear()
 {
     clearPassword();

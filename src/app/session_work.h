@@ -38,6 +38,9 @@ struct Credentials
     // nullopt for none. A serial number of 0, or of a key not plugged in,
     // lets any plugged-in key with that slot set up try.
     std::optional<hardware::KeySlot> hardwareKey;
+    // In place of the password and key file: their part of the composite
+    // key, kept from an earlier unlock. The hardware key is still asked.
+    std::shared_ptr<const kdbx::CompositeKey> keptKey;
 };
 
 // A change of what opens the database, the hardware key aside: what it

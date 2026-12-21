@@ -59,6 +59,16 @@ Clock systemClock()
     return [] { return model::Time(std::time(nullptr)); };
 }
 
+ElapsedClock bootClock()
+{
+    return [] {
+        timespec now{};
+        ::clock_gettime(CLOCK_BOOTTIME, &now);
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::seconds(now.tv_sec)
+                                                                     + std::chrono::nanoseconds(now.tv_nsec));
+    };
+}
+
 TimerFactory loopTimers()
 {
     return []() -> std::unique_ptr<Timer> { return std::make_unique<LoopTimer>(); };
