@@ -32,7 +32,7 @@ struct Services;
 // the hardware key is missing at unlock the password stays and the unlock
 // is tried again when a key is plugged in; while it waits for a touch the
 // view says so and offers Cancel. While a key is kept for the system's
-// authentication the unlock view offers that first, as an Unlock… button
+// authentication the unlock view offers that first, as an Unlock button
 // that asks the system only when clicked or given Return: opening or
 // raising the window asks nothing by itself, since any program of the user
 // can open it. A denial, or a system that cannot ask, brings the password

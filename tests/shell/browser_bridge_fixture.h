@@ -215,14 +215,14 @@ protected:
     }
 
     // With a key kept: the card that names the asker comes first, with no
-    // question to the system until its Unlock… is clicked, which asks.
+    // question to the system until its Unlock is clicked, which asks.
     bool systemAsksAfterTheCard()
     {
         if (!waitForUnlock() || !shell->unlockPrompt().isQuickCard())
             return false;
         const int asked = authorizer->asked;
         EXPECT_FALSE(authorizer->isAsking());
-        EXPECT_EQ(prompt->text("prompt:confirm"), "Unlock…");
+        EXPECT_EQ(prompt->text("prompt:confirm"), "Unlock");
         EXPECT_FALSE(prompt->shows("prompt:password"));
         // Nothing to type into, so it is guarded: Return and a click do
         // nothing until the guard time is over.

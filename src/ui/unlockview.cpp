@@ -389,7 +389,7 @@ void UnlockView::updateState()
     m_form->setAllowsEmpty(hasKeyFile);
 
     // The system asks in a dialog of its own.
-    m_quickUnlock->setText(busy || m_authorizing ? tr("Unlocking…") : tr("Unlock…"));
+    m_quickUnlock->setText(busy || m_authorizing ? tr("Unlocking…") : tr("Unlock"));
     m_quickUnlock->setEnabled(!busy && !m_authorizing);
     m_usePassword->setEnabled(!busy);
     m_quickUnlock->setVisible(m_quickShown);

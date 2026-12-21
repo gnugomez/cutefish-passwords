@@ -800,7 +800,7 @@ int main(int argc, char** argv)
             shell.unlockPrompt().close();
         }
         // With a key kept for the system's password: the card names who
-        // asks and offers Unlock…, which alone would ask the system.
+        // asks and offers Unlock, which alone would ask the system.
         preferences.setQuickUnlock(true);
         if (session.unlock(app::Credentials(password, {}))) {
             TestDriver::waitFor([&session] { return session.state() == app::State::Unlocked; },

@@ -191,7 +191,7 @@ service for the action `org.cutefish.passwords.unlock`
 - Where the system's rules would authorize without asking anyone, the
   feature is unavailable: a kept key would then open the database at any
   program's call.
-- Nothing asks the system by itself. The window waits for Unlock…, and a
+- Nothing asks the system by itself. The window waits for Unlock, and a
   browser's or an app's request first shows a card naming who asks.
 
 What it gives away: a locked database opens for anyone at the session who

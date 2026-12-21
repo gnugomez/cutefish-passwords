@@ -185,8 +185,8 @@ the system's authentication service (polkit) with its agent running, and
 a system whose rules ask for your password: where they would unlock
 without asking, it is unavailable. The switch says why it is unavailable.
 Nothing asks for the system password by itself: the window waits for
-Unlock…, and a browser's or an app's request first shows a card naming
-who asks, with Unlock….
+Unlock, and a browser's or an app's request first shows a card naming
+who asks, with Unlock.
 
 ### Hardware keys
 

@@ -12,7 +12,7 @@ using namespace passwords::shell::test;
 namespace {
 
 // Unlocking with the system's password, for an app: the card names the app
-// and offers Unlock…, and only its click asks the system.
+// and offers Unlock, and only its click asks the system.
 class KeyringQuickUnlockTest : public KeyringTest
 {
 protected:
@@ -47,7 +47,7 @@ protected:
     bool answered() { return TestDriver::waitFor([this] { return reply.has_value(); }); }
 
     // The card first, naming the app, with nothing asked of the system
-    // until its Unlock… is clicked.
+    // until its Unlock is clicked.
     bool systemAsksAfterTheCard()
     {
         if (!waitForCard() || !shell->unlockPrompt().isQuickCard())
