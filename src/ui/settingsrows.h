@@ -76,6 +76,8 @@ struct SettingsContext
     cutefish::base::Signal<> saveCopyRequested;
     // What was typed for a sync command, once its editing ended.
     cutefish::base::Signal<SyncCommand, std::string> syncCommandEdited;
+    // The same while it is typed, so that what it allows shows at once.
+    cutefish::base::Signal<SyncCommand, std::string> syncCommandTyped;
     cutefish::base::Signal<bool> syncAutomaticToggled;
     // In seconds.
     cutefish::base::Signal<int> syncTimeoutChosen;

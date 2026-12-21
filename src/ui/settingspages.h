@@ -224,6 +224,7 @@ private:
     class FailureRow;
 
     void commandEdited(SyncCommand command);
+    void commandTyped(SyncCommand command);
 
     PageIntro* m_intro;
     SettingRow* m_automaticRow;

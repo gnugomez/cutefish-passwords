@@ -108,11 +108,13 @@ SyncPage::SyncPage(SettingsContext& context)
     m_download->field()->setName("preferences:downloadCommand");
     m_download->field()->setFontFamily(monospaceFamily());
     m_download->field()->onEditingFinished = [this] { commandEdited(SyncCommand::Download); };
+    m_download->field()->onTextEdited = [this] { commandTyped(SyncCommand::Download); };
     m_upload = m_commandsCard->addChild<TextFormRow>(std::string());
     m_upload->setSeparatorVisible(false);
     m_upload->field()->setName("preferences:uploadCommand");
     m_upload->field()->setFontFamily(monospaceFamily());
     m_upload->field()->onEditingFinished = [this] { commandEdited(SyncCommand::Upload); };
+    m_upload->field()->onTextEdited = [this] { commandTyped(SyncCommand::Upload); };
     m_problem = add<Footnote>();
     m_problem->setName("preferences:commandProblem");
     m_problem->setProblem(true);
@@ -155,6 +157,12 @@ void SyncPage::commandEdited(SyncCommand command)
     const std::string text = trimmed(row->field()->text());
     if (text != shown)
         m_context.syncCommandEdited.emit(command, text);
+}
+
+void SyncPage::commandTyped(SyncCommand command)
+{
+    TextFormRow* row = command == SyncCommand::Download ? m_download : m_upload;
+    m_context.syncCommandTyped.emit(command, trimmed(row->field()->text()));
 }
 
 void SyncPage::update()
