@@ -275,7 +275,7 @@ TEST_F(ImporterTest, CancelDismissesTheSourcesPrompt)
     importer.cancel();
     ASSERT_TRUE(runUntil(loop, [&report] { return report.has_value(); }));
     EXPECT_FALSE(importer.isRunning());
-    EXPECT_EQ(report->error, "Cancelled");
+    EXPECT_EQ(report->error, "Canceled");
     ASSERT_TRUE(runUntil(loop, [this] {
         return std::count(provider->calls.begin(), provider->calls.end(), "Dismiss") == 1;
     }));

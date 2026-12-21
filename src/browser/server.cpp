@@ -41,6 +41,7 @@ public:
     Connection(Server& server, int fd)
         : m_server(server)
         , m_socket(server.m_loop)
+        , m_quiet(std::make_shared<ConnectionQuiet>())
     {
         m_socket.adopt(fd);
         m_socket.onReadyRead = [this] { readable(); };
@@ -69,6 +70,14 @@ public:
     {
         for (auto& client : m_clients)
             client.second->databaseLocked();
+    }
+
+    // Unlocked or locked again: an unlock dismissed before is no reason to
+    // stay quiet.
+    void endUnlockQuiet()
+    {
+        if (m_quiet->unlock)
+            m_quiet->unlock->stop();
     }
 
     bool isClosed() const { return m_closed; }
@@ -148,10 +157,13 @@ private:
             if (m_clients.size() >= m_server.m_options.maxClientsPerConnection)
                 m_clients.erase(m_clients.begin());
             const std::weak_ptr<bool> alive = m_alive;
-            auto created = std::make_unique<ClientSession>(m_server.m_context, [this, alive](const Value& reply) {
-                if (const std::shared_ptr<bool> live = alive.lock(); live && *live)
-                    send(reply);
-            });
+            auto created = std::make_unique<ClientSession>(
+                m_server.m_context,
+                [this, alive](const Value& reply) {
+                    if (const std::shared_ptr<bool> live = alive.lock(); live && *live)
+                        send(reply);
+                },
+                m_quiet);
             session = created.get();
             m_clients.emplace_back(id, std::move(created));
         }
@@ -163,6 +175,7 @@ private:
     FrameReader m_reader;
     // Oldest first.
     std::vector<std::pair<std::string, std::unique_ptr<ClientSession>>> m_clients;
+    std::shared_ptr<ConnectionQuiet> m_quiet;
     bool m_closed = false;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
@@ -172,7 +185,7 @@ Server::Server(Store& store, Prompter& prompter, ServerOptions options, cutefish
     , m_prompter(prompter)
     , m_options(std::move(options))
     , m_loop(loop ? loop : cutefish::base::EventLoop::current())
-    , m_context{store, prompter, m_options.policy, {}, 0, false}
+    , m_context{store, prompter, m_options.policy, {}, 0, false, {}, {}}
 {
     if (!m_options.policy.timers)
         m_options.policy.timers = app::loopTimers();
@@ -255,14 +268,25 @@ void Server::remove(Connection* connection)
     std::erase_if(m_connections, [connection](const std::unique_ptr<Connection>& owned) { return owned.get() == connection; });
 }
 
-void Server::unlockDeclined()
+void Server::unlockDismissed()
+{
+    m_context.unlockDismissed();
+}
+
+void Server::unlockNotShown()
 {
     m_context.unlockRequested = false;
+    m_context.unlockAsker.reset();
 }
 
 void Server::lockStateChanged(bool unlocked)
 {
     m_context.unlockRequested = false;
+    m_context.unlockAsker.reset();
+    if (m_context.quiet.unlock)
+        m_context.quiet.unlock->stop();
+    for (const auto& connection : m_connections)
+        connection->endUnlockQuiet();
     const Value message =
             protocol::notification(unlocked ? actions::DatabaseUnlocked : actions::DatabaseLocked);
     // Sessions may answer waiting requests, and a write may close a

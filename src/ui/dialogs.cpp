@@ -21,6 +21,7 @@
 using namespace cutefish::ui;
 using cutefish::i18n::format;
 using cutefish::i18n::tr;
+using cutefish::i18n::trn;
 
 namespace passwords::ui {
 
@@ -226,6 +227,23 @@ std::unique_ptr<ConfirmDialog> removeHardwareKeyConfirmation(Window* parent)
                        tr("Remove Key"));
 }
 
+std::unique_ptr<ConfirmDialog> deleteOlderBackupsConfirmation(Window* parent, size_t count)
+{
+    auto dialog = destructive(
+        parent, trn("Delete the Older Backup?", "Delete the Older Backups?", count),
+        format(trn("The database is saved with its new protection, but its backup from before still opens the "
+                   "way it used to. Delete that backup? The database itself is not changed, and new backups are "
+                   "kept as before.",
+                   "The database is saved with its new protection, but its {n} backups from before still open the "
+                   "way they used to. Delete them? The database itself is not changed, and new backups are kept "
+                   "as before.",
+                   count),
+               {{"n", std::to_string(count)}}),
+        trn("Delete Backup", "Delete Backups", count));
+    dialog->setCancelText(tr("Keep"));
+    return dialog;
+}
+
 std::unique_ptr<ConfirmDialog> deletePasskeyConfirmation(Window* parent, const std::string& site)
 {
     return destructive(parent, tr("Delete Passkey?"),
@@ -263,7 +281,7 @@ std::unique_ptr<Menu> entryContextMenu(EntryMenuOptions options)
     addAction(*menu, tr("Open Website"), options.openWebsite, options.hasUrl);
     menu->addSeparator();
     if (!options.inRecentlyDeleted) {
-        addAction(*menu, options.isFavourite ? tr("Remove from Favourites") : tr("Add to Favourites"),
+        addAction(*menu, options.isFavourite ? tr("Remove from Favorites") : tr("Add to Favorites"),
                   options.toggleFavourite);
         if (options.recommendationsHidden)
             addAction(*menu, tr("Show Security Recommendations"), options.showRecommendations);

@@ -1,8 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-find_package(CutefishToolkit REQUIRED)
-
 # The controllers that connect the views to the session.
 add_library(passwords-shell STATIC
     activity.cpp

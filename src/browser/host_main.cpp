@@ -3,6 +3,7 @@
 
 #include "browser/host.h"
 #include "browser/socket_location.h"
+#include "hardening.h"
 
 #include "base/dbus.h"
 #include "base/event_loop.h"
@@ -36,6 +37,8 @@ static bool startApplication()
 // given with --socket belongs to another instance, which is never started.
 int main(int argc, char** argv)
 {
+    passwords::hardening::disableCoreDumps();
+    passwords::hardening::refuseTracing();
     std::signal(SIGPIPE, SIG_IGN);
 
     std::string socket;

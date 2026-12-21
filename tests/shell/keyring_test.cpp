@@ -485,7 +485,7 @@ TEST_F(KeyringTest, AnImportCanBeCancelled)
     EXPECT_TRUE(shownKeyring().importing);
     ASSERT_TRUE(settingsDriver->click("keyring:import"));
     ASSERT_TRUE(TestDriver::waitFor([this] { return !shell->keyring().isImporting(); }));
-    EXPECT_EQ(shownKeyring().report.error, "Cancelled");
+    EXPECT_EQ(shownKeyring().report.error, "Canceled");
     EXPECT_EQ(keyringGroup(), nullptr);
 }
 
@@ -506,6 +506,10 @@ TEST_F(KeyringTest, AClientWaitsForTheCardWhichNamesIt)
     ASSERT_NE(card, nullptr);
     EXPECT_EQ(prompt->text("prompt:title"), "Unlock for an App");
     EXPECT_EQ(prompt->text("prompt:client"), "Asked by “passwords-shell-keyring-tests”");
+    // Its full path too: a name alone is easy to borrow.
+    char self[4096] = {};
+    ASSERT_GT(::readlink("/proc/self/exe", self, sizeof self - 1), 0);
+    EXPECT_EQ(card->content().notes, (std::vector<std::string>{self}));
     EXPECT_FALSE(reply.has_value());
 
     // A wrong password stays in the card.
@@ -598,6 +602,7 @@ TEST_F(KeyringTest, ThePortalNamesTheAppAndAnswersAfterTheUnlock)
     leaveWindow();
 
     secrets::test::Client portal(loop());
+    ASSERT_TRUE(portal.own(protocol::PortalFrontendName));
     int ends[2];
     ASSERT_EQ(::pipe2(ends, O_CLOEXEC), 0);
     std::optional<dbus::Reply> reply;

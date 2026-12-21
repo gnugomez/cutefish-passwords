@@ -10,10 +10,15 @@
 #include "base/dbus.h"
 #include "base/signal.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace cutefish::base {
+class EventLoop;
+}
 
 namespace passwords::secrets {
 class Prompter;
@@ -131,10 +136,13 @@ private:
     void setStatus(KeyringStatus status);
     void writeActivationFile(bool on);
     void reloadBus();
+    // On the next turn of the loop.
+    void later(std::function<void()> task);
 
     Services& m_services;
     secrets::Prompter& m_prompter;
     KeyringOptions m_options;
+    cutefish::base::EventLoop* m_loop;
     std::unique_ptr<secrets::SessionStore> m_store;
     std::unique_ptr<secrets::Server> m_server;
     std::unique_ptr<secrets::Importer> m_importer;

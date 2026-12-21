@@ -5,9 +5,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
+#include <string_view>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -27,15 +35,52 @@ std::string activationFilePath(const std::string& dataHome, const std::string& b
     return dataHome + "/dbus-1/services/" + busName + ".service";
 }
 
-static bool readFile(const std::string& path, std::string& text)
+constexpr std::string_view kMarker = "# Written by Cutefish Passwords while it keeps other apps' secrets.";
+
+// The directory a path is in, opened without following a link at its last
+// element; -1 when that is not a directory.
+static int openParent(const std::string& path)
 {
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
-        return false;
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    text = buffer.str();
-    return true;
+    return ::open(fs::path(path).parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+
+class Descriptor
+{
+public:
+    explicit Descriptor(int fd) : m_fd(fd) {}
+    ~Descriptor()
+    {
+        if (m_fd >= 0)
+            ::close(m_fd);
+    }
+    Descriptor(const Descriptor&) = delete;
+    Descriptor& operator=(const Descriptor&) = delete;
+
+    int get() const { return m_fd; }
+
+private:
+    int m_fd;
+};
+
+// A regular file's text, read without following a link at its name.
+static std::optional<std::string> readRegular(int directory, const std::string& name)
+{
+    const Descriptor file(::openat(directory, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    struct stat status{};
+    if (file.get() < 0 || ::fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) || status.st_size > 65536)
+        return std::nullopt;
+    std::string text;
+    char buffer[4096];
+    while (true) {
+        const ssize_t count = ::read(file.get(), buffer, sizeof buffer);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0)
+            return std::nullopt;
+        if (count == 0)
+            return text;
+        text.append(buffer, size_t(count));
+    }
 }
 
 // The program an Exec line starts, unquoted.
@@ -60,18 +105,32 @@ static std::string execProgram(const std::string& text)
     return {};
 }
 
-ActivationFile activationFileState(const std::string& path, const std::string& executable)
+static ActivationFile stateIn(int directory, const std::string& name, const std::string& executable)
 {
-    std::error_code error;
-    if (path.empty() || !fs::exists(fs::symlink_status(path, error)))
-        return ActivationFile::Missing;
-    std::string text;
-    if (!readFile(path, text))
+    struct stat status{};
+    if (::fstatat(directory, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno == ENOENT ? ActivationFile::Missing : ActivationFile::Another;
+    // A link, even to a file of ours, is someone else's arrangement.
+    const std::optional<std::string> text = readRegular(directory, name);
+    if (!text)
         return ActivationFile::Another;
-    const std::string program = execProgram(text);
-    if (!program.empty() && (program == executable || baseName(program) == baseName(executable)))
+    const std::string firstLine = text->substr(0, text->find('\n'));
+    if (firstLine == kMarker || (!executable.empty() && execProgram(*text) == executable))
         return ActivationFile::Ours;
     return ActivationFile::Another;
+}
+
+ActivationFile activationFileState(const std::string& path, const std::string& executable)
+{
+    if (path.empty())
+        return ActivationFile::Missing;
+    const Descriptor directory(openParent(path));
+    if (directory.get() < 0) {
+        std::error_code error;
+        return fs::exists(fs::symlink_status(fs::path(path).parent_path(), error)) ? ActivationFile::Another
+                                                                                   : ActivationFile::Missing;
+    }
+    return stateIn(directory.get(), baseName(path), executable);
 }
 
 static bool needsQuotes(const std::string& argument)
@@ -96,10 +155,34 @@ std::string activationFileText(const std::string& busName, const std::string& ex
             exec += ' ';
         exec += needsQuotes(word) ? "'" + word + "'" : word;
     }
-    return "# Written by Cutefish Passwords while it keeps other apps' secrets.\n"
+    return std::string(kMarker) + "\n"
            "[D-BUS Service]\n"
            "Name=" + busName + "\n"
            "Exec=" + exec + "\n";
+}
+
+static bool writeAll(int fd, const std::string& bytes)
+{
+    size_t written = 0;
+    while (written < bytes.size()) {
+        const ssize_t count = ::write(fd, bytes.data() + written, bytes.size() - written);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            return false;
+        written += size_t(count);
+    }
+    return true;
+}
+
+static std::string temporaryName(const std::string& name)
+{
+    uint64_t random = 0;
+    if (::getrandom(&random, sizeof random, 0) != ssize_t(sizeof random))
+        random = uint64_t(::getpid()) << 32 ^ uint64_t(::time(nullptr));
+    char hex[17];
+    std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(random));
+    return ".~" + name + "." + hex + ".tmp";
 }
 
 FileResult installActivationFile(const std::string& path, const std::string& busName, const std::string& executable,
@@ -110,45 +193,63 @@ FileResult installActivationFile(const std::string& path, const std::string& bus
     const std::string text = activationFileText(busName, executable, arguments);
     if (text.empty())
         return FileResult::Failed;
-    switch (activationFileState(path, executable)) {
+    std::error_code error;
+    fs::create_directories(fs::path(path).parent_path(), error);
+    const Descriptor directory(openParent(path));
+    if (directory.get() < 0)
+        return FileResult::Failed;
+    const std::string name = baseName(path);
+    const ActivationFile state = stateIn(directory.get(), name, executable);
+    switch (state) {
     case ActivationFile::Another:
         return FileResult::OwnedByAnother;
-    case ActivationFile::Ours: {
-        std::string current;
-        if (readFile(path, current) && current == text)
+    case ActivationFile::Ours:
+        if (readRegular(directory.get(), name) == text)
             return FileResult::Unchanged;
         break;
-    }
     case ActivationFile::Missing:
         break;
     }
-    std::error_code error;
-    fs::create_directories(fs::path(path).parent_path(), error);
-    const std::string temporary =
-        (fs::path(path).parent_path() / (".~" + baseName(path) + "." + std::to_string(::getpid()) + ".tmp")).string();
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file)
-            return FileResult::Failed;
-        file << text;
-        file.close();
-        if (!file) {
-            fs::remove(temporary, error);
-            return FileResult::Failed;
+
+    // A name of its own, made here and never followed, then renamed into
+    // place in one step: the bus watches the directory for that.
+    const std::string temporary = temporaryName(name);
+    const int fd = ::openat(directory.get(), temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                            0644);
+    if (fd < 0)
+        return FileResult::Failed;
+    bool ok = ::fchmod(fd, 0644) == 0 && writeAll(fd, text) && ::fsync(fd) == 0;
+    if (::close(fd) != 0)
+        ok = false;
+    if (ok) {
+        // Where there was no file, one another program puts there meanwhile
+        // is not replaced.
+        const unsigned flags = state == ActivationFile::Missing ? RENAME_NOREPLACE : 0;
+        ok = ::renameat2(directory.get(), temporary.c_str(), directory.get(), name.c_str(), flags) == 0;
+        if (!ok && errno == EEXIST) {
+            ::unlinkat(directory.get(), temporary.c_str(), 0);
+            return stateIn(directory.get(), name, executable) == ActivationFile::Ours ? FileResult::Unchanged
+                                                                                     : FileResult::OwnedByAnother;
         }
     }
-    ::chmod(temporary.c_str(), 0644);
-    fs::rename(temporary, path, error);
-    if (error) {
-        fs::remove(temporary, error);
+    if (!ok) {
+        ::unlinkat(directory.get(), temporary.c_str(), 0);
         return FileResult::Failed;
     }
+    ::fsync(directory.get());
     return FileResult::Done;
 }
 
 FileResult removeActivationFile(const std::string& path, const std::string& executable)
 {
-    switch (activationFileState(path, executable)) {
+    if (path.empty())
+        return FileResult::Unchanged;
+    const Descriptor directory(openParent(path));
+    if (directory.get() < 0)
+        return activationFileState(path, executable) == ActivationFile::Missing ? FileResult::Unchanged
+                                                                                : FileResult::OwnedByAnother;
+    const std::string name = baseName(path);
+    switch (stateIn(directory.get(), name, executable)) {
     case ActivationFile::Missing:
         return FileResult::Unchanged;
     case ActivationFile::Another:
@@ -156,9 +257,7 @@ FileResult removeActivationFile(const std::string& path, const std::string& exec
     case ActivationFile::Ours:
         break;
     }
-    std::error_code error;
-    fs::remove(path, error);
-    return error ? FileResult::Failed : FileResult::Done;
+    return ::unlinkat(directory.get(), name.c_str(), 0) == 0 ? FileResult::Done : FileResult::Failed;
 }
 
 std::vector<std::string> loginStartLines(const std::string& directory)

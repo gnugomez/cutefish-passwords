@@ -77,9 +77,9 @@ class EventLoop;
 //   - SearchItems (the service's) reports the items the caller may not use
 //     as locked, and Item.Locked says the same to that caller. Unlock of
 //     such items returns a Prompt whose Prompt() shows the card: the
-//     specification's way to unlock single items, which libsecret takes
-//     before it asks for the secret; it completes with the items allowed,
-//     dismissed when none is.
+//     specification's way to unlock single items, which the reference
+//     client library takes before it asks for the secret; it completes
+//     with the items allowed, dismissed when none is.
 //   - GetSecret, GetSecrets, SetSecret, Delete, and CreateItem replacing
 //     an item that is not the caller's, hold their reply while the card is
 //     up, at most `accessWait` (under a client's usual 25 second timeout).
@@ -116,9 +116,13 @@ class EventLoop;
 // item. While locked the call joins the shared unlock, the card naming the app;
 // the portal's Close on the request, a dismissal or the quiet time answer
 // 1 (cancelled), anything that fails 2. An empty app id (a program that is
-// not sandboxed) is answered 2: it has the Secret Service itself. The
-// portal is trusted as any process on the bus is: what tells one app from
-// another is the sandbox, which only the portal sees.
+// not sandboxed) is answered 2: it has the Secret Service itself. Only the
+// current owner of org.freedesktop.portal.Desktop is answered, as only it
+// sees the sandbox that tells one app from another; the owner is followed
+// with a name watch, calls that come before the bus said who it is wait for
+// that answer, and any other caller gets AccessDenied before anything is
+// asked or made. The access lists never take an app id from a bus caller:
+// Program::Kind::App comes only from the portal's request.
 namespace passwords::secrets {
 
 class Store;
@@ -142,6 +146,8 @@ struct ServerOptions
     size_t maxPrompts = 32;
     size_t maxWaitingCalls = 64;
     app::TimerFactory timers = app::loopTimers();
+    // What the access lists' Allow Once and Deny expire by.
+    std::function<std::chrono::steady_clock::time_point()> clock = [] { return std::chrono::steady_clock::now(); };
     // Describes a caller for the Prompter; null: from the bus's credentials
     // and /proc (secrets/caller.h).
     std::function<cutefish::base::dbus::PendingCall(const std::string& busName, std::function<void(Caller)> done)>

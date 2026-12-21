@@ -42,11 +42,46 @@ bool Server::Impl::publishPortal()
                             [this](dbus::MethodCall& call) { retrieveSecret(call); },
                             dbus::ArgumentNames{{"handle", "app_id", "fd", "options"}, {"response", "results"}});
     portalObject->addProperty("version", [] { return kPortalVersion; });
-    return portalObject->publish();
+    if (!portalObject->publish())
+        return false;
+    std::weak_ptr<bool> token = alive;
+    portalWatch = bus->watchName(protocol::PortalFrontendName, [this, token](const std::string& owner) {
+        if (token.expired())
+            return;
+        // At once, so that a call the new owner sends next is checked
+        // against it; held calls are answered on the next turn.
+        portalOwner = owner;
+        post([this] { portalOwnerChanged(*portalOwner); });
+    });
+    return true;
+}
+
+void Server::Impl::portalOwnerChanged(const std::string&)
+{
+    std::vector<std::shared_ptr<dbus::MethodCall>> held = std::move(unverifiedPortalCalls);
+    unverifiedPortalCalls.clear();
+    for (const std::shared_ptr<dbus::MethodCall>& call : held)
+        retrieveSecret(*call);
 }
 
 void Server::Impl::retrieveSecret(dbus::MethodCall& call)
 {
+    // Any process on the bus can call here; only the desktop portal knows
+    // which sandboxed app is asking, so only its answer counts. Refused
+    // before anything is asked or made.
+    const std::string sender = call.message().sender();
+    if (!portalOwner) {
+        if (unverifiedPortalCalls.size() >= options.maxWaitingCalls) {
+            call.replyError(protocol::errors::Failed, "Too many calls waiting");
+            return;
+        }
+        unverifiedPortalCalls.push_back(std::make_shared<dbus::MethodCall>(call));
+        return;
+    }
+    if (sender.empty() || sender != *portalOwner) {
+        call.replyError(protocol::errors::AccessDenied, "Only the desktop portal may ask for an app's secret");
+        return;
+    }
     dbus::ObjectPath handle;
     std::string appId;
     dbus::UnixFd fd;
@@ -59,7 +94,7 @@ void Server::Impl::retrieveSecret(dbus::MethodCall& call)
         call.reply(kFailed, dbus::VariantMap{});
         return;
     }
-    const std::string owner = call.message().sender();
+    const std::string& owner = sender;
     size_t owned = 0;
     for (const PortalRequest& request : portalRequests)
         owned += request.owner == owner;

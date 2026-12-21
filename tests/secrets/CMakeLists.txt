@@ -1,34 +1,30 @@
 # SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-add_executable(passwords-secrets-tests
-    access_test.cpp
-    crypto_test.cpp
-    mapping_test.cpp
-    program_test.cpp
-)
-target_link_libraries(passwords-secrets-tests PRIVATE passwords-secrets GTest::gtest_main)
-target_compile_options(passwords-secrets-tests PRIVATE -Wall -Wextra)
-gtest_discover_tests(passwords-secrets-tests PROPERTIES LABELS logic)
+passwords_add_test(passwords-secrets-tests logic
+    SOURCES
+        access_test.cpp
+        crypto_test.cpp
+        mapping_test.cpp
+        program_test.cpp
+    LIBRARIES passwords-secrets)
 
-# Everything that talks over the bus runs on a session bus of its own,
-# started for each test with no service directory: nothing installed can
-# be started on it, and the user's own bus and keyring are never reached.
-# The tests check that before they start.
-find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session REQUIRED)
+# The provider, its clients and the import, over the bus.
+add_library(passwords-secrets-test-support STATIC fake_provider.cpp support.cpp)
+target_link_libraries(passwords-secrets-test-support PUBLIC passwords-secrets passwords-test-common GTest::gtest)
+target_compile_options(passwords-secrets-test-support PRIVATE -Wall -Wextra)
+
 find_program(SECRETS_TEST_CLIENT_EXECUTABLE secret-tool)
-add_executable(passwords-secrets-bus-tests
-    access_server_test.cpp
-    client_test.cpp
-    fake_provider.cpp
-    importer_test.cpp
-    portal_test.cpp
-    server_test.cpp
-    session_store_test.cpp
-    support.cpp
-)
-target_link_libraries(passwords-secrets-bus-tests PRIVATE passwords-secrets GTest::gtest_main)
-target_compile_options(passwords-secrets-bus-tests PRIVATE -Wall -Wextra)
+passwords_add_test(passwords-secrets-bus-tests logic BUS
+    SOURCES
+        access_server_test.cpp
+        client_test.cpp
+        importer_test.cpp
+        portal_test.cpp
+        server_test.cpp
+        session_store_test.cpp
+    LIBRARIES passwords-secrets-test-support
+    PROPERTIES TIMEOUT 120)
 # A program that starts the command-line client, copied by the tests under
 # other names to be other programs.
 add_executable(passwords-secrets-test-launcher launcher.cpp)
@@ -40,6 +36,3 @@ if(SECRETS_TEST_CLIENT_EXECUTABLE)
     target_compile_definitions(passwords-secrets-bus-tests PRIVATE
         PASSWORDS_TEST_SECRET_CLIENT="${SECRETS_TEST_CLIENT_EXECUTABLE}")
 endif()
-set_target_properties(passwords-secrets-bus-tests PROPERTIES TEST_LAUNCHER
-    "${DBUS_RUN_SESSION_EXECUTABLE};--config-file=${CMAKE_CURRENT_SOURCE_DIR}/dbus-session.conf;--")
-gtest_discover_tests(passwords-secrets-bus-tests PROPERTIES LABELS logic TIMEOUT 120)

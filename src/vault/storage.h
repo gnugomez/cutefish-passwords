@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The database file on disk. Every function blocks on the file system, so
 // call it off the event loop, and takes every path as a parameter.
@@ -219,6 +220,15 @@ int cleanStaleTemporaryFiles(const std::string& path, const std::string& backupD
 // hex digits of the SHA-256 of the file's absolute path, so that databases
 // of one name in different places do not share a backup.
 std::string backupPath(const std::string& path, const std::string& backupDirectory = {});
+
+// The previous versions saves have kept of the file at `path` that are
+// there now, regular files only: backupPath() and its numbered older ones
+// ("<backup>.1", "<backup>.2", ...), in the backup directory and beside the
+// file, where they were kept before one was chosen. Newest first in each.
+std::vector<std::string> existingBackups(const std::string& path, const std::string& backupDirectory);
+// Removes those of `backups` that are still regular files; the paths that
+// could not be removed.
+std::vector<std::string> removeBackups(const std::vector<std::string>& backups);
 
 // "<dir>/<stem>.unmerged-<UTC date and time>[-<n>].kdbx" beside `path`,
 // where the user finds it; `attempt` 0 has no number. Not "conflict":

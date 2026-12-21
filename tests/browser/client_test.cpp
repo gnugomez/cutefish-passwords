@@ -29,7 +29,7 @@ protected:
         policy.suffixes = &list;
         policy.timers = timers.factory();
         policy.generator.length = 24;
-        context = std::make_unique<ClientContext>(ClientContext{store, prompter, policy, [this] { ++unlocks; }, 0, false});
+        context = std::make_unique<ClientContext>(ClientContext{store, prompter, policy, [this] { ++unlocks; }, 0, false, {}, {}});
         session = makeSession();
     }
 
@@ -171,6 +171,9 @@ TEST_F(ClientTest, AssociationNeedsTheExchangedKeyAndTheUsersYes)
     prompter.autoAssociate = AssociationDecision{false, "", false};
     EXPECT_FALSE(call(actions::Associate, inner));
     EXPECT_EQ(errorCode(last), int(Error::ActionCancelledOrDenied));
+    // Quiet for a while after the no.
+    timers.fire(policy.quietAfterDismiss);
+    timers.fire(policy.connectionQuietAfterDismiss);
 
     prompter.autoAssociate = AssociationDecision{true, "bad\nname", false};
     EXPECT_FALSE(call(actions::Associate, inner));
@@ -343,7 +346,7 @@ TEST_F(ClientTest, GetLoginsReleasesOnlyWhatTheUserAllowed)
     EXPECT_EQ(prompter.accessRequests[0].entries[0].uuid, asked);
     EXPECT_EQ(prompter.accessRequests[0].pageHost, "www.example.com");
     const size_t before = replies.size();
-    ASSERT_TRUE(prompter.answer(test::parse(R"({"allow":true,"remember":true})")));
+    ASSERT_TRUE(prompter.answer(browser::test::parse(R"({"allow":true,"remember":true})")));
     ASSERT_EQ(replies.size(), before + 1);
     const std::optional<Value> answer = client.open(replies.back());
     ASSERT_TRUE(answer) << replies.back().serialize();
@@ -505,7 +508,7 @@ TEST_F(ClientTest, QuestionsTimeOutAndLockingRefusesThem)
     EXPECT_EQ(prompter.withdrawn, 1);
     EXPECT_FALSE(session->isWaiting());
     // A late answer goes nowhere.
-    EXPECT_FALSE(prompter.answer(test::parse(R"({"allow":true})")));
+    EXPECT_FALSE(prompter.answer(browser::test::parse(R"({"allow":true})")));
 
     session->handle(client.request(actions::GetLogins, loginRequest("https://example.com/")));
     ASSERT_TRUE(session->isWaiting());
@@ -636,9 +639,125 @@ TEST_F(ClientTest, TotpOnlyForReleasedEntries)
 
 TEST_F(ClientTest, LockDatabaseAnswersThenLocks)
 {
-    exchangeKeys();
+    associate();
     EXPECT_TRUE(call(actions::LockDatabase));
     EXPECT_FALSE(store.isUnlocked());
+}
+
+TEST_F(ClientTest, OnlyAPairedClientMayLock)
+{
+    exchangeKeys();
+    EXPECT_FALSE(call(actions::LockDatabase));
+    EXPECT_EQ(errorCode(last), int(Error::AssociationFailed));
+    EXPECT_TRUE(store.isUnlocked());
+}
+
+// The extension asks for the hash before it pairs or tests a pairing, and
+// takes an error as a closed database: an unpaired client gets it.
+TEST_F(ClientTest, AnUnpairedClientGetsTheHashToPairWith)
+{
+    exchangeKeys();
+    const std::optional<Value> hash = call(actions::GetDatabaseHash);
+    ASSERT_TRUE(hash) << last.serialize();
+    EXPECT_EQ((*hash)["hash"].toString(), databaseHash(store));
+}
+
+TEST_F(ClientTest, ADismissedUnlockIsNotAskedForAgainForAWhile)
+{
+    exchangeKeys();
+    store.setUnlocked(false);
+    auto trigger = [this](ClientSession& from, TestClient& as, std::vector<Value>& into) {
+        Value request = as.request(actions::GetDatabaseHash);
+        request.insert("triggerUnlock", "true");
+        const size_t before = into.size();
+        from.handle(request);
+        ASSERT_EQ(into.size(), before + 1);
+        EXPECT_EQ(errorCode(into.back()), int(Error::DatabaseNotOpened));
+    };
+    trigger(*session, client, replies);
+    EXPECT_EQ(unlocks, 1);
+    context->unlockDismissed();
+    trigger(*session, client, replies);
+    EXPECT_EQ(unlocks, 1);
+
+    // Another connection waits out the quiet time for everyone; the one
+    // that asked waits longer.
+    std::vector<Value> otherReplies;
+    std::unique_ptr<ClientSession> other = makeSession(&otherReplies);
+    TestClient otherClient;
+    other->handle(otherClient.changePublicKeys());
+    ASSERT_TRUE(otherClient.acceptKeys(otherReplies.back()));
+    trigger(*other, otherClient, otherReplies);
+    EXPECT_EQ(unlocks, 1);
+    EXPECT_EQ(timers.fire(policy.quietAfterDismiss), 1u);
+    trigger(*session, client, replies);
+    EXPECT_EQ(unlocks, 1);
+    trigger(*other, otherClient, otherReplies);
+    EXPECT_EQ(unlocks, 2);
+
+    context->unlockRequested = false;
+    EXPECT_EQ(timers.fire(policy.connectionQuietAfterDismiss), 1u);
+    trigger(*session, client, replies);
+    EXPECT_EQ(unlocks, 3);
+}
+
+TEST_F(ClientTest, ATurnedDownPairingIsNotAskedForAgainForAWhile)
+{
+    exchangeKeys();
+    Value inner = Value::object();
+    inner.insert("key", envelope::toBase64(client.keys.publicKey));
+    inner.insert("idKey", envelope::toBase64(client.idKeys.publicKey));
+    prompter.autoAssociate = AssociationDecision{false, "", false};
+    EXPECT_FALSE(call(actions::Associate, inner));
+    EXPECT_EQ(prompter.associations.size(), 1u);
+    prompter.autoAssociate = AssociationDecision{true, "Laptop", false};
+    EXPECT_FALSE(call(actions::Associate, inner));
+    EXPECT_EQ(errorCode(last), int(Error::ActionCancelledOrDenied));
+    EXPECT_EQ(prompter.associations.size(), 1u);
+    EXPECT_EQ(timers.fire(policy.quietAfterDismiss), 1u);
+    EXPECT_FALSE(call(actions::Associate, inner));
+    EXPECT_EQ(prompter.associations.size(), 1u);
+    EXPECT_EQ(timers.fire(policy.connectionQuietAfterDismiss), 1u);
+    EXPECT_TRUE(call(actions::Associate, inner)) << last.serialize();
+    EXPECT_EQ(prompter.associations.size(), 2u);
+}
+
+TEST_F(ClientTest, APairingQuestionWithdrawnByTheClientCountsAsTurnedDown)
+{
+    exchangeKeys();
+    Value inner = Value::object();
+    inner.insert("key", envelope::toBase64(client.keys.publicKey));
+    inner.insert("idKey", envelope::toBase64(client.idKeys.publicKey));
+    session->handle(client.request(actions::Associate, inner));
+    ASSERT_TRUE(session->isWaiting());
+    // A new key exchange withdraws the question; the pairing asked with
+    // the new key is not shown.
+    const size_t before = replies.size();
+    session->handle(client.changePublicKeys());
+    ASSERT_EQ(replies.size(), before + 2);
+    ASSERT_TRUE(client.acceptKeys(replies.back()));
+    EXPECT_FALSE(session->isWaiting());
+    inner.insert("key", envelope::toBase64(client.keys.publicKey));
+    EXPECT_FALSE(call(actions::Associate, inner));
+    EXPECT_EQ(errorCode(last), int(Error::ActionCancelledOrDenied));
+    EXPECT_EQ(prompter.associations.size(), 1u);
+
+    // Going away with a question open counts too, for everyone.
+    timers.fire(policy.quietAfterDismiss);
+    timers.fire(policy.connectionQuietAfterDismiss);
+    session->handle(client.request(actions::Associate, inner));
+    ASSERT_TRUE(session->isWaiting());
+    session.reset();
+    std::vector<Value> otherReplies;
+    std::unique_ptr<ClientSession> other = makeSession(&otherReplies);
+    TestClient otherClient;
+    other->handle(otherClient.changePublicKeys());
+    ASSERT_TRUE(otherClient.acceptKeys(otherReplies.back()));
+    Value otherInner = Value::object();
+    otherInner.insert("key", envelope::toBase64(otherClient.keys.publicKey));
+    other->handle(otherClient.request(actions::Associate, otherInner));
+    EXPECT_EQ(errorCode(otherReplies.back()), int(Error::ActionCancelledOrDenied));
+    EXPECT_EQ(prompter.associations.size(), 2u);
 }
 
 TEST_F(ClientTest, ANewKeyExchangeWithdrawsTheQuestionAndForgetsTheAssociation)
@@ -663,7 +782,7 @@ TEST_F(ClientTest, RegistersAndUsesPasskeys)
     prompter.autoRegister = true;
     Value inner = withKeys(Value::object());
     inner.insert("origin", "https://www.example.com");
-    Value publicKey = test::parse(R"({"challenge":"dGhpcyBpcyBhIGNoYWxsZW5nZSE",
+    Value publicKey = browser::test::parse(R"({"challenge":"dGhpcyBpcyBhIGNoYWxsZW5nZSE",
         "rp":{"id":"example.com","name":"Example"},
         "user":{"id":"dXNlci0xMjM","name":"alice","displayName":"Alice"},
         "pubKeyCredParams":[{"type":"public-key","alg":-7}]})");
@@ -701,7 +820,7 @@ TEST_F(ClientTest, RegistersAndUsesPasskeys)
     prompter.autoUse = true;
     Value get = withKeys(Value::object());
     get.insert("origin", "https://www.example.com");
-    get.insert("publicKey", test::parse(R"({"challenge":"YW5vdGhlciBjaGFsbGVuZ2U","rpId":"example.com"})"));
+    get.insert("publicKey", browser::test::parse(R"({"challenge":"YW5vdGhlciBjaGFsbGVuZ2U","rpId":"example.com"})"));
     answer = call(actions::PasskeysGet, get);
     ASSERT_TRUE(answer) << last.serialize();
     EXPECT_EQ((*answer)["response"]["id"].toString(), response["id"].toString());
@@ -720,7 +839,7 @@ TEST_F(ClientTest, RegistersAndUsesPasskeys)
     EXPECT_FALSE(call(actions::PasskeysGet, get));
     EXPECT_EQ(errorCode(last), int(Error::PasskeysEmptyPublicKey));
 
-    get.insert("publicKey", test::parse(R"({"challenge":"YW5vdGhlciBjaGFsbGVuZ2U","rpId":"other.com"})"));
+    get.insert("publicKey", browser::test::parse(R"({"challenge":"YW5vdGhlciBjaGFsbGVuZ2U","rpId":"other.com"})"));
     answer = call(actions::PasskeysGet, get);
     ASSERT_TRUE(answer);
     EXPECT_EQ((*answer)["response"]["errorCode"].toInt(), int(Error::PasskeysDomainRpIdMismatch));
@@ -732,7 +851,7 @@ TEST_F(ClientTest, DeclinedPasskeyRegistrationStoresNothing)
     prompter.autoRegister = false;
     Value inner = withKeys(Value::object());
     inner.insert("origin", "https://example.com");
-    inner.insert("publicKey", test::parse(R"({"challenge":"dGhpcyBpcyBhIGNoYWxsZW5nZSE",
+    inner.insert("publicKey", browser::test::parse(R"({"challenge":"dGhpcyBpcyBhIGNoYWxsZW5nZSE",
         "rp":{"name":"Example"},"user":{"id":"dXNlci0xMjM","name":"alice"}})"));
     const std::optional<Value> answer = call(actions::PasskeysRegister, inner);
     ASSERT_TRUE(answer);

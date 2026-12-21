@@ -16,6 +16,7 @@
 #include "ui/hardwarekeydialog.h"
 #include "ui/passwordswindow.h"
 #include "ui/preferencesdialog.h"
+#include "vault/storage.h"
 
 #include "base/i18n.h"
 #include "ui/toast.h"
@@ -111,6 +112,7 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
         m_changingTo.reset();
         app::Session& session = m_services.session;
         if (changed) {
+            m_offerBackupCleanup = true;
             m_services.preferences.setHardwareKey(session.databasePath(), session.hardwareKey());
             m_window.toast().show(key ? tr("The database is now protected with the hardware key.")
                                       : tr("The hardware key no longer protects the database."));
@@ -119,6 +121,14 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
             m_window.toast().show(unlockErrorText(error, true), cutefish::ui::Toast::Long);
         }
         refresh();
+    }));
+    m_subscriptions.push_back(session.saveStateChanged.connect([this](app::SaveState state) {
+        if (state == app::SaveState::Idle)
+            offerBackupCleanup();
+    }));
+    m_subscriptions.push_back(session.stateChanged.connect([this](app::State state) {
+        if (state != app::State::Unlocked)
+            m_offerBackupCleanup = false;
     }));
     if (m_context.browsers)
         m_subscriptions.push_back(m_context.browsers->changed.connect([this] { refresh(); }));
@@ -320,6 +330,26 @@ void SettingsController::confirmHardwareKey(std::optional<hardware::KeySlot> key
             m_changingTo = key;
         else
             m_window.toast().show(tr("The hardware key can’t be changed now."), cutefish::ui::Toast::Long);
+    };
+    m_confirmation->show();
+}
+
+void SettingsController::offerBackupCleanup()
+{
+    app::Session& session = m_services.session;
+    if (!m_offerBackupCleanup || session.hasUnsavedCredentials() || session.state() != app::State::Unlocked)
+        return;
+    m_offerBackupCleanup = false;
+    const std::vector<std::string> backups = vault::existingBackups(session.databasePath(), session.backupDirectory());
+    if (backups.empty())
+        return;
+    cutefish::ui::Window* parent = m_dialog->window() ? m_dialog->window() : &m_window.window();
+    m_confirmation = ui::deleteOlderBackupsConfirmation(parent, backups.size());
+    m_confirmation->onAccepted = [this, backups] {
+        const std::vector<std::string> left = vault::removeBackups(backups);
+        m_window.toast().show(left.empty() ? std::string(tr("The older backups are deleted."))
+                                           : std::string(tr("Some older backups could not be deleted.")),
+                              left.empty() ? cutefish::ui::Toast::Normal : cutefish::ui::Toast::Long);
     };
     m_confirmation->show();
 }

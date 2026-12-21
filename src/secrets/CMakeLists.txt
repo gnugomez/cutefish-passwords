@@ -1,11 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Jordi Gomez <gnugomez@gmail.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-find_package(CutefishToolkit REQUIRED)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SECRETS_BOTAN REQUIRED IMPORTED_TARGET botan-3)
-pkg_check_modules(SECRETS_SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
-
 # The Secret Service from the open database, and the import from another
 # provider.
 add_library(passwords-secrets STATIC
@@ -25,6 +20,6 @@ add_library(passwords-secrets STATIC
 )
 target_link_libraries(passwords-secrets
     PUBLIC passwords-app Cutefish::ToolkitBase
-    PRIVATE PkgConfig::SECRETS_BOTAN PkgConfig::SECRETS_SYSTEMD
+    PRIVATE PkgConfig::Botan PkgConfig::Systemd
 )
 target_compile_options(passwords-secrets PRIVATE -Wall -Wextra)

@@ -122,23 +122,23 @@ PreferencesView::PreferencesView()
     m_database->change->onClicked = [this] { changeDatabaseRequested.emit(); };
 
     m_lockCard = addChild<Card>();
-    auto* lockAfter = m_lockCard->addChild<SettingRow>(std::string());
-    m_lockAfter = lockAfter->setControl<RowComboBox>();
+    m_lockAfterRow = m_lockCard->addChild<SettingRow>(std::string());
+    m_lockAfter = m_lockAfterRow->setControl<RowComboBox>();
     m_lockAfter->setName("preferences:lockAfter");
     m_lockAfter->onActivated = [this](int index) {
         m_data.lockAfterSeconds = lockAfterChoices()[size_t(index)];
         change();
     };
-    auto* lockWithScreen = m_lockCard->addChild<SettingRow>(std::string());
-    m_lockWithScreen = lockWithScreen->setControl<Switch>();
+    m_lockWithScreenRow = m_lockCard->addChild<SettingRow>(std::string());
+    m_lockWithScreen = m_lockWithScreenRow->setControl<Switch>();
     m_lockWithScreen->setName("preferences:lockWithScreen");
     m_lockWithScreen->onToggled = [this](bool on) {
         m_data.lockWithScreen = on;
         change();
     };
-    auto* clearClipboard = m_lockCard->addChild<SettingRow>(std::string());
-    clearClipboard->setSeparatorVisible(false);
-    m_clearClipboard = clearClipboard->setControl<RowComboBox>();
+    m_clearClipboardRow = m_lockCard->addChild<SettingRow>(std::string());
+    m_clearClipboardRow->setSeparatorVisible(false);
+    m_clearClipboard = m_clearClipboardRow->setControl<RowComboBox>();
     m_clearClipboard->setName("preferences:clearClipboard");
     m_clearClipboard->onActivated = [this](int index) {
         m_data.clearClipboardSeconds = clearClipboardChoices()[size_t(index)];
@@ -157,23 +157,23 @@ PreferencesView::PreferencesView()
 
     m_filesCard = addChild<Card>();
     m_filesCard->setName("preferences:files");
-    auto* saveMethod = m_filesCard->addChild<SettingRow>(std::string());
-    m_saveMethod = saveMethod->setControl<RowComboBox>();
+    m_saveMethodRow = m_filesCard->addChild<SettingRow>(std::string());
+    m_saveMethod = m_saveMethodRow->setControl<RowComboBox>();
     m_saveMethod->setName("preferences:saveMethod");
     m_saveMethod->onActivated = [this](int index) {
         m_data.writeInPlace = index == 1;
         change();
     };
-    auto* keepBackups = m_filesCard->addChild<SettingRow>(std::string());
-    m_keepBackups = keepBackups->setControl<Switch>();
+    m_keepBackupsRow = m_filesCard->addChild<SettingRow>(std::string());
+    m_keepBackups = m_keepBackupsRow->setControl<Switch>();
     m_keepBackups->setName("preferences:keepBackups");
     m_keepBackups->onToggled = [this](bool on) {
         m_data.backupsEnabled = on;
         updateControls();
         change();
     };
-    auto* backupCount = m_filesCard->addChild<SettingRow>(std::string());
-    m_backupCount = backupCount->setControl<RowComboBox>();
+    m_backupCountRow = m_filesCard->addChild<SettingRow>(std::string());
+    m_backupCount = m_backupCountRow->setControl<RowComboBox>();
     m_backupCount->setName("preferences:backupCount");
     m_backupCount->onActivated = [this](int index) {
         m_data.backupsToKeep = backupCountChoices()[size_t(index)];
@@ -194,9 +194,9 @@ PreferencesView::PreferencesView()
 
     m_browserCard = addChild<Card>();
     m_browserCard->setName("preferences:browsers");
-    auto* integration = m_browserCard->addChild<SettingRow>(std::string());
-    integration->setSeparatorVisible(false);
-    m_browserSwitch = integration->setControl<Switch>();
+    m_browserSwitchRow = m_browserCard->addChild<SettingRow>(std::string());
+    m_browserSwitchRow->setSeparatorVisible(false);
+    m_browserSwitch = m_browserSwitchRow->setControl<Switch>();
     m_browserSwitch->setName("preferences:browserIntegration");
     m_browserSwitch->onToggled = [this](bool on) {
         m_data.browserIntegration = on;
@@ -251,15 +251,15 @@ void PreferencesView::updateControls()
     m_saveMethod->setCurrentIndex(m_data.writeInPlace ? 1 : 0);
     const bool canBackUp = !m_data.backupDirectory.empty();
     m_keepBackups->setChecked(m_data.backupsEnabled);
-    m_keepBackups->parent()->setVisible(canBackUp);
+    m_keepBackupsRow->setVisible(canBackUp);
     const bool backups = canBackUp && m_data.backupsEnabled;
     m_backupCount->setCurrentIndex(int(choiceIndex(backupCountChoices(), m_data.backupsToKeep)));
-    m_backupCount->parent()->setVisible(backups);
+    m_backupCountRow->setVisible(backups);
     m_backups->setVisible(backups);
     m_backups->path->setText(m_data.backupDirectory);
-    static_cast<CardRow*>(m_saveMethod->parent())->setSeparatorVisible(canBackUp);
-    static_cast<CardRow*>(m_keepBackups->parent())->setSeparatorVisible(backups);
-    static_cast<CardRow*>(m_backupCount->parent())->setSeparatorVisible(backups);
+    m_saveMethodRow->setSeparatorVisible(canBackUp);
+    m_keepBackupsRow->setSeparatorVisible(backups);
+    m_backupCountRow->setSeparatorVisible(backups);
     const std::string note = m_data.writeInPlace
                            ? std::string(tr("Writing directly suits folders that don’t let a new file replace the old "
                                             "one; a copy is taken first and put back if the write fails."))
@@ -279,7 +279,7 @@ void PreferencesView::updateControls()
         rebuildBrowsers();
     for (size_t i = 0; i < m_browserSwitches.size(); ++i) {
         m_browserSwitches[i]->setChecked(m_data.browsers[i].connected);
-        m_browserSwitches[i]->parent()->setVisible(m_data.browserIntegration);
+        m_browserRows[i]->setVisible(m_data.browserIntegration);
     }
     m_browserNote->setVisible(browsers);
     m_browserNote->setText(format(tr("Install the “{extension}” extension in your browser, then connect it here. "
@@ -327,15 +327,16 @@ void PreferencesView::rebuildBrowsers()
 {
     // A switch may be telling of its own toggle: the rows go after.
     auto old = std::make_shared<std::vector<std::unique_ptr<View>>>();
-    for (Switch* control : m_browserSwitches)
-        old->push_back(m_browserCard->takeChild(control->parent()));
+    for (SettingRow* row : m_browserRows)
+        old->push_back(m_browserCard->takeChild(row));
     if (!old->empty()) {
         if (cutefish::base::EventLoop* loop = cutefish::base::EventLoop::current())
             loop->post([old] {});
     }
     m_browserSwitches.clear();
+    m_browserRows.clear();
     m_shownBrowsers = m_data.browsers;
-    static_cast<CardRow*>(m_browserSwitch->parent())->setSeparatorVisible(!m_shownBrowsers.empty());
+    m_browserSwitchRow->setSeparatorVisible(!m_shownBrowsers.empty());
     for (size_t i = 0; i < m_shownBrowsers.size(); ++i) {
         const PreferencesData::Browser& browser = m_shownBrowsers[i];
         const std::string label = browser.ownedByAnother && !browser.connected
@@ -348,6 +349,7 @@ void PreferencesView::rebuildBrowsers()
         control->setName("preferences:browser:" + browser.id);
         const std::string id = browser.id;
         control->onToggled = [this, id](bool on) { browserToggled.emit(id, on); };
+        m_browserRows.push_back(row);
         m_browserSwitches.push_back(control);
     }
 }
@@ -363,16 +365,16 @@ void PreferencesView::retranslate()
 {
     m_database->label->setText(tr("Database"));
     m_database->change->setText(tr("Change…"));
-    static_cast<SettingRow*>(m_lockAfter->parent())->label()->setText(tr("Lock After Inactivity"));
-    static_cast<SettingRow*>(m_lockWithScreen->parent())->label()->setText(tr("Lock When the Screen Locks"));
-    static_cast<SettingRow*>(m_clearClipboard->parent())->label()->setText(tr("Clear Copied Passwords"));
-    static_cast<SettingRow*>(m_browserSwitch->parent())->label()->setText(tr("Browser Integration"));
+    m_lockAfterRow->label()->setText(tr("Lock After Inactivity"));
+    m_lockWithScreenRow->label()->setText(tr("Lock When the Screen Locks"));
+    m_clearClipboardRow->label()->setText(tr("Clear Copied Passwords"));
+    m_browserSwitchRow->label()->setText(tr("Browser Integration"));
     m_keyringRow->label()->setText(tr("Keyring"));
     m_hardwareKey->label->setText(tr("Hardware Key"));
-    static_cast<SettingRow*>(m_saveMethod->parent())->label()->setText(tr("Saving"));
+    m_saveMethodRow->label()->setText(tr("Saving"));
     m_saveMethod->setItems(std::vector<std::string>{tr("Replace the File Safely"), tr("Write Directly to the File")});
-    static_cast<SettingRow*>(m_keepBackups->parent())->label()->setText(tr("Keep Backups"));
-    static_cast<SettingRow*>(m_backupCount->parent())->label()->setText(tr("Backups to Keep"));
+    m_keepBackupsRow->label()->setText(tr("Keep Backups"));
+    m_backupCountRow->label()->setText(tr("Backups to Keep"));
     {
         std::vector<std::string> counts;
         for (const int count : backupCountChoices())

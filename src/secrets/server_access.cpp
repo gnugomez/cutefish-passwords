@@ -73,7 +73,7 @@ bool Server::Impl::mayUse(const std::string& owner, const model::Uuid& uuid) con
         return false;
     if (!options.askBeforeAccess)
         return true;
-    if (const auto grant = grants.find({owner, uuid}); grant != grants.end() && grant->second > Clock::now())
+    if (const auto grant = grants.find({owner, uuid}); grant != grants.end() && grant->second > options.clock())
         return true;
     const Caller* caller = knownCaller(owner);
     return caller && isAllowed(*stored->entry, caller->program);
@@ -92,7 +92,7 @@ std::vector<model::Uuid> Server::Impl::lacking(const std::string& owner, const s
 bool Server::Impl::recentlyDenied(const std::string& who, const model::Uuid& uuid) const
 {
     const auto found = denials.find({who, uuid});
-    return found != denials.end() && found->second > Clock::now();
+    return found != denials.end() && found->second > options.clock();
 }
 
 void Server::Impl::requestAccess(const std::string& owner, Purpose purpose, const std::vector<model::Uuid>& uuids,
@@ -189,7 +189,7 @@ void Server::Impl::accessAnswered(uint64_t id, AccessDecision decision)
     AccessAsk ask = std::move(accessAsks.front());
     accessAsks.pop_front();
     accessPrompt.reset();
-    const Clock::time_point now = Clock::now();
+    const Clock::time_point now = options.clock();
     const bool known = !programKey(ask.caller.program).empty();
     // Kept in the list: no grace besides, so taking it out of the list
     // takes effect at once.

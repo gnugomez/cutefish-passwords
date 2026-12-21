@@ -52,6 +52,8 @@ struct Program
         // `helper` was run by the service manager as the unit `path`.
         Service,
         // A sandboxed app, `path` its id as the desktop portal gives it.
+        // Never made from a bus caller: identifyProgram() reads processes
+        // only, and only the portal's own request names an app.
         App,
     };
 

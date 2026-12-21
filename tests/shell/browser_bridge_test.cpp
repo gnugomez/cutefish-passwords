@@ -3,6 +3,7 @@
 
 #include "fixture.h"
 
+#include "browser/client.h"
 #include "browser/entry_access.h"
 #include "browser/entry_fields.h"
 #include "browser/manifest.h"
@@ -484,7 +485,7 @@ TEST_F(BrowserBridgeTest, TheInFieldIconUnlocksAndTheFillCarriesOn)
 
 // Cancel: the request was answered already, so nothing more goes to the
 // browser, and nothing asks again by itself; the next gesture does.
-TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnlyOnTheNextGesture)
+TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnTheNextGestureAfterAWhile)
 {
     associate();
     lockFromElsewhere();
@@ -501,8 +502,17 @@ TEST_F(BrowserBridgeTest, CancellingTheUnlockAsksAgainOnlyOnTheNextGesture)
     ASSERT_TRUE(reply);
     EXPECT_FALSE(shell->unlockPrompt().isOpen());
 
-    // The icon pressed again: the prompt again, and its close button
-    // (as the compositor closes it) is a cancel too.
+    // The icon pressed again at once: nothing yet, so that no page can
+    // bring the prompt back in a loop.
+    reply = exchange(hashRequest(true));
+    ASSERT_TRUE(reply);
+    EXPECT_FALSE(TestDriver::waitFor([this] { return shell->unlockPrompt().isOpen(); }, std::chrono::milliseconds(100)));
+    const browser::ClientPolicy policy;
+    EXPECT_EQ(uiTimers.fire(policy.quietAfterDismiss), 1u);
+    EXPECT_EQ(uiTimers.fire(policy.connectionQuietAfterDismiss), 1u);
+
+    // Then the prompt again, and its close button (as the compositor
+    // closes it) is a cancel too.
     reply = exchange(hashRequest(true));
     ASSERT_TRUE(reply);
     ui::PromptDialog* unlock = waitForUnlock();

@@ -191,7 +191,7 @@ std::vector<SidebarItem> buildSidebarItems(const model::Database& database, cons
     std::vector<SidebarItem> items;
     items.push_back({std::string(sidebar_ids::AllItems), Kind::AllItems, "All", "all-items", 0, census.entries});
     if (census.favourites > 0)
-        items.push_back({std::string(sidebar_ids::Favourites), Kind::Favourites, "Favourites", "favourite-filled", 0,
+        items.push_back({std::string(sidebar_ids::Favourites), Kind::Favourites, "Favorites", "favourite-filled", 0,
                          census.favourites});
     if (counts.passkeys)
         items.push_back({std::string(sidebar_ids::Passkeys), Kind::Passkeys, "Passkeys", "passkey", 0, counts.passkeys});

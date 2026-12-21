@@ -41,10 +41,25 @@ struct ClientPolicy
     // How long a question waits for the user before it is withdrawn;
     // passkey questions wait as long as the page said, within 15 s-2 min.
     std::chrono::milliseconds promptTimeout{120000};
+    // After an unlock or a pairing question ends without a yes (dismissed,
+    // denied, unanswered, or withdrawn by the browser), nothing asks it
+    // again for any browser for the first time, and for the connection
+    // that asked for the second: requests meanwhile are answered at once,
+    // so that no client can bring a question back in a loop.
+    std::chrono::milliseconds quietAfterDismiss{10000};
+    std::chrono::milliseconds connectionQuietAfterDismiss{60000};
     // Questions waiting for the user at once, across all clients.
     size_t maxPendingPrompts = 4;
     // The server's loop's timers when unset.
     app::TimerFactory timers;
+};
+
+// The quiet times of one connection to the server, which its clients
+// share (ClientPolicy::connectionQuietAfterDismiss).
+struct ConnectionQuiet
+{
+    std::unique_ptr<app::Timer> unlock;
+    std::unique_ptr<app::Timer> associate;
 };
 
 // What the clients of one server share.
@@ -57,7 +72,18 @@ struct ClientContext
     std::function<void()> requestUnlock;
     size_t pendingPrompts = 0;
     bool unlockRequested = false;
+    // The quiet times for every connection (ClientPolicy::quietAfterDismiss).
+    ConnectionQuiet quiet;
+    // The connection whose request asked for the unlock.
+    std::weak_ptr<ConnectionQuiet> unlockAsker;
+
+    // The unlock that was asked for was dismissed by the user.
+    void unlockDismissed();
+    // Starts a quiet time of `timer` (made with the policy's timers).
+    void startQuiet(std::unique_ptr<app::Timer>& timer, std::chrono::milliseconds interval);
 };
+
+bool isQuiet(const std::unique_ptr<app::Timer>& timer);
 
 // The hex SHA-256 of the root group's UUID in hex: what the protocol calls
 // the database hash. Empty when locked.
@@ -72,7 +98,8 @@ class ClientSession
 public:
     using Send = std::function<void(const cutefish::base::json::Value&)>;
 
-    ClientSession(ClientContext& context, Send send);
+    // `quiet` is the connection's; null: one of this client's own.
+    ClientSession(ClientContext& context, Send send, std::shared_ptr<ConnectionQuiet> quiet = nullptr);
     // Withdraws a question still waiting; its request is not answered.
     ~ClientSession();
 
@@ -130,11 +157,15 @@ private:
     template<typename Decision, typename Start>
     bool ask(const Request& request, std::chrono::milliseconds timeout, Start start,
              std::function<void(Decision)> decided, std::function<void()> abandoned);
-    void finishPending();
+    // `unanswered`: the question went without the user's answer, by a
+    // timeout or by this client (a new key exchange, or going away).
+    void finishPending(bool unanswered = false);
     void abandonPending();
 
     void getDatabaseHash(const Request& request);
     void associate(const Request& request);
+    // The user did not say yes to pairing: quiet for a while.
+    void associationTurnedDown();
     void testAssociate(const Request& request);
     void generatePassword(const Request& request);
     void lockDatabase(const Request& request);
@@ -164,6 +195,7 @@ private:
     // Entries this client was given by get-logins since it associated.
     std::set<model::Uuid> m_released;
     std::unique_ptr<Pending> m_pending;
+    std::shared_ptr<ConnectionQuiet> m_quiet;
     uint64_t m_promptGeneration = 0;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };

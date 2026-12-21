@@ -32,6 +32,8 @@ struct UnlockReason
     // For an app: its executable's name, shown for information only; empty
     // when unknown.
     std::string name;
+    // And the executable's full path, under the name.
+    std::string path;
 };
 
 // The locked database's unlock for whatever is waiting for it: one prompt

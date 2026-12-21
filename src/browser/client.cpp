@@ -50,9 +50,36 @@ static const std::string* metaCustomData(const model::Database& database, std::s
     return nullptr;
 }
 
-ClientSession::ClientSession(ClientContext& context, Send send)
+bool isQuiet(const std::unique_ptr<app::Timer>& timer)
+{
+    return timer && timer->isActive();
+}
+
+void ClientContext::startQuiet(std::unique_ptr<app::Timer>& timer, std::chrono::milliseconds interval)
+{
+    if (interval <= std::chrono::milliseconds(0) || !policy.timers)
+        return;
+    if (!timer)
+        timer = policy.timers();
+    timer->start(interval);
+}
+
+void ClientContext::unlockDismissed()
+{
+    // A prompt another part of the application opened is not a browser's.
+    if (!unlockRequested)
+        return;
+    unlockRequested = false;
+    startQuiet(quiet.unlock, policy.quietAfterDismiss);
+    if (const std::shared_ptr<ConnectionQuiet> asker = unlockAsker.lock())
+        startQuiet(asker->unlock, policy.connectionQuietAfterDismiss);
+    unlockAsker.reset();
+}
+
+ClientSession::ClientSession(ClientContext& context, Send send, std::shared_ptr<ConnectionQuiet> quiet)
     : m_context(context)
     , m_send(std::move(send))
+    , m_quiet(quiet ? std::move(quiet) : std::make_shared<ConnectionQuiet>())
 {
 }
 
@@ -60,7 +87,7 @@ ClientSession::~ClientSession()
 {
     *m_alive = false;
     if (m_pending)
-        finishPending();
+        finishPending(true);
 }
 
 void ClientSession::reply(const Value& message)
@@ -121,8 +148,10 @@ void ClientSession::handle(const Value& message)
     // Locked, nothing but the key exchange is answered, and without
     // opening the message: there is nothing it could be used for.
     if (!m_context.store.isUnlocked()) {
-        if (protocol::stringMember(message, "triggerUnlock") == "true" && !m_context.unlockRequested) {
+        if (protocol::stringMember(message, "triggerUnlock") == "true" && !m_context.unlockRequested
+            && !isQuiet(m_context.quiet.unlock) && !isQuiet(m_quiet->unlock)) {
             m_context.unlockRequested = true;
+            m_context.unlockAsker = m_quiet;
             if (m_context.requestUnlock)
                 m_context.requestUnlock();
         }
@@ -281,10 +310,12 @@ Visibility ClientSession::visibility(std::vector<std::string> associations) cons
     return visibility;
 }
 
-void ClientSession::finishPending()
+void ClientSession::finishPending(bool unanswered)
 {
     std::unique_ptr<Pending> pending = std::move(m_pending);
     --m_context.pendingPrompts;
+    if (unanswered && pending->unanswered)
+        pending->unanswered();
     // The handle goes last: withdrawing a question already answered is a
     // no-op for the prompter.
     pending->timer.reset();
@@ -296,7 +327,7 @@ void ClientSession::abandonPending()
     if (!m_pending)
         return;
     std::function<void()> abandoned = std::move(m_pending->abandoned);
-    finishPending();
+    finishPending(true);
     if (abandoned)
         abandoned();
 }
@@ -348,6 +379,11 @@ static std::string currentTimeText(model::Time now)
 
 void ClientSession::associate(const Request& request)
 {
+    // A pairing the user just turned down is not asked about again yet.
+    if (isQuiet(m_context.quiet.associate) || isQuiet(m_quiet->associate)) {
+        replyError(request, Error::ActionCancelledOrDenied);
+        return;
+    }
     // The key in the message must be the one this client exchanged: only
     // the holder of its secret half could have sealed it.
     const std::optional<envelope::PublicKey> key =
@@ -379,6 +415,8 @@ void ClientSession::associate(const Request& request)
                 return m_context.prompter.associate(question, std::move(done));
             },
             [this, request, idKey, hash](AssociationDecision decision) {
+                if (!decision.accepted)
+                    associationTurnedDown();
                 const model::Database* current = m_context.store.database();
                 if (!decision.accepted || !current || databaseHash(m_context.store) != hash
                     || !isAcceptableName(decision.name)) {
@@ -404,8 +442,18 @@ void ClientSession::associate(const Request& request)
                 respond(request, std::move(params));
             },
             [this, request] { replyError(request, Error::ActionCancelledOrDenied); });
-    if (!asked)
+    if (!asked) {
         replyError(request, Error::ActionCancelledOrDenied);
+        return;
+    }
+    if (m_pending && m_pending->action == request.action)
+        m_pending->unanswered = [this] { associationTurnedDown(); };
+}
+
+void ClientSession::associationTurnedDown()
+{
+    m_context.startQuiet(m_context.quiet.associate, m_context.policy.quietAfterDismiss);
+    m_context.startQuiet(m_quiet->associate, m_context.policy.connectionQuietAfterDismiss);
 }
 
 void ClientSession::testAssociate(const Request& request)
@@ -447,9 +495,12 @@ void ClientSession::generatePassword(const Request& request)
 
 void ClientSession::lockDatabase(const Request& request)
 {
-    // Locking reveals nothing, so any client that completed a key exchange
-    // may ask for it. The answer goes before the database-locked the lock
-    // pushes.
+    // Only a paired client may lock: any process of the user can reach the
+    // socket. The answer goes before the database-locked the lock pushes.
+    if (!isAssociated()) {
+        replyError(request, Error::AssociationFailed);
+        return;
+    }
     respond(request, Value::object());
     m_context.store.lock();
 }

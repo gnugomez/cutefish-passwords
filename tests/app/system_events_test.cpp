@@ -34,7 +34,10 @@ protected:
 
         manager = std::make_unique<dbus::Object>(services.get(), "/org/freedesktop/login1",
                                                  "org.freedesktop.login1.Manager");
-        manager->addMethod("GetSessionByPID", [](uint32_t) { return dbus::ObjectPath{kSessionPath}; });
+        manager->addMethod("GetSessionByPID", [this](uint32_t) {
+            ++sessionLookups;
+            return dbus::ObjectPath{kSessionPath};
+        });
         manager->addSignal("PrepareForSleep", "b");
         ASSERT_TRUE(manager->publish());
         logindSession = std::make_unique<dbus::Object>(services.get(), kSessionPath, "org.freedesktop.login1.Session");
@@ -45,8 +48,24 @@ protected:
         events = std::make_unique<BusSystemEvents>(listener.get(), listener.get());
         locks = events->screenLocked.connect([this] { ++screenLocks; });
         sleeps = events->aboutToSleep.connect([this] { ++sleepsComing; });
-        // Lets the subscriptions and the session lookup reach the bus.
-        runUntil(loop, [] { return false; }, std::chrono::milliseconds(200));
+        // The session lookup answered, its answer through the bus to the
+        // listener and handled there, and every subscription the listener
+        // asked for until then in place: the bus keeps each connection's
+        // messages in order.
+        ASSERT_TRUE(runUntil(loop, [this] { return sessionLookups == 1; }));
+        ASSERT_TRUE(roundTrip(*services));
+        ASSERT_TRUE(roundTrip(*listener));
+        ASSERT_TRUE(roundTrip(*listener));
+    }
+
+    // A call to the bus itself, answered after everything the connection
+    // sent before it.
+    bool roundTrip(dbus::Connection& connection)
+    {
+        const dbus::Proxy bus(&connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus");
+        bool answered = false;
+        dbus::PendingCall call = bus.callAsync("GetId", [&answered](const dbus::Reply&) { answered = true; });
+        return runUntil(loop, [&answered] { return answered; });
     }
 
     base::EventLoop loop;
@@ -60,6 +79,7 @@ protected:
     base::Subscription sleeps;
     int screenLocks = 0;
     int sleepsComing = 0;
+    int sessionLookups = 0;
 };
 
 } // namespace

@@ -4,6 +4,8 @@
 #include "browser/framing.h"
 #include "browser/host.h"
 
+#include "common/scratch_dir.h"
+
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -24,26 +26,9 @@
 using namespace passwords::browser;
 using namespace std::chrono_literals;
 
+using passwords::test::ScratchDir;
+
 namespace {
-
-class ScratchRuntime
-{
-public:
-    ScratchRuntime()
-    {
-        std::string pattern = (std::filesystem::temp_directory_path() / "passwords-host-XXXXXX").string();
-        if (::mkdtemp(pattern.data()))
-            path = pattern;
-    }
-    ~ScratchRuntime()
-    {
-        std::error_code error;
-        if (!path.empty())
-            std::filesystem::remove_all(path, error);
-    }
-
-    std::string path;
-};
 
 int listenAt(const std::string& path)
 {
@@ -152,9 +137,9 @@ int acceptWithin(int listener, std::chrono::milliseconds timeout)
 // browser sends meanwhile, and relays it once the socket answers.
 TEST(HostTest, StartsTheApplicationAndRelaysWhatWaited)
 {
-    ScratchRuntime runtime;
-    ASSERT_FALSE(runtime.path.empty());
-    const std::string socket = runtime.path + "/browser.socket";
+    ScratchDir runtime("passwords-host");
+    ASSERT_FALSE(runtime.path().empty());
+    const std::string socket = runtime.path() + "/browser.socket";
     std::atomic<int> starts = 0;
     std::atomic<int> listener = -1;
     std::thread application;
@@ -199,8 +184,8 @@ TEST(HostTest, StartsTheApplicationAndRelaysWhatWaited)
 // A running application is never started again.
 TEST(HostTest, ARunningApplicationIsNotStarted)
 {
-    ScratchRuntime runtime;
-    const std::string socket = runtime.path + "/browser.socket";
+    ScratchDir runtime("passwords-host");
+    const std::string socket = runtime.path() + "/browser.socket";
     const int listener = listenAt(socket);
     ASSERT_GE(listener, 0);
     int starts = 0;
@@ -226,8 +211,8 @@ TEST(HostTest, ARunningApplicationIsNotStarted)
 // given and ends, which the browser sees as the program not running.
 TEST(HostTest, GivesUpWhenTheApplicationNeverListens)
 {
-    ScratchRuntime runtime;
-    const std::string socket = runtime.path + "/browser.socket";
+    ScratchDir runtime("passwords-host");
+    const std::string socket = runtime.path() + "/browser.socket";
     HostOptions options;
     options.startTimeout = 200ms;
     options.retryInterval = 10ms;
@@ -242,23 +227,23 @@ TEST(HostTest, GivesUpWhenTheApplicationNeverListens)
 
 TEST(HostTest, EndsAtOnceWhenTheApplicationCannotBeStarted)
 {
-    ScratchRuntime runtime;
+    ScratchDir runtime("passwords-host");
     HostOptions options;
     options.startTimeout = 5s;
     options.startApplication = [] { return false; };
-    HostRun host(runtime.path + "/browser.socket", options);
+    HostRun host(runtime.path() + "/browser.socket", options);
     EXPECT_EQ(host.result(1s), 1);
 }
 
 // The browser going away while the application starts ends the host cleanly.
 TEST(HostTest, TheBrowserLeavingWhileItStartsEndsTheHost)
 {
-    ScratchRuntime runtime;
+    ScratchDir runtime("passwords-host");
     HostOptions options;
     options.startTimeout = 5s;
     options.retryInterval = 10ms;
     options.startApplication = [] { return true; };
-    HostRun host(runtime.path + "/browser.socket", options);
+    HostRun host(runtime.path() + "/browser.socket", options);
     host.closeInput();
     EXPECT_EQ(host.result(2s), 0);
 }
@@ -267,8 +252,8 @@ TEST(HostTest, TheBrowserLeavingWhileItStartsEndsTheHost)
 // started and the host waits for the browser as before.
 TEST(HostTest, WithoutAStarterNothingIsStarted)
 {
-    ScratchRuntime runtime;
-    const std::string socket = runtime.path + "/browser.socket";
+    ScratchDir runtime("passwords-host");
+    const std::string socket = runtime.path() + "/browser.socket";
     HostRun host(socket, HostOptions{});
     ASSERT_TRUE(host.send(R"({"action":"dropped"})"));
     EXPECT_EQ(host.result(300ms), std::nullopt);

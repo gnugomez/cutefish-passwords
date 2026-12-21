@@ -88,7 +88,7 @@ struct Importer::Impl
                 return;
             post([this, step, reply] {
                 if (cancelled) {
-                    finish("Cancelled");
+                    finish("Canceled");
                     return;
                 }
                 step(reply);
@@ -256,7 +256,7 @@ struct Importer::Impl
                 completed.reset();
                 promptPath.clear();
                 if (cancelled) {
-                    finish("Cancelled");
+                    finish("Canceled");
                     return;
                 }
                 afterUnlock(!dismissed);
@@ -534,7 +534,7 @@ void Importer::cancel()
     d->cancelled = true;
     if (!d->promptPath.empty()) {
         d->dismissOpenPrompt();
-        d->post([this] { d->finish("Cancelled"); });
+        d->post([this] { d->finish("Canceled"); });
     }
 }
 

@@ -105,7 +105,7 @@ Shell::Shell(Services& services, ShellOptions options)
     m_subscriptions.push_back(m_browser->unlockRequested.connect([this] { showUnlock(); }));
     m_subscriptions.push_back(m_unlock->declined.connect([this] {
         if (browser::Server* server = m_browser ? m_browser->server() : nullptr)
-            server->unlockDeclined();
+            server->unlockDismissed();
     }));
 
     m_copies = std::make_unique<app::CopyMerger>(m_services.session);
@@ -253,9 +253,9 @@ void Shell::showUnlock()
     // The main window in front already shows the form. Anything else is
     // raised only by a new window, which the compositor focuses as it maps.
     const bool inFront = m_main && m_main->window.window().isActive();
-    if (m_quitting || inFront || !m_unlock->show(UnlockReason{UnlockReason::Asker::Browser, {}})) {
+    if (m_quitting || inFront || !m_unlock->show(UnlockReason{UnlockReason::Asker::Browser, {}, {}})) {
         if (browser::Server* server = m_browser ? m_browser->server() : nullptr)
-            server->unlockDeclined();
+            server->unlockNotShown();
     }
 }
 

@@ -3,17 +3,23 @@
 
 #include "browser/framing.h"
 
+#include "common/scratch_dir.h"
+
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
 #include <optional>
 #include <poll.h>
 #include <spawn.h>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -22,27 +28,9 @@
 
 using namespace passwords::browser;
 
+using passwords::test::ScratchDir;
+
 namespace {
-
-// A scratch directory, owner-only as a runtime directory is.
-class ScratchRuntime
-{
-public:
-    ScratchRuntime()
-    {
-        char pattern[] = "/tmp/passwords-host-XXXXXX";
-        const char* made = ::mkdtemp(pattern);
-        if (made)
-            path = made;
-    }
-    ~ScratchRuntime()
-    {
-        if (!path.empty())
-            std::system(("rm -rf '" + path + "'").c_str());
-    }
-
-    std::string path;
-};
 
 bool writeAll(int fd, const std::string& bytes)
 {
@@ -81,9 +69,9 @@ std::optional<std::string> readMessage(int fd, FrameReader& reader)
 // input reaches the application's socket, and the answer comes back out.
 TEST(HostBinaryTest, RelaysOneMessageEachWay)
 {
-    ScratchRuntime runtime;
-    ASSERT_FALSE(runtime.path.empty());
-    const std::string socketPath = runtime.path + "/browser.socket";
+    ScratchDir runtime("passwords-host");
+    ASSERT_FALSE(runtime.path().empty());
+    const std::string socketPath = runtime.path() + "/browser.socket";
 
     const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     ASSERT_GE(listener, 0);
@@ -124,6 +112,25 @@ TEST(HostBinaryTest, RelaysOneMessageEachWay)
     ASSERT_GE(application, 0);
     FrameReader fromHost;
     EXPECT_EQ(readMessage(application, fromHost), request);
+
+    // Running, it writes no core file and lets no other process read it.
+    std::ifstream limits("/proc/" + std::to_string(child) + "/limits");
+    std::string line;
+    bool noCore = false;
+    while (std::getline(limits, line)) {
+        if (line.starts_with("Max core file size")) {
+            std::istringstream words(line.substr(std::string_view("Max core file size").size()));
+            std::string soft;
+            std::string hard;
+            words >> soft >> hard;
+            noCore = soft == "0" && hard == "0";
+        }
+    }
+    EXPECT_TRUE(noCore);
+    char target[4096];
+    errno = 0;
+    EXPECT_LT(::readlink(("/proc/" + std::to_string(child) + "/exe").c_str(), target, sizeof target), 0);
+    EXPECT_EQ(errno, EACCES);
 
     const std::string answer = R"({"action":"change-public-keys","success":"true"})";
     ASSERT_TRUE(writeAll(application, frame(answer)));

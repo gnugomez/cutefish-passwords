@@ -62,6 +62,8 @@ bool UnlockPrompt::show(const UnlockReason& reason)
     } else {
         content.title = tr("Unlock for an App");
         content.client = reason.name;
+        if (!reason.path.empty() && reason.path != reason.name)
+            content.notes.push_back(reason.path);
         content.message = tr("An app asks for a secret it keeps here. Enter the database’s password to let it "
                              "continue.");
     }

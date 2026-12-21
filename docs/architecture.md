@@ -44,8 +44,27 @@ show and hide them without depending on the protocol.
 `src/main.cpp` wires them. Nothing below `app` knows the event loop, and
 nothing below `ui` knows a view.
 
+The top-level `CMakeLists.txt` finds every dependency once, adds the
+layers as a plain list of subdirectories, and builds and installs the two
+executables (`cutefish-passwords` in the binary directory, the browser
+host in the libexec directory), the desktop file and the D-Bus service
+file (`org.cutefish.Passwords.service.in`, started with `--background`).
+`tests/` is added with `BUILD_TESTING`; the vault benchmark only with
+`-DPASSWORDS_BENCHMARKS=ON`. `PASSWORDS_HARDWARE_KEYS` (on) builds the
+libusb backend. An old `-DPASSWORDS_COMPONENTS=…` is ignored with a note.
+
+Both executables start by turning off core dumps (`src/hardening.h`), so
+an unlocked database never lands in a core file. The browser host also
+makes itself non-dumpable, which keeps other processes of the user from
+attaching to it or reading its memory through `/proc`. The application
+cannot: the desktop portal opens `/proc/<pid>/root` of the caller to
+place it, and refuses every request (file dialogs, opening links) from a
+process it cannot open. The application relies on the system's ptrace
+policy (Yama) instead.
+
 Library code never asks where the user's home is. Every path, the
-preferences file included, is handed in by `main.cpp`, so a test passes a
+preferences file included, is handed in by `main.cpp` (or, for the browser
+host, `browser/host_main.cpp`), so a test passes a
 temporary directory and cannot reach real data.
 
 ## kdbx
@@ -221,13 +240,13 @@ window connects them to the session. This keeps each view testable without
 a database file.
 
 `cutefish-passwords --quick` opens a small search window over the same
-session, centred and above other windows, from a keyboard shortcut; it
+session, centered and above other windows, from a keyboard shortcut; it
 closes when it loses the focus.
 
 The sidebar's category tiles keep 4.5:1 for their text and their glyphs
-against the theme's colours, whatever shows through the window: the light
+against the theme's colors, whatever shows through the window: the light
 tile is opaque, and a badge's glyph is white or dark, whichever reads on
-its colour (`ui::textOn`).
+its color (`ui::textOn`).
 
 ## Browsers
 
@@ -255,7 +274,7 @@ The server never releases a secret or changes the database on its own.
 access to a site's logins, saving a login, a new group, saving or using a
 passkey), and `shell::UnlockPrompt` asks for the password when a browser
 needs the locked database. All are `ui::PromptDialog`: a new toplevel
-without a title bar, so it cannot be dragged, centred on the screen and
+without a title bar, so it cannot be dragged, centered on the screen and
 kept above other windows, because the compositor focuses a window as it
 maps and gives no other way to take the focus from the browser. Its body
 is the menus' translucent glass with the compositor's blur behind the
@@ -286,8 +305,22 @@ in the prompt with the error under it; a key file remembered for the
 database is used with the password. On unlock the server pushes
 `database-unlocked` to every browser, on which the extension tests the
 association again and the page carries on to its logins, asking the
-site's access as usual. Cancelling answers nothing more and does not ask
+site's access as usual. Canceling answers nothing more and does not ask
 again until the next gesture. Locking withdraws every waiting question.
+
+A page cannot bring a dismissed question back in a loop: after the user
+dismisses the unlock prompt, or turns down, abandons or lets a pairing be
+withdrawn, nothing asks the same again for 10 seconds for every browser,
+and for a minute for the connection that asked (`ClientPolicy`'s
+`quietAfterDismiss` and `connectionQuietAfterDismiss`). Meanwhile an
+unlock request is answered as usual, that the database is not open, and a
+pairing is refused as canceled. Unlocking or locking ends the unlock's
+quiet time.
+
+`lock-database` is answered only for a paired client: an unpaired process
+that reaches the socket cannot lock the database. `get-databasehash` is
+not: the extension asks for it before it pairs and before it tests a
+pairing, and takes an error as a closed database.
 
 ## Keyring
 
@@ -308,7 +341,11 @@ starts the installed application with `--background` for the name, and
 asks the bus to read its configuration again; the session bus reads the
 user's data directory before the system's, so this file wins over another
 keyring's. Off, it removes the file if it is ours (a file another program
-wrote is left alone and shown). Another settings file given with
+wrote is left alone and shown). The file is ours when its first line is
+the one the application writes, or its `Exec` names this executable's
+exact path; a link at its place is never ours. It is written through a
+new file of a random name, created exclusively and never through a link,
+then renamed into place. Another settings file given with
 `--config` is another instance: it serves while it runs and writes no
 file.
 
@@ -319,7 +356,15 @@ that name keeps working unchanged. A sandboxed app's secret is an item with
 its `app_id` attribute, 64 random bytes made on first use and handed out
 only once saved; one imported from the previous keyring is handed out as
 it is. A dismissed unlock or a request the portal closes is answered
-cancelled.
+canceled.
+
+Only the desktop portal may ask for an app's secret: `RetrieveSecret` is
+answered only when its sender is the current owner of
+`org.freedesktop.portal.Desktop`, which the server watches (asynchronously,
+the owner cached and updated as it changes; a call that comes before the
+first answer waits for it). Any other sender gets AccessDenied, with no
+card and no item made. So a program on the bus cannot claim an app id, and
+`app` programs in the access lists come only from the portal.
 
 A locked database is asked for once for all waiting apps:
 `shell::KeyringPrompter` shows the unlock prompt the browsers use
@@ -401,7 +446,7 @@ names programs, not what they do with a secret once they have it.
 "Import from the Current Keyring…" copies every item of the keyring that
 has the name now into the group, before taking over, keeping each item's
 created and modified times; running it again copies only what changed.
-It shows its progress, can be cancelled, and reports what was imported,
+It shows its progress, can be canceled, and reports what was imported,
 updated, already there and not imported, with the reasons. The previous
 keyring keeps its own items, so going back loses nothing.
 
@@ -425,3 +470,22 @@ start a keyring at login. These are only shown, never run.
 Three kinds, as in the other applications: logic tests with no toolkit
 user interface, scenario tests that drive a window through the toolkit's
 test driver, and layout tests. Run them only through `ctest`.
+
+`tests/CMakeLists.txt` registers every binary with `passwords_add_test`
+and a kind (`logic`, `scenario`, `layout`, `benchmark`); scenario and layout
+binaries share a resource lock, so pure logic tests live in binaries of
+their own. Every test runs through `CMAKE_TEST_LAUNCHER`: the toolkit's
+`isolate.py` (vendored in `tests/common/`) gives it new user, mount and PID
+namespaces with a fresh `/tmp`, runtime directory and home over the real
+one, records any write under `.config`, `.local` or `.cache`, and starts a
+private bus with `dbus-run-session` and `tests/common/dbus-session.conf`.
+A binary that uses the bus is marked `BUS`: its `main()` (in
+`tests/common/main.cpp`) refuses to run unless the session bus is a
+private one that owns no keyring or desktop name, and a
+`<binary>-refuses-another-bus` test checks that it does. Scratch
+directories come from `tests/common/scratch_dir.h`, which aborts when it
+cannot make one.
+
+Timers and clocks are injected: the secrets server, the browser server and
+the session take a timer factory, so tests fire quiet times, waits and
+grace periods with fake timers instead of waiting.

@@ -392,13 +392,13 @@ TEST_F(ShellTest, FavouritesFromTheStarAndTheMenu)
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::Favourites));
     driver().layout();
     EXPECT_EQ(listedTitles(), std::vector<std::string>{"Mail"});
-    EXPECT_EQ(driver().text("header:listTitle"), "Favourites");
+    EXPECT_EQ(driver().text("header:listTitle"), "Favorites");
     EXPECT_TRUE(window().entryList().rows()[0].favourite);
     EXPECT_TRUE(driver().shows("entries:favourite:0"));
 
     // The context menu takes it back off; the place goes with the last one.
     window().entryList().contextMenuRequested.emit(uuidOf("Mail"), {200, 200});
-    ASSERT_TRUE(driver().choosePopupItem("Remove from Favourites"));
+    ASSERT_TRUE(driver().choosePopupItem("Remove from Favorites"));
     mail = session->findEntry(uuidOf("Mail"));
     EXPECT_EQ(std::ranges::find(mail->tags, "Favorite"), mail->tags.end());
     driver().layout();
@@ -406,7 +406,7 @@ TEST_F(ShellTest, FavouritesFromTheStarAndTheMenu)
 
     window().sidebar().selectByUser(std::string(ui::sidebar_ids::AllItems));
     window().entryList().contextMenuRequested.emit(uuidOf("Chat"), {200, 200});
-    ASSERT_TRUE(driver().choosePopupItem("Add to Favourites"));
+    ASSERT_TRUE(driver().choosePopupItem("Add to Favorites"));
     driver().layout();
     EXPECT_EQ(driver().text("sidebar:count:favourites"), "1");
 }

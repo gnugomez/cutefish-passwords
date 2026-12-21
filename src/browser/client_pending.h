@@ -20,6 +20,8 @@ struct ClientSession::Pending
     // Answers the request when the question is withdrawn by a timeout or a
     // new key exchange.
     std::function<void()> abandoned;
+    // Runs when the question goes without the user's answer.
+    std::function<void()> unanswered;
 };
 
 template<typename Decision, typename Start>

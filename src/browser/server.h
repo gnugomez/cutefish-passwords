@@ -68,11 +68,14 @@ public:
 
     // A browser asked for the database while it is locked and wants the
     // user to unlock it. Raised at most once until the database locks or
-    // unlocks again, or the user declined.
+    // unlocks again, or the question ends.
     cutefish::base::Signal<> unlockRequested;
-    // The user dismissed the unlock that was asked for, or it was not
-    // shown: the next request to unlock asks again.
-    void unlockDeclined();
+    // The user dismissed the unlock that was asked for: nothing asks again
+    // for the policy's quiet times (ClientPolicy::quietAfterDismiss).
+    void unlockDismissed();
+    // The unlock was not shown (the main window is in front, where the
+    // form is): the next request to unlock asks again.
+    void unlockNotShown();
 
 private:
     class Connection;

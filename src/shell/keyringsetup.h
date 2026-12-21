@@ -17,9 +17,10 @@ std::string activationFilePath(const std::string& dataHome, const std::string& b
 
 enum class ActivationFile {
     Missing,
-    // Names `executable` (by path or file name).
+    // A regular file that starts with the line this application writes
+    // first, or whose Exec is `executable` exactly.
     Ours,
-    // Another program's, left alone.
+    // Another program's, left alone; a link at the path is always another's.
     Another,
 };
 
@@ -39,9 +40,11 @@ enum class FileResult {
     Failed,
 };
 
-// Writes the file, making its directory, through a new file renamed into
+// Writes the file, making its directory, through a new file of a random
+// name, created exclusively and never through a link, then renamed into
 // place (the bus watches the directory for that). Another program's file
-// is never replaced.
+// is never replaced, also when it appears while this writes; a directory
+// that is a link fails.
 FileResult installActivationFile(const std::string& path, const std::string& busName, const std::string& executable,
                                  const std::vector<std::string>& arguments);
 // Removes it when it is ours; another program's stays.

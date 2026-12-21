@@ -128,6 +128,46 @@ TEST(ShellLogic, TheActivationFileIsOursAloneToChange)
     EXPECT_EQ(installActivationFile(path, "org.freedesktop.secrets", program, {}), FileResult::OwnedByAnother);
     EXPECT_EQ(removeActivationFile(path, program), FileResult::OwnedByAnother);
     EXPECT_TRUE(std::filesystem::exists(path));
+
+    // A file that only shares the program's file name is another's.
+    { std::ofstream(path) << "[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/opt/other/cutefish-passwords\n"; }
+    EXPECT_EQ(activationFileState(path, program), ActivationFile::Another);
+    // One without the first line, naming this very program, is ours.
+    { std::ofstream(path) << "[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/usr/bin/cutefish-passwords\n"; }
+    EXPECT_EQ(activationFileState(path, program), ActivationFile::Ours);
+}
+
+TEST(ShellLogic, TheActivationFileIsNeverWrittenThroughALink)
+{
+    app::test::ScratchDir scratch;
+    const std::string program = "/usr/bin/cutefish-passwords";
+    const std::string path = activationFilePath(scratch.path(), "org.freedesktop.secrets");
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    const std::string target = scratch.file("elsewhere.service");
+    { std::ofstream(target) << activationFileText("org.freedesktop.secrets", program, {"--background"}); }
+    std::filesystem::create_symlink(target, path);
+    EXPECT_EQ(activationFileState(path, program), ActivationFile::Another);
+    EXPECT_EQ(installActivationFile(path, "org.freedesktop.secrets", program, {}), FileResult::OwnedByAnother);
+    EXPECT_EQ(removeActivationFile(path, program), FileResult::OwnedByAnother);
+    EXPECT_TRUE(std::filesystem::is_symlink(path));
+    EXPECT_EQ(app::test::contents(target), activationFileText("org.freedesktop.secrets", program, {"--background"}));
+
+    // Nor into a directory that is a link.
+    app::test::ScratchDir other;
+    const std::string linked = activationFilePath(other.path(), "org.freedesktop.secrets");
+    std::filesystem::create_directories(other.file("dbus-1"));
+    std::filesystem::create_directory(other.file("real"));
+    std::filesystem::create_directory_symlink(other.file("real"), other.file("dbus-1/services"));
+    EXPECT_EQ(installActivationFile(linked, "org.freedesktop.secrets", program, {}), FileResult::Failed);
+    EXPECT_TRUE(std::filesystem::is_empty(other.file("real")));
+
+    // A leftover temporary file of an earlier attempt is no obstacle.
+    app::test::ScratchDir third;
+    const std::string fresh = activationFilePath(third.path(), "org.freedesktop.secrets");
+    std::filesystem::create_directories(std::filesystem::path(fresh).parent_path());
+    { std::ofstream(std::filesystem::path(fresh).parent_path() / ".~org.freedesktop.secrets.service.1.tmp") << "x"; }
+    EXPECT_EQ(installActivationFile(fresh, "org.freedesktop.secrets", program, {}), FileResult::Done);
+    EXPECT_EQ(activationFileState(fresh, program), ActivationFile::Ours);
 }
 
 TEST(ShellLogic, HandOverStepsNameTheUnitsOnly)
@@ -166,7 +206,7 @@ TEST(ShellLogic, ProgramsAreNamedByWhatTheUserKnows)
     EXPECT_EQ(direct.notes, (std::vector<std::string>{"/usr/bin/mail-reader"}));
     const ProgramName through = programName({Kind::Executable, "/usr/bin/mail-reader", "/usr/bin/lookup-tool"});
     EXPECT_EQ(through.name, "mail-reader");
-    EXPECT_EQ(through.notes, (std::vector<std::string>{"/usr/bin/mail-reader", "Through lookup-tool"}));
+    EXPECT_EQ(through.notes, (std::vector<std::string>{"/usr/bin/mail-reader", "Through /usr/bin/lookup-tool"}));
     const ProgramName script = programName({Kind::Script, "/home/sam/bin/sync.py", "/usr/bin/python3"});
     EXPECT_EQ(script.name, "sync.py");
     const ProgramName typed = programName({Kind::Terminal, "/usr/bin/term", "/usr/bin/lookup-tool"});
@@ -174,6 +214,8 @@ TEST(ShellLogic, ProgramsAreNamedByWhatTheUserKnows)
     const ProgramName service = programName({Kind::Service, "backup.service", "/usr/bin/lookup-tool"});
     EXPECT_EQ(service.name, "lookup-tool (run by backup.service)");
     EXPECT_EQ(programName({Kind::App, "org.example.Notes", ""}).name, "org.example.Notes");
+    const ProgramName unknown = programName({Kind::Unknown, "", "/usr/bin/lookup-tool"});
+    EXPECT_EQ(unknown.notes, (std::vector<std::string>{"Through /usr/bin/lookup-tool"}));
 }
 
 TEST(ShellLogic, TheAccessCardSaysWhoWantsWhat)
