@@ -7,6 +7,7 @@
 #include "browser/codec.h"
 #include "browser/framing.h"
 
+#include <algorithm>
 #include <ctime>
 
 using cutefish::base::json::Value;
@@ -39,6 +40,17 @@ std::string associationKey(std::string_view name)
 std::string associationCreatedKey(std::string_view name)
 {
     return std::string(kCreatedPrefix) + std::string(name);
+}
+
+std::vector<std::string> associationNames(const model::Database& database)
+{
+    std::vector<std::string> names;
+    for (const model::CustomDataItem& item : database.meta.customData) {
+        if (item.key.starts_with(kAssociationPrefix) && item.key.size() > kAssociationPrefix.size())
+            names.push_back(item.key.substr(kAssociationPrefix.size()));
+    }
+    std::sort(names.begin(), names.end());
+    return names;
 }
 
 static const std::string* metaCustomData(const model::Database& database, std::string_view key)

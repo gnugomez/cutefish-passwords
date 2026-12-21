@@ -273,6 +273,29 @@ public:
     // Why the last change of credentials failed; nullopt when it did not.
     std::optional<UnlockError> credentialFailure() const { return m_credentialFailure; }
 
+    // What the open database's key was derived with; nullopt when not
+    // unlocked.
+    std::optional<kdbx::KdfParameters> kdfParameters() const;
+
+    // Importing and saving a copy -------------------------------------------
+
+    // Reads and decrypts another database with its own credentials on the
+    // pool, for an import; its hardware key, if any, is asked as for an
+    // unlock. `done` gets the error or the database, and is not called when
+    // the session goes first. False while another is being read.
+    bool readDatabase(const std::string& path, Credentials credentials,
+                      std::function<void(std::optional<UnlockError>, std::optional<model::Database>)> done);
+    bool isReadingDatabase() const { return m_readJob.isPending(); }
+    // Applies an import as one edit, so that one save writes it all; as
+    // the other edits, only while Unlocked. False when nothing changed.
+    bool importEntries(const std::function<bool(model::Database&, model::Time)>& apply);
+    // Writes the database as it is now to a new file at `path`, encrypted
+    // as the database is so that the same credentials open it, on the pool.
+    // A file there already is not replaced. `done` gets the outcome, and is
+    // not called when the session goes first. False when not unlocked or a
+    // copy is being written.
+    bool saveCopy(const std::string& path, std::function<void(vault::StorageError)> done);
+
     // The hardware key the database is open with; nullopt without one.
     std::optional<hardware::KeySlot> hardwareKey() const;
     bool hardwareKeysSupported() const;
@@ -431,6 +454,9 @@ private:
     // Reading unmerged copies, beside the other jobs: it changes nothing
     // until it is back on the loop.
     cutefish::base::Job m_copiesJob;
+    // Reading another database for an import, and writing a copy.
+    cutefish::base::Job m_readJob;
+    cutefish::base::Job m_saveCopyJob;
     // Of the save running.
     uint64_t m_runningGeneration = 0;
     uint64_t m_runningKeyGeneration = 0;

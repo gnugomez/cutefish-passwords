@@ -4,7 +4,9 @@
 #include "fixture.h"
 
 #include "app/clipboard_guard.h"
+#include "shell/settingscontroller.h"
 #include "ui/entrylist.h"
+#include "ui/settingswindow.h"
 #include "vault/editing.h"
 #include "vault/search.h"
 
@@ -12,6 +14,8 @@
 #include "ui/keys.h"
 #include "ui/test_input.h"
 #include "ui/window.h"
+
+#include <filesystem>
 
 #include <sys/stat.h>
 
@@ -77,6 +81,7 @@ static ShellOptions shellOptions(int& exits, const BrowserOptions& browser, cons
     options.browser = browser;
     options.keyring = keyring;
     options.backupDirectory = backups;
+    options.trashDirectory = std::filesystem::path(backups).parent_path().string() + "/Trash";
     return options;
 }
 
@@ -137,6 +142,20 @@ std::unique_ptr<TestDriver> ShellTest::dialogDriver()
     if (!dialog)
         return nullptr;
     auto result = std::make_unique<TestDriver>(*dialog, reportFailure);
+    result->setKeyboardFocus(true);
+    result->setActive(true);
+    result->layout();
+    return result;
+}
+
+std::unique_ptr<TestDriver> ShellTest::openSettings(ui::SettingsSection section)
+{
+    shell->settings()->open();
+    ui::SettingsWindow& settings = shell->settings()->settingsWindow();
+    settings.setSection(section);
+    if (!settings.window())
+        return nullptr;
+    auto result = std::make_unique<TestDriver>(*settings.window(), reportFailure);
     result->setKeyboardFocus(true);
     result->setActive(true);
     result->layout();

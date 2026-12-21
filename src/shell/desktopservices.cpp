@@ -31,6 +31,17 @@ static std::vector<FileChooser::Filter> databaseFilters()
     return {databases, all};
 }
 
+static std::vector<FileChooser::Filter> importFilters()
+{
+    FileChooser::Filter importable;
+    importable.name = tr("Exports and databases");
+    importable.patterns = {"*.csv", "*.kdbx"};
+    FileChooser::Filter all;
+    all.name = tr("All files");
+    all.patterns = {"*"};
+    return {importable, all};
+}
+
 void PortalFileDialogs::choose(const Request& request, std::function<void(std::optional<std::string> path)> done)
 {
     if (m_chooser) {
@@ -68,6 +79,19 @@ void PortalFileDialogs::choose(const Request& request, std::function<void(std::o
         chooser.setMode(FileChooser::Mode::OpenFolder);
         chooser.setTitle(tr("Choose Backup Folder"));
         chooser.setAcceptLabel(tr("Choose"));
+        break;
+    case Purpose::ImportFile:
+        chooser.setMode(FileChooser::Mode::OpenFile);
+        chooser.setTitle(tr("Import Passwords"));
+        chooser.setAcceptLabel(tr("Import"));
+        chooser.setFilters(importFilters());
+        break;
+    case Purpose::SaveCopy:
+        chooser.setMode(FileChooser::Mode::SaveFile);
+        chooser.setTitle(tr("Save a Copy"));
+        chooser.setAcceptLabel(tr("Save"));
+        chooser.setFilters(databaseFilters());
+        chooser.setCurrentFile(request.suggestedName);
         break;
     }
     auto shared = std::make_shared<std::function<void(std::optional<std::string>)>>(std::move(done));
@@ -115,6 +139,16 @@ void DesktopUrlOpener::revealFolder(const std::string& path)
     const cutefish::base::dbus::Proxy proxy(bus, kFileManagerService, "/org/freedesktop/FileManager1",
                                             kFileManagerService);
     proxy.send("ShowFolders", std::vector<std::string>{cutefish::base::url::fromLocalFile(path)}, std::string());
+}
+
+void DesktopUrlOpener::revealFile(const std::string& path)
+{
+    cutefish::base::dbus::Connection* bus = cutefish::base::dbus::Connection::session();
+    if (!bus)
+        return;
+    const cutefish::base::dbus::Proxy proxy(bus, kFileManagerService, "/org/freedesktop/FileManager1",
+                                            kFileManagerService);
+    proxy.send("ShowItems", std::vector<std::string>{cutefish::base::url::fromLocalFile(path)}, std::string());
 }
 
 } // namespace passwords::shell

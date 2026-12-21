@@ -37,6 +37,7 @@ public:
     // Through the file manager's bus service, when one runs or can start.
     bool canRevealFolders() override;
     void revealFolder(const std::string& path) override;
+    void revealFile(const std::string& path) override;
 
 private:
     std::optional<bool> m_canReveal;

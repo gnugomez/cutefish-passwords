@@ -10,7 +10,6 @@
 #include "base/i18n.h"
 #include "ui/button.h"
 #include "ui/color_provider.h"
-#include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/painter.h"
 #include "ui/switch.h"
@@ -25,8 +24,6 @@ using cutefish::i18n::tr;
 
 namespace passwords::ui {
 
-static constexpr double kNoteSpacing = 6;
-static constexpr double kChevron = 16;
 static constexpr size_t kFailuresShown = 50;
 
 static std::string joinedLines(const std::vector<std::string>& lines)
@@ -39,109 +36,6 @@ static std::string joinedLines(const std::vector<std::string>& lines)
     }
     return text;
 }
-
-NavigationRow::NavigationRow(std::string label)
-{
-    setLayoutHints(fillingWidth());
-    m_label = addChild<Label>(std::move(label));
-    m_label->setElide(Label::Elide::Right);
-    m_value = addChild<Label>();
-    m_chevron = addChild<Icon>("chevron-right-small", kChevron);
-}
-
-SizeF NavigationRow::sizeHint() const
-{
-    return {0, metrics::rowHeight};
-}
-
-void NavigationRow::layout()
-{
-    const double scale = scaleOf(this);
-    const double width = geometry().width;
-    const double height = geometry().height;
-    const double chevronX = snap(width - metrics::cardHorizontalPadding - kChevron, scale);
-    m_chevron->setColor(ColorId::DisabledText);
-    m_chevron->setGeometry({chevronX, snap((height - kChevron) / 2, scale), kChevron, kChevron});
-    const double valueWidth = std::ceil(m_value->sizeHint().width);
-    const double valueX = snap(chevronX - metrics::buttonSpacing / 2 - valueWidth, scale);
-    m_label->setColor(ColorId::Text);
-    m_value->setColor(ColorId::DisabledText);
-    const double baseline = rowBaseline(m_label, height, scale);
-    m_value->setGeometry({valueX, baseline - m_value->baselineOffset(), valueWidth, m_value->sizeHint().height});
-    m_label->setGeometry({metrics::cardHorizontalPadding, baseline - m_label->baselineOffset(),
-                          std::max(0.0, valueX - metrics::rowSpacing - metrics::cardHorizontalPadding),
-                          m_label->sizeHint().height});
-}
-
-void NavigationRow::pointerPress(const PointerEvent& event)
-{
-    m_pressed = event.button == MouseButton::Left;
-}
-
-void NavigationRow::pointerRelease(const PointerEvent& event)
-{
-    const bool clicked = m_pressed && event.button == MouseButton::Left && localRect().contains(event.position);
-    m_pressed = false;
-    if (clicked && onClicked)
-        onClicked();
-}
-
-// A step: its title over a sentence, and a button at the end.
-class KeyringView::StepRow : public CardRow
-{
-public:
-    explicit StepRow(const std::string& name)
-    {
-        setName(name + "Row");
-        setLayoutHints(fillingWidth());
-        title = addChild<Label>();
-        title->setElide(Label::Elide::Right);
-        detail = addChild<Label>();
-        detail->setName(name + "Detail");
-        detail->setFontSize(std::max(1.0, Theme::current().fontSize() - 1));
-        detail->setWrap(true);
-        button = addChild<Button>();
-        button->setName(name);
-    }
-
-    Label* title;
-    Label* detail;
-    Button* button;
-
-    SizeF sizeHint() const override { return {0, metrics::twoLineRowHeight}; }
-
-    double heightForWidth(double width) const override
-    {
-        const double text = std::ceil(title->sizeHint().height) + std::ceil(detail->heightForWidth(textWidth(width)));
-        return std::max(metrics::twoLineRowHeight, text + 2 * metrics::cardVerticalPadding);
-    }
-
-protected:
-    double textWidth(double width) const
-    {
-        const double buttonWidth = button->isVisible() ? std::ceil(button->sizeHint().width) + metrics::rowSpacing : 0;
-        return std::max(1.0, width - 2 * metrics::cardHorizontalPadding - buttonWidth);
-    }
-
-    void layout() override
-    {
-        const double scale = scaleOf(this);
-        const double width = geometry().width;
-        const double height = geometry().height;
-        const SizeF size = button->sizeHint();
-        const double buttonWidth = std::ceil(size.width);
-        button->setGeometry({snap(width - metrics::cardHorizontalPadding - buttonWidth, scale),
-                             snap((height - size.height) / 2, scale), buttonWidth, size.height});
-        const double inner = textWidth(width);
-        const double titleHeight = std::ceil(title->sizeHint().height);
-        const double detailHeight = std::ceil(detail->heightForWidth(inner));
-        const double top = snap((height - titleHeight - detailHeight) / 2, scale);
-        title->setColor(ColorId::Text);
-        detail->setColor(ColorId::DisabledText);
-        title->setGeometry({metrics::cardHorizontalPadding, top, inner, titleHeight});
-        detail->setGeometry({metrics::cardHorizontalPadding, top + titleHeight, inner, detailHeight});
-    }
-};
 
 // Lines to read exactly, as commands, in a card of their own, with Copy
 // under them when there is something to copy.
@@ -229,90 +123,88 @@ protected:
     }
 };
 
-static Label* valueLabel(SettingRow* row, const std::string& name)
+KeyringView::KeyringView(SettingsContext& context)
+    : SettingsPage(context, "page:keyring")
 {
-    auto* label = row->setControl<Label>();
-    label->setName(name);
-    label->setColor(ColorId::DisabledText);
-    return label;
-}
-
-KeyringView::KeyringView()
-{
-    setName("keyring");
-    m_serveCard = addChild<Card>();
-    auto* serve = m_serveCard->addChild<SettingRow>(std::string());
-    m_switch = serve->setControl<Switch>();
+    m_intro = add<PageIntro>("keyring:intro", "settings-keyring", PasswordsColor::SettingsKeyring);
+    m_intro->text()->setName("keyring:about");
+    m_serveCard = add<Card>();
+    m_switchRow = m_serveCard->addChild<SettingRow>(std::string());
+    m_switch = m_switchRow->setControl<Switch>();
     m_switch->setName("keyring:enabled");
     m_switch->onToggled = [this](bool on) {
-        m_data.enabled = on;
-        toggled.emit(on);
+        data().keyring.enabled = on;
+        m_context.commit();
     };
-    auto* group = m_serveCard->addChild<SettingRow>(std::string());
-    group->setSeparatorVisible(false);
-    m_group = valueLabel(group, "keyring:group");
-    m_status = addChild<Footnote>();
+    m_state = m_serveCard->addChild<StatusRow>("keyring:state");
+    m_groupRow = m_serveCard->addChild<SettingRow>(std::string());
+    m_groupRow->setSeparatorVisible(false);
+    m_group = valueLabel(m_groupRow, "keyring:group");
+    m_status = add<Footnote>();
     m_status->setName("keyring:status");
-    m_about = addChild<Footnote>();
-    m_about->setName("keyring:about");
-    m_askCard = addChild<Card>();
-    auto* ask = m_askCard->addChild<SettingRow>(std::string());
-    ask->setSeparatorVisible(false);
-    m_ask = ask->setControl<Switch>();
+    m_askCard = add<Card>();
+    m_askRow = m_askCard->addChild<SettingRow>(std::string());
+    m_askRow->setSeparatorVisible(false);
+    m_ask = m_askRow->setControl<Switch>();
     m_ask->setName("keyring:ask");
     m_ask->onToggled = [this](bool on) {
-        m_data.askBeforeAccess = on;
-        updateControls();
-        askToggled.emit(on);
+        data().keyring.askBeforeAccess = on;
+        update();
+        m_context.commit();
     };
-    m_askNote = addChild<Footnote>();
+    m_askNote = add<Footnote>();
     m_askNote->setName("keyring:askNote");
 
-    m_moveLabel = addChild<SectionLabel>();
-    m_moveCard = addChild<Card>();
-    m_import = m_moveCard->addChild<StepRow>("keyring:import");
-    m_import->button->onClicked = [this] {
-        action.emit(m_data.importing ? KeyringAction::CancelImport : KeyringAction::Import, std::string());
+    m_moveLabel = add<SectionLabel>();
+    m_moveCard = add<Card>();
+    m_import = m_moveCard->addChild<DetailRow>("keyring:import");
+    m_import->button()->onClicked = [this] {
+        m_context.keyringAction.emit(keyring().importing ? KeyringAction::CancelImport : KeyringAction::Import,
+                                     std::string());
     };
-    m_report = m_moveCard->addChild<StepRow>("keyring:report");
-    m_report->button->onClicked = [this] { pageRequested.emit(Page::Report); };
-    m_handOver = m_moveCard->addChild<StepRow>("keyring:handOver");
+    m_report = m_moveCard->addChild<DetailRow>("keyring:report");
+    m_report->button()->onClicked = [this] { setPage(Page::Report); };
+    m_handOver = m_moveCard->addChild<DetailRow>("keyring:handOver");
     m_handOver->setSeparatorVisible(false);
-    m_handOver->button->onClicked = [this] { pageRequested.emit(Page::HandOver); };
-    m_moveNote = addChild<Footnote>();
+    m_handOver->button()->onClicked = [this] { setPage(Page::HandOver); };
+    m_moveNote = add<Footnote>();
     m_moveNote->setName("keyring:moveNote");
 
-    m_countsCard = addChild<Card>();
+    m_countsCard = add<Card>();
     m_imported = valueLabel(m_countsCard->addChild<SettingRow>(std::string()), "keyring:imported");
     m_updated = valueLabel(m_countsCard->addChild<SettingRow>(std::string()), "keyring:updated");
     m_unchanged = valueLabel(m_countsCard->addChild<SettingRow>(std::string()), "keyring:unchanged");
     auto* failed = m_countsCard->addChild<SettingRow>(std::string());
     failed->setSeparatorVisible(false);
     m_failed = valueLabel(failed, "keyring:failed");
-    m_reportError = addChild<Footnote>();
+    m_reportError = add<Footnote>();
     m_reportError->setName("keyring:reportError");
     m_reportError->setProblem(true);
-    m_failuresLabel = addChild<SectionLabel>();
-    m_failures = addChild<CodeCard>("keyring:failures", false);
+    m_failuresLabel = add<SectionLabel>();
+    m_failures = add<CodeCard>("keyring:failures", false);
     m_failures->text->setFontFamily(std::string());
     m_failures->text->setWrapAnywhere(false);
-    m_reportNote = addChild<Footnote>();
-    m_showHandOver = addChild<LinkLabel>();
+    m_reportNote = add<Footnote>();
+    m_showHandOver = add<LinkLabel>();
     m_showHandOver->setName("keyring:showHandOver");
-    m_showHandOver->onClicked = [this] { pageRequested.emit(Page::HandOver); };
+    m_showHandOver->onClicked = [this] { setPage(Page::HandOver); };
 
-    m_handOverText = addChild<TextBlock>("keyring:handOverText");
-    m_commands = addChild<CodeCard>("keyring:commands", true);
+    m_handOverText = add<TextBlock>("keyring:handOverText");
+    m_commands = add<CodeCard>("keyring:commands", true);
     m_commands->copy->setName("keyring:copyCommands");
-    m_commands->copy->onClicked = [this] { action.emit(KeyringAction::Copy, joinedLines(m_data.handOverCommands)); };
-    m_loginText = addChild<TextBlock>("keyring:loginText");
-    m_loginLines = addChild<CodeCard>("keyring:loginLines", false);
-    m_backLabel = addChild<SectionLabel>();
-    m_backText = addChild<TextBlock>("keyring:backText");
-    m_backCommands = addChild<CodeCard>("keyring:backCommands", true);
+    m_commands->copy->onClicked = [this] {
+        m_context.keyringAction.emit(KeyringAction::Copy, joinedLines(keyring().handOverCommands));
+    };
+    m_loginText = add<TextBlock>("keyring:loginText");
+    m_loginLines = add<CodeCard>("keyring:loginLines", false);
+    m_backLabel = add<SectionLabel>();
+    m_backText = add<TextBlock>("keyring:backText");
+    m_backCommands = add<CodeCard>("keyring:backCommands", true);
     m_backCommands->copy->setName("keyring:copyBack");
-    m_backCommands->copy->onClicked = [this] { action.emit(KeyringAction::Copy, joinedLines(m_data.backCommands)); };
-    m_backNote = addChild<Footnote>();
+    m_backCommands->copy->onClicked = [this] {
+        m_context.keyringAction.emit(KeyringAction::Copy, joinedLines(keyring().backCommands));
+    };
+    m_backNote = add<Footnote>();
     m_backNote->setName("keyring:backNote");
 
     retranslate();
@@ -320,16 +212,22 @@ KeyringView::KeyringView()
 
 KeyringView::~KeyringView() = default;
 
-void KeyringView::setData(const KeyringData& data)
-{
-    m_data = data;
-    updateControls();
-}
-
 void KeyringView::setPage(Page page)
 {
+    if (page == m_page)
+        return;
     m_page = page;
-    updateControls();
+    setScrollPosition({0, 0});
+    update();
+    m_context.subPageChanged.emit();
+}
+
+bool KeyringView::back()
+{
+    if (m_page == Page::Overview)
+        return false;
+    setPage(Page::Overview);
+    return true;
 }
 
 std::string KeyringView::title() const
@@ -338,7 +236,7 @@ std::string KeyringView::title() const
     case Page::Overview:
         return tr("Keyring");
     case Page::Report:
-        return tr("Import");
+        return tr("Last Import");
     case Page::HandOver:
         return tr("Hand Over");
     }
@@ -350,9 +248,9 @@ static std::string ownerName(const KeyringData& data)
     return data.owner.empty() ? std::string(tr("Another program")) : "“" + data.owner + "”";
 }
 
-void KeyringView::updateControls()
+void KeyringView::update()
 {
-    const KeyringData& data = m_data;
+    const KeyringData& data = keyring();
     const bool serving = data.status == KeyringData::Status::Serving;
     m_switch->setChecked(data.enabled);
     m_group->setText(data.group);
@@ -367,16 +265,22 @@ void KeyringView::updateControls()
     bool problem = false;
     switch (data.status) {
     case KeyringData::Status::Off:
+        m_state->setState(StatusState::Off, data.enabled ? tr("Starting") : tr("Off"));
         break;
     case KeyringData::Status::Serving:
+        m_state->setState(StatusState::On, tr("Answering Apps"));
         status = tr("Apps keep their secrets here now.");
         break;
     case KeyringData::Status::Taken:
+        m_state->setState(StatusState::Waiting, data.owner.empty()
+                                                    ? std::string(tr("Another Program Answers"))
+                                                    : format(tr("“{owner}” Answers"), {{"owner", data.owner}}));
         status = format(tr("{owner} is the keyring now. Passwords takes over as soon as it stops: see Hand Over "
                            "below."),
                         {{"owner", ownerName(data)}});
         break;
     case KeyringData::Status::Failed:
+        m_state->setState(StatusState::Problem, tr("Not Working"));
         status = format(tr("The keyring can’t start: {reason}"), {{"reason", data.error}});
         problem = true;
         break;
@@ -391,31 +295,31 @@ void KeyringView::updateControls()
     m_status->setText(status);
     m_status->setProblem(problem);
 
-    m_import->title->setText(tr("Import from the Current Keyring"));
+    m_import->title()->setText(tr("Import from the Current Keyring"));
     if (data.importing) {
-        m_import->detail->setText(data.importItems == 0
-                                      ? std::string(tr("Reading the keyring…"))
-                                      : format(tr("Copying “{collection}”: {item} of {count}…"),
-                                               {{"collection", data.importCollection},
-                                                {"item", std::to_string(data.importItem)},
-                                                {"count", std::to_string(data.importItems)}}));
-        m_import->button->setText(tr("Cancel"));
+        m_import->detail()->setText(data.importItems == 0
+                                        ? std::string(tr("Reading the keyring…"))
+                                        : format(tr("Copying “{collection}”: {item} of {count}…"),
+                                                 {{"collection", data.importCollection},
+                                                  {"item", std::to_string(data.importItem)},
+                                                  {"count", std::to_string(data.importItems)}}));
+        m_import->button()->setText(tr("Cancel"));
     } else if (serving) {
-        m_import->detail->setText(tr("Passwords is the keyring now: there is no other to import from."));
-        m_import->button->setText(tr("Import…"));
+        m_import->detail()->setText(tr("Passwords is the keyring now: there is no other to import from."));
+        m_import->button()->setText(tr("Import…"));
     } else {
-        m_import->detail->setText(data.databaseUnlocked
-                                      ? format(tr("Copies every item into the group “{group}”. The current keyring "
-                                                  "keeps its own."),
-                                               {{"group", data.group}})
-                                      : std::string(tr("Unlock the database to import.")));
-        m_import->button->setText(tr("Import…"));
+        m_import->detail()->setText(data.databaseUnlocked
+                                        ? format(tr("Copies every item into the group “{group}”. The current "
+                                                    "keyring keeps its own."),
+                                                 {{"group", data.group}})
+                                        : std::string(tr("Unlock the database to import.")));
+        m_import->button()->setText(tr("Import…"));
     }
-    m_import->button->setEnabled(data.importing || (data.databaseUnlocked && !serving));
+    m_import->button()->setEnabled(data.importing || (data.databaseUnlocked && !serving));
 
     const bool reported = data.hasReport && !data.importing;
     m_report->setVisible(reported);
-    m_report->title->setText(tr("Last Import"));
+    m_report->title()->setText(tr("Last Import"));
     std::string summary;
     if (!data.report.error.empty()) {
         summary = data.report.error;
@@ -426,15 +330,15 @@ void KeyringView::updateControls()
                           {"unchanged", std::to_string(data.report.unchanged)},
                           {"failed", std::to_string(data.report.failed)}});
     }
-    m_report->detail->setText(summary);
-    m_report->button->setText(tr("Details…"));
+    m_report->detail()->setText(summary);
+    m_report->button()->setText(tr("Details…"));
 
     const bool taken = data.status == KeyringData::Status::Taken;
     m_handOver->setVisible(taken);
-    m_handOver->title->setText(tr("Hand Over"));
-    m_handOver->detail->setText(format(tr("Let Passwords answer apps in place of {owner}."),
-                                       {{"owner", ownerName(data)}}));
-    m_handOver->button->setText(tr("Steps…"));
+    m_handOver->title()->setText(tr("Hand Over"));
+    m_handOver->detail()->setText(format(tr("Let Passwords answer apps in place of {owner}."),
+                                         {{"owner", ownerName(data)}}));
+    m_handOver->button()->setText(tr("Steps…"));
     m_import->setSeparatorVisible(reported || taken);
     m_report->setSeparatorVisible(taken);
     m_moveNote->setText(format(tr("Import first, then look through the items in the group “{group}”. When "
@@ -487,12 +391,15 @@ void KeyringView::updateControls()
                                   "has its own."),
                                {{"group", data.group}}));
 
+    // A page whose subject went away goes back to the overview.
+    if ((m_page == Page::Report && !reported) || (m_page == Page::HandOver && !taken))
+        m_page = Page::Overview;
     const bool overview = m_page == Page::Overview;
     const bool report = m_page == Page::Report;
     const bool handOver = m_page == Page::HandOver;
+    m_intro->setVisible(overview);
     m_serveCard->setVisible(overview);
     m_status->setVisible(overview && !status.empty());
-    m_about->setVisible(overview);
     m_askCard->setVisible(overview && data.enabled);
     m_askNote->setVisible(overview && data.enabled);
     m_moveLabel->setVisible(overview);
@@ -512,19 +419,19 @@ void KeyringView::updateControls()
     m_backText->setVisible(handOver);
     m_backCommands->setVisible(handOver && back);
     m_backNote->setVisible(handOver);
-    requestLayout();
-    for (View* block : blocks())
-        block->requestLayout();
+    relayout();
 }
 
 void KeyringView::retranslate()
 {
-    static_cast<SettingRow*>(m_switch->parent())->label()->setText(tr("Store Secrets for Other Apps"));
-    static_cast<SettingRow*>(m_group->parent())->label()->setText(tr("Group"));
-    m_about->setText(tr("Apps that keep passwords and keys in the desktop’s keyring keep them in this database "
-                        "instead, and the database is unlocked for them when they ask. While this is on, Passwords "
-                        "keeps running after its window closes."));
-    static_cast<SettingRow*>(m_ask->parent())->label()->setText(tr("Ask Before an App Uses Another App’s Secret"));
+    m_intro->title()->setText(tr("Keyring"));
+    m_intro->text()->setText(tr("Apps that keep passwords and keys in the desktop’s keyring keep them in this "
+                                "database instead, and the database is unlocked for them when they ask. While this "
+                                "is on, Passwords keeps running after its window closes."));
+    m_switchRow->label()->setText(tr("Store Secrets for Other Apps"));
+    m_state->label()->setText(tr("Status"));
+    m_groupRow->label()->setText(tr("Group"));
+    m_askRow->label()->setText(tr("Ask Before an App Uses Another App’s Secret"));
     m_moveLabel->label()->setText(tr("Moving from Another Keyring"));
     static_cast<SettingRow*>(m_imported->parent())->label()->setText(tr("Imported"));
     static_cast<SettingRow*>(m_updated->parent())->label()->setText(tr("Updated"));
@@ -535,66 +442,7 @@ void KeyringView::retranslate()
     m_commands->copy->setText(tr("Copy"));
     m_backLabel->label()->setText(tr("To Go Back"));
     m_backCommands->copy->setText(tr("Copy"));
-    updateControls();
-}
-
-std::vector<View*> KeyringView::blocks() const
-{
-    return {m_serveCard,     m_status,         m_about,       m_askCard,       m_askNote,      m_moveLabel,
-            m_moveCard,      m_moveNote,
-            m_countsCard,    m_reportError,    m_failuresLabel, m_failures,    m_reportNote,   m_showHandOver,
-            m_handOverText,  m_commands,       m_loginText,   m_loginLines,    m_backLabel,    m_backText,
-            m_backCommands,  m_backNote};
-}
-
-// A note sits close under the card it is about; a section's label close
-// over its card.
-static double gapBefore(const View* previous, const View* view)
-{
-    if (dynamic_cast<const SectionLabel*>(previous))
-        return metrics::sectionLabelSpacing;
-    if (dynamic_cast<const Footnote*>(view) || dynamic_cast<const LinkLabel*>(view))
-        return kNoteSpacing;
-    if (dynamic_cast<const SectionLabel*>(view))
-        return metrics::sectionSpacing;
-    return metrics::cardSpacing;
-}
-
-SizeF KeyringView::sizeHint() const
-{
-    return {0, heightForWidth(408)};
-}
-
-double KeyringView::heightForWidth(double width) const
-{
-    double height = 0;
-    const View* previous = nullptr;
-    for (const View* block : blocks()) {
-        if (!block->isVisible())
-            continue;
-        height += (previous ? gapBefore(previous, block) : 0) + std::ceil(block->heightForWidth(width));
-        previous = block;
-    }
-    return height;
-}
-
-void KeyringView::layout()
-{
-    const double width = geometry().width;
-    double y = 0;
-    const View* previous = nullptr;
-    for (View* block : blocks()) {
-        if (!block->isVisible())
-            continue;
-        y += previous ? gapBefore(previous, block) : 0;
-        previous = block;
-        const double height = std::ceil(block->heightForWidth(width));
-        if (block == m_showHandOver)
-            block->setGeometry({metrics::cardHorizontalPadding, y, std::ceil(block->sizeHint().width), height});
-        else
-            block->setGeometry({0, y, width, height});
-        y += height;
-    }
+    update();
 }
 
 } // namespace passwords::ui

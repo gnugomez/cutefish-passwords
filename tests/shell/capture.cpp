@@ -18,12 +18,14 @@
 #include "shell/keyringprompter.h"
 #include "shell/unlockprompt.h"
 #include "shell/services.h"
+#include "shell/importcontroller.h"
 #include "shell/settingscontroller.h"
 #include "shell/shell.h"
 #include "shell/texts.h"
 #include "shell/windowcontroller.h"
 #include "ui/browserprompt.h"
 #include "ui/hardwarekeydialog.h"
+#include "ui/importdialog.h"
 #include "ui/newdatabasedialog.h"
 #include "ui/unlockview.h"
 #include "ui/entrydetail.h"
@@ -31,7 +33,7 @@
 #include "ui/entrylist.h"
 #include "ui/passwordswindow.h"
 #include "ui/keyringview.h"
-#include "ui/preferencesdialog.h"
+#include "ui/settingswindow.h"
 #include "ui/quickaccess.h"
 
 #include "ui/application.h"
@@ -324,20 +326,46 @@ int main(int argc, char** argv)
         }
 
         shell.settings()->open();
-        if (cutefish::ui::Window* dialog = shell.settings()->dialog().window()) {
-            saver.save(*dialog, "settings");
+        ui::SettingsWindow& settingsWindow = shell.settings()->settingsWindow();
+        if (cutefish::ui::Window* dialog = settingsWindow.window()) {
+            dialog->setScale(scale);
+            const auto section = [&](ui::SettingsSection shown, const std::string& state) {
+                settingsWindow.setSection(shown);
+                driverFor(*dialog)->layout();
+                saver.save(*dialog, state);
+            };
+            section(ui::SettingsSection::General, "settings");
+            section(ui::SettingsSection::Security, "settings-security");
+            section(ui::SettingsSection::ImportExport, "settings-import");
+            section(ui::SettingsSection::Files, "settings-files-default");
             // The Files section with direct writes and the backups in a
             // folder beside the database.
             preferences.setWriteInPlace(true);
             preferences.setBackupDirectory(scratch.file("Backups"));
-            driverFor(*dialog)->layout();
-            saver.save(*dialog, "settings-files");
+            section(ui::SettingsSection::Files, "settings-files");
             preferences.setWriteInPlace(false);
             preferences.setBackupDirectory({});
             preferences.setBackupsEnabled(false);
-            driverFor(*dialog)->layout();
-            saver.save(*dialog, "settings-files-no-backups");
+            section(ui::SettingsSection::Files, "settings-files-no-backups");
             preferences.setBackupsEnabled(true);
+            // Browsers, as the data would show them: one connected, one
+            // used by another app, and a pairing.
+            {
+                ui::PreferencesData data = settingsWindow.data();
+                data.browsersAvailable = true;
+                data.browserIntegration = true;
+                data.extensionName = "Browser Extension";
+                data.browsers = {{"one", "First Browser", true, false},
+                                 {"two", "Second Browser", false, true},
+                                 {"three", "Third Browser", false, false}};
+                data.pairings = {"Laptop browser"};
+                settingsWindow.setData(data);
+                section(ui::SettingsSection::Browsers, "settings-browsers");
+                data.browserIntegration = false;
+                settingsWindow.setData(data);
+                section(ui::SettingsSection::Browsers, "settings-browsers-off");
+            }
+            section(ui::SettingsSection::Security, "settings-security");
             std::unique_ptr<TestDriver> settings = driverFor(*dialog);
             settings->click("preferences:changeHardwareKey");
             if (ui::HardwareKeyDialog* keys = shell.settings()->hardwareKeyDialog(); keys && keys->window()) {
@@ -356,21 +384,18 @@ int main(int argc, char** argv)
                 }
             }
         }
-        // The Keyring pages, each state given to the dialog as its data.
-        if (cutefish::ui::Window* dialog = shell.settings()->dialog().window()) {
-            ui::PreferencesDialog& settings = shell.settings()->dialog();
-            ui::PreferencesData data = settings.data();
+        // The Keyring pages, each state given to the window as its data.
+        if (cutefish::ui::Window* dialog = settingsWindow.window()) {
+            ui::PreferencesData data = settingsWindow.data();
             data.keyringAvailable = true;
             data.keyring.group = "Keyring";
             data.keyring.databaseUnlocked = true;
-            auto show = [&](const std::string& state, std::optional<ui::KeyringView::Page> page) {
-                settings.setData(data);
-                if (page)
-                    settings.showKeyring(*page);
+            auto show = [&](const std::string& state, ui::KeyringView::Page page) {
+                settingsWindow.setData(data);
+                settingsWindow.showKeyring(page);
                 driverFor(*dialog)->layout();
                 saver.save(*dialog, state);
             };
-            show("settings-keyring-row", std::nullopt);
             show("keyring-off", ui::KeyringView::Page::Overview);
             data.keyring.importing = true;
             data.keyring.importCollection = "Login";
@@ -406,10 +431,62 @@ int main(int argc, char** argv)
             data.keyring.error = "the session bus refused the name";
             data.keyring.databaseUnlocked = false;
             show("keyring-failed", ui::KeyringView::Page::Overview);
-            settings.back();
+            settingsWindow.back();
         }
-        shell.settings()->dialog().close();
+        // Locked, as the data would say: what General says then.
+        if (cutefish::ui::Window* dialog = settingsWindow.window()) {
+            ui::PreferencesData data = settingsWindow.data();
+            data.databaseUnlocked = false;
+            data.database.unlocked = false;
+            data.pairings.clear();
+            settingsWindow.setData(data);
+            settingsWindow.setSection(ui::SettingsSection::General);
+            driverFor(*dialog)->layout();
+            saver.save(*dialog, "settings-locked");
+        }
+        settingsWindow.close();
         TestDriver::waitFor([&driver] { return driver->dialog() == nullptr; });
+
+        // The import's steps: a known export's summary, an unknown header's
+        // columns, another database's password.
+        {
+            const auto write = [&scratch](const std::string& name, const std::string& text) {
+                const std::string file = scratch.file(name);
+                std::ofstream(file, std::ios::binary) << text;
+                return file;
+            };
+            const auto captureImport = [&](const std::string& file, const std::string& state,
+                                           const std::function<void(TestDriver&)>& before) {
+                files.answer = file;
+                shell.importer()->start();
+                ui::ImportDialog* import = shell.importer()->dialog();
+                if (!import || !import->window())
+                    return;
+                import->window()->setScale(scale);
+                std::unique_ptr<TestDriver> steps = driverFor(*import->window());
+                if (before)
+                    before(*steps);
+                steps->layout();
+                saver.save(*import->window(), state);
+                import->close();
+                TestDriver::waitFor([&driver] { return driver->dialog() == nullptr; });
+            };
+            captureImport(write("Passwords.csv", "Title,URL,Username,Password,Notes,OTPAuth\n"
+                                                 "Mail,https://mail.example.org,sam@example.org,x,,\n"
+                                                 "Forum,https://forum.example,sam,y,,not-a-key\n"
+                                                 ",,,,,\n"),
+                          "import-summary", {});
+            captureImport(write("export.csv", "Site;Login;Secret\nhttps://shop.example;sam;z\n"), "import-columns",
+                          [](TestDriver& steps) {
+                              steps.click("import:column:0");
+                              steps.choosePopupItem("Website");
+                              steps.click("import:column:2");
+                              steps.choosePopupItem("Password");
+                          });
+            const std::string other = scratch.file("Other.kdbx");
+            std::filesystem::copy_file(path, other, std::filesystem::copy_options::overwrite_existing);
+            captureImport(other, "import-password", {});
+        }
 
         // Each question a browser asks, as the prompter shows it.
         {

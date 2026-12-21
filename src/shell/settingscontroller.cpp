@@ -15,18 +15,92 @@
 #include "ui/dialogs.h"
 #include "ui/hardwarekeydialog.h"
 #include "ui/passwordswindow.h"
-#include "ui/preferencesdialog.h"
+#include "ui/settingswindow.h"
+#include "browser/client.h"
 #include "vault/storage.h"
 
 #include "base/i18n.h"
 #include "ui/toast.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 
 using cutefish::i18n::tr;
 
 namespace passwords::shell {
+
+static void countContents(const model::Group& group, const model::Uuid& recycleBin, size_t& entries, size_t& groups)
+{
+    entries += group.entries.size();
+    for (const model::Group& child : group.groups) {
+        if (child.uuid == recycleBin)
+            continue;
+        ++groups;
+        countContents(child, recycleBin, entries, groups);
+    }
+}
+
+static std::string cipherName(model::Cipher cipher)
+{
+    switch (cipher) {
+    case model::Cipher::Aes256:
+        return "AES-256";
+    case model::Cipher::ChaCha20:
+        return "ChaCha20";
+    case model::Cipher::Twofish:
+        return "Twofish";
+    }
+    return {};
+}
+
+static std::string kdfName(kdbx::KdfType type)
+{
+    switch (type) {
+    case kdbx::KdfType::Argon2d:
+        return "Argon2d";
+    case kdbx::KdfType::Argon2id:
+        return "Argon2id";
+    case kdbx::KdfType::AesKdf:
+        return "AES-KDF";
+    }
+    return {};
+}
+
+ui::DatabaseInfo databaseInfo(const std::string& path, const model::Database* database,
+                              const std::optional<kdbx::KdfParameters>& kdf)
+{
+    ui::DatabaseInfo info;
+    if (path.empty())
+        return info;
+    const std::filesystem::path file(path);
+    info.name = file.stem().string();
+    info.folder = file.parent_path().string();
+    std::error_code error;
+    const uintmax_t size = std::filesystem::file_size(file, error);
+    if (!error)
+        info.sizeBytes = uint64_t(size);
+    const std::filesystem::file_time_type modified = std::filesystem::last_write_time(file, error);
+    if (!error) {
+        const auto system = std::chrono::clock_cast<std::chrono::system_clock>(modified);
+        info.modified = std::chrono::duration_cast<std::chrono::seconds>(system.time_since_epoch()).count();
+    }
+    if (!database)
+        return info;
+    info.unlocked = true;
+    if (!database->meta.databaseName.empty())
+        info.name = database->meta.databaseName;
+    info.format = "KDBX 4." + std::to_string(database->formatMinorVersion);
+    info.cipher = cipherName(database->cipher);
+    if (kdf) {
+        info.keyDerivation = kdfName(kdf->type);
+        info.kdfIterations = kdf->iterations;
+        info.kdfMemoryBytes = kdf->memoryBytes;
+        info.kdfParallelism = kdf->parallelism;
+    }
+    countContents(database->root, database->meta.recycleBinUuid, info.entries, info.groups);
+    return info;
+}
 
 ui::PreferencesData preferencesData(const app::Preferences& preferences)
 {
@@ -79,26 +153,49 @@ static bool isInside(const std::string& folder, const std::string& databasePath)
     return end == base.end();
 }
 
-SettingsController::SettingsController(ui::PasswordsWindow& window, Services& services, SettingsContext context)
+SettingsController::SettingsController(ui::PasswordsWindow& window, Services& services, SettingsSources sources)
     : m_window(window)
     , m_services(services)
-    , m_context(std::move(context))
-    , m_dialog(std::make_unique<ui::PreferencesDialog>(&window.window()))
+    , m_sources(std::move(sources))
+    , m_settings(std::make_unique<ui::SettingsWindow>(&window.window()))
 {
+    ui::SettingsContext& context = m_settings->context();
     m_subscriptions.push_back(m_window.preferencesRequested.connect([this] { open(); }));
-    m_subscriptions.push_back(m_dialog->changed.connect([this](ui::PreferencesData data) { changed(data); }));
-    m_subscriptions.push_back(m_dialog->changeDatabaseRequested.connect([this] { changeDatabase(); }));
-    m_subscriptions.push_back(m_dialog->revealBackupsRequested.connect(
+    m_subscriptions.push_back(context.changed.connect([this](ui::PreferencesData data) { changed(data); }));
+    m_subscriptions.push_back(context.changeDatabaseRequested.connect([this] { changeDatabase(); }));
+    m_subscriptions.push_back(context.newDatabaseRequested.connect([this] {
+        if (onNewDatabase)
+            onNewDatabase();
+    }));
+    m_subscriptions.push_back(context.revealDatabaseRequested.connect(
+        [this] { m_services.urls.revealFile(m_services.preferences.databasePath()); }));
+    m_subscriptions.push_back(context.revealBackupsRequested.connect(
         [this] { m_services.urls.revealFolder(currentData().backupDirectory); }));
-    m_subscriptions.push_back(m_dialog->changeBackupFolderRequested.connect([this] { changeBackupFolder(); }));
-    m_subscriptions.push_back(m_dialog->browserToggled.connect(
-        [this](std::string id, bool on) { toggleBrowser(id, on); }));
-    m_subscriptions.push_back(m_dialog->hardwareKeyRequested.connect([this] { chooseHardwareKey(); }));
+    m_subscriptions.push_back(context.changeBackupFolderRequested.connect([this] { changeBackupFolder(); }));
+    m_subscriptions.push_back(
+        context.browserToggled.connect([this](std::string id, bool on) { toggleBrowser(id, on); }));
+    m_subscriptions.push_back(context.forgetPairingRequested.connect([this](std::string name) { forgetPairing(name); }));
+    m_subscriptions.push_back(context.hardwareKeyRequested.connect([this] { chooseHardwareKey(); }));
+    m_subscriptions.push_back(context.importRequested.connect([this] {
+        if (onImport)
+            onImport();
+    }));
+    m_subscriptions.push_back(context.saveCopyRequested.connect([this] {
+        if (onSaveCopy)
+            onSaveCopy();
+    }));
+    m_subscriptions.push_back(m_settings->sectionChanged.connect([this](ui::SettingsSection section) {
+        m_services.preferences.setSettingsSection(ui::settingsSectionId(section));
+    }));
     m_subscriptions.push_back(m_services.preferences.changed.connect([this] { refresh(); }));
     app::Session& session = m_services.session;
     // Only while shown: on the way out the browser integration may be gone.
     m_subscriptions.push_back(session.stateChanged.connect([this](app::State) {
-        if (m_dialog->window())
+        if (m_settings->isOpen())
+            refresh();
+    }));
+    m_subscriptions.push_back(session.databaseChanged.connect([this](const app::DatabaseChange&) {
+        if (m_settings->isOpen())
             refresh();
     }));
     m_subscriptions.push_back(session.hardwareKeysChanged.connect([this] {
@@ -130,20 +227,20 @@ SettingsController::SettingsController(ui::PasswordsWindow& window, Services& se
         if (state != app::State::Unlocked)
             m_offerBackupCleanup = false;
     }));
-    if (m_context.browsers)
-        m_subscriptions.push_back(m_context.browsers->changed.connect([this] { refresh(); }));
-    if (m_context.keyring)
-        m_subscriptions.push_back(m_context.keyring->changed.connect([this] {
-            if (m_dialog->window())
+    if (m_sources.browsers)
+        m_subscriptions.push_back(m_sources.browsers->changed.connect([this] { refresh(); }));
+    if (m_sources.keyring)
+        m_subscriptions.push_back(m_sources.keyring->changed.connect([this] {
+            if (m_settings->isOpen())
                 refresh();
         }));
-    m_subscriptions.push_back(m_dialog->keyringAction.connect(
+    m_subscriptions.push_back(context.keyringAction.connect(
         [this](ui::KeyringAction action, std::string text) { keyringRequested(action, text); }));
 }
 
 void SettingsController::keyringRequested(ui::KeyringAction action, const std::string& text)
 {
-    Keyring* keyring = m_context.keyring;
+    Keyring* keyring = m_sources.keyring;
     if (!keyring)
         return;
     switch (action) {
@@ -217,21 +314,27 @@ SettingsController::~SettingsController() = default;
 ui::PreferencesData SettingsController::currentData() const
 {
     ui::PreferencesData data = preferencesData(m_services.preferences);
-    data.backupDirectory = m_services.preferences.backupDirectory().empty() || m_context.backupDirectory.empty()
-                               ? m_context.backupDirectory
+    data.backupDirectory = m_services.preferences.backupDirectory().empty() || m_sources.backupDirectory.empty()
+                               ? m_sources.backupDirectory
                                : m_services.preferences.backupDirectory();
     data.backupsBesideDatabase = isInside(data.backupDirectory, data.databasePath);
     data.canRevealBackups = !data.backupDirectory.empty() && m_services.urls.canRevealFolders();
     const app::Session& session = m_services.session;
     data.hardwareKeysAvailable = session.hardwareKeysSupported();
-    data.databaseUnlocked = session.state() == app::State::Unlocked;
+    data.databaseUnlocked = (session.state() == app::State::Unlocked);
+    const bool open = data.databaseUnlocked && session.databasePath() == data.databasePath;
+    data.database = databaseInfo(data.databasePath, open ? &session.database() : nullptr,
+                                 open ? session.kdfParameters() : std::nullopt);
+    data.canRevealDatabase = !data.databasePath.empty() && m_services.urls.canRevealFolders();
+    if (open)
+        data.pairings = browser::associationNames(session.database());
     if (const std::optional<hardware::KeySlot> key = session.hardwareKey())
         data.hardwareKey = hardwareKeyName(*key);
-    if (m_context.keyring && m_context.keyring->isAvailable()) {
+    if (m_sources.keyring && m_sources.keyring->isAvailable()) {
         data.keyringAvailable = true;
-        data.keyring = keyringData(*m_context.keyring, m_services.preferences, data.databaseUnlocked);
+        data.keyring = keyringData(*m_sources.keyring, m_services.preferences, data.databaseUnlocked);
     }
-    BrowserIntegration* browsers = m_context.browsers;
+    BrowserIntegration* browsers = m_sources.browsers;
     if (!browsers || !browsers->isAvailable())
         return data;
     data.browsersAvailable = true;
@@ -246,22 +349,46 @@ ui::PreferencesData SettingsController::currentData() const
     return data;
 }
 
+cutefish::ui::Window* SettingsController::dialogParent() const
+{
+    return m_settings->window() ? m_settings->window() : &m_window.window();
+}
+
 void SettingsController::refresh()
 {
     const ui::PreferencesData data = currentData();
-    if (data != m_dialog->data())
-        m_dialog->setData(data);
+    if (data != m_settings->data())
+        m_settings->setData(data);
 }
 
 void SettingsController::open()
 {
-    m_dialog->setData(currentData());
-    m_dialog->show();
+    const bool shown = m_settings->isOpen();
+    m_settings->setData(currentData());
+    if (!shown)
+        m_settings->setSection(ui::settingsSectionFromId(m_services.preferences.settingsSection()));
+    m_settings->show();
+}
+
+void SettingsController::forgetPairing(const std::string& name)
+{
+    m_confirmation = ui::forgetPairingConfirmation(dialogParent(), name);
+    m_confirmation->onAccepted = [this, name] {
+        app::Session& session = m_services.session;
+        if (!(session.state() == app::State::Unlocked))
+            return;
+        const bool removed = session.setCustomData(browser::associationKey(name), std::nullopt);
+        session.setCustomData(browser::associationCreatedKey(name), std::nullopt);
+        if (!removed)
+            m_window.toast().show(tr("The pairing can’t be removed now."), cutefish::ui::Toast::Long);
+        refresh();
+    };
+    m_confirmation->show();
 }
 
 void SettingsController::toggleBrowser(const std::string& id, bool on)
 {
-    BrowserIntegration* browsers = m_context.browsers;
+    BrowserIntegration* browsers = m_sources.browsers;
     if (!browsers)
         return;
     const BrowserIntegration::ManifestResult result = browsers->setManifest(id, on);
@@ -275,11 +402,11 @@ void SettingsController::toggleBrowser(const std::string& id, bool on)
         if (state.id == id)
             name = state.name;
     }
-    cutefish::ui::Window* parent = m_dialog->window() ? m_dialog->window() : &m_window.window();
+    cutefish::ui::Window* parent = dialogParent();
     m_confirmation = ui::replaceBrowserConnectionConfirmation(parent, name);
     m_confirmation->onAccepted = [this, id] {
-        if (m_context.browsers)
-            m_context.browsers->setManifest(id, true, true);
+        if (m_sources.browsers)
+            m_sources.browsers->setManifest(id, true, true);
         refresh();
     };
     m_confirmation->onRejected = [this] { refresh(); };
@@ -310,7 +437,7 @@ void SettingsController::chooseHardwareKey()
     options.warning = tr("Set up a second key with the same secret as a backup: without a key the database can’t "
                          "be opened.");
     options.offersRemoval = hasKey;
-    m_keyDialog = std::make_unique<ui::HardwareKeyDialog>(m_dialog->window() ? m_dialog->window() : &m_window.window(),
+    m_keyDialog = std::make_unique<ui::HardwareKeyDialog>(dialogParent(),
                                                           std::move(options));
     m_subscriptions.push_back(
         m_keyDialog->accepted.connect([this](hardware::KeySlot key) { confirmHardwareKey(key); }));
@@ -322,7 +449,7 @@ void SettingsController::chooseHardwareKey()
 
 void SettingsController::confirmHardwareKey(std::optional<hardware::KeySlot> key)
 {
-    cutefish::ui::Window* parent = m_dialog->window() ? m_dialog->window() : &m_window.window();
+    cutefish::ui::Window* parent = dialogParent();
     m_confirmation = key ? ui::addHardwareKeyConfirmation(parent, hardwareKeyName(*key))
                          : ui::removeHardwareKeyConfirmation(parent);
     m_confirmation->onAccepted = [this, key] {
@@ -343,7 +470,7 @@ void SettingsController::offerBackupCleanup()
     const std::vector<std::string> backups = vault::existingBackups(session.databasePath(), session.backupDirectory());
     if (backups.empty())
         return;
-    cutefish::ui::Window* parent = m_dialog->window() ? m_dialog->window() : &m_window.window();
+    cutefish::ui::Window* parent = dialogParent();
     m_confirmation = ui::deleteOlderBackupsConfirmation(parent, backups.size());
     m_confirmation->onAccepted = [this, backups] {
         const std::vector<std::string> left = vault::removeBackups(backups);
@@ -363,14 +490,14 @@ void SettingsController::changeBackupFolder()
 {
     FileDialogs::Request request;
     request.purpose = FileDialogs::Purpose::BackupFolder;
-    request.parent = m_dialog->window() ? m_dialog->window() : &m_window.window();
+    request.parent = dialogParent();
     std::weak_ptr<char> alive = m_alive;
     m_services.files.choose(request, [this, alive](std::optional<std::string> path) {
         if (!alive.lock() || !path || path->empty())
             return;
         // The default again is stored as none, so it follows the state
         // directory.
-        m_services.preferences.setBackupDirectory(*path == m_context.backupDirectory ? std::string() : *path);
+        m_services.preferences.setBackupDirectory(*path == m_sources.backupDirectory ? std::string() : *path);
     });
 }
 
@@ -378,7 +505,7 @@ void SettingsController::changeDatabase()
 {
     FileDialogs::Request request;
     request.purpose = FileDialogs::Purpose::OpenDatabase;
-    request.parent = m_dialog->window() ? m_dialog->window() : &m_window.window();
+    request.parent = dialogParent();
     std::weak_ptr<char> alive = m_alive;
     m_services.files.choose(request, [this, alive](std::optional<std::string> path) {
         if (!alive.lock() || !path || path->empty())

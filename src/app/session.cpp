@@ -421,6 +421,11 @@ bool Session::edit(std::vector<model::Uuid> affected, Edit apply)
     return true;
 }
 
+bool Session::importEntries(const std::function<bool(model::Database&, model::Time)>& apply)
+{
+    return edit({}, [&](model::Database& database, model::Time now) { return apply(database, now); });
+}
+
 void Session::edited(std::vector<model::Uuid> affected)
 {
     ++m_editGeneration;

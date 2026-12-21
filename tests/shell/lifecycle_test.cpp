@@ -9,8 +9,8 @@
 #include "ui/entrydetail.h"
 #include "ui/entryeditor.h"
 #include "ui/entrylist.h"
-#include "ui/preferencesdialog.h"
 #include "ui/quickaccess.h"
+#include "ui/settingswindow.h"
 #include "ui/sidebar.h"
 #include "ui/unlockview.h"
 #include "vault/search.h"
@@ -82,11 +82,16 @@ TEST_F(ShellTest, InputInTheWindowCountsAsActivity)
 TEST_F(ShellTest, SettingsAreAppliedAtOnce)
 {
     startUnlocked();
-    shell->settings()->open();
-    std::unique_ptr<TestDriver> dialog = dialogDriver();
+    std::unique_ptr<TestDriver> dialog = openSettings(ui::SettingsSection::General);
     ASSERT_NE(dialog, nullptr);
     EXPECT_EQ(dialog->text("preferences:path"), databasePath);
+    // What the open database is.
+    EXPECT_EQ(dialog->text("preferences:cipher"), "ChaCha20");
+    EXPECT_EQ(dialog->text("preferences:format"), "KDBX 4.1");
+    EXPECT_TRUE(dialog->shows("preferences:contents"));
 
+    shell->settings()->settingsWindow().setSection(ui::SettingsSection::Security);
+    dialog->layout();
     dialog->click("preferences:lockAfter");
     ASSERT_TRUE(dialog->choosePopupItem("15 minutes"));
     EXPECT_EQ(preferences->autoLockMinutes(), 15);
@@ -106,10 +111,13 @@ TEST_F(ShellTest, SettingsAreAppliedAtOnce)
     systemEvents.screenLocked.emit();
     EXPECT_EQ(session->state(), app::State::Locked);
 
-    // Another database, from the dialog.
+    // Another database, from General.
     const std::string other = scratch.file("other.kdbx");
     writeSampleDatabase(other);
     files.answers.push_back(other);
+    ASSERT_TRUE(dialog->click("settings:section:general"));
+    dialog->layout();
+    EXPECT_EQ(preferences->settingsSection(), "general");
     dialog->click("preferences:change");
     EXPECT_EQ(preferences->databasePath(), other);
     EXPECT_EQ(session->databasePath(), other);
@@ -400,12 +408,11 @@ TEST_F(ShellTest, SettingsShowsWhereBackupsGo)
 {
     urls.canReveal = true;
     startUnlocked();
-    shell->settings()->open();
-    std::unique_ptr<cutefish::ui::TestDriver> dialog = dialogDriver();
+    std::unique_ptr<cutefish::ui::TestDriver> dialog = openSettings(ui::SettingsSection::Files);
     ASSERT_NE(dialog, nullptr);
     EXPECT_EQ(dialog->text("preferences:backups"), scratch.file("backups"));
     // Without the browser integration there is no Browsers section.
-    EXPECT_FALSE(dialog->shows("preferences:browserIntegration"));
+    EXPECT_FALSE(dialog->shows("settings:section:browsers"));
     ASSERT_TRUE(dialog->shows("preferences:revealBackups"));
     EXPECT_TRUE(dialog->click("preferences:revealBackups"));
     EXPECT_EQ(urls.revealed, std::vector<std::string>{scratch.file("backups")});

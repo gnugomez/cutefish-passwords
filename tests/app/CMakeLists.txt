@@ -18,6 +18,7 @@ passwords_add_test(passwords-app-tests logic
         session_compat_test.cpp
         session_files_test.cpp
         session_hardware_test.cpp
+        session_import_test.cpp
         session_save_test.cpp
         session_test.cpp
         wipe_test.cpp

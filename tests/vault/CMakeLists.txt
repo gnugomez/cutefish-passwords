@@ -4,8 +4,10 @@
 passwords_add_test(passwords-vault-tests logic
     SOURCES
         casefold_test.cpp
+        csv_test.cpp
         editing_test.cpp
         generator_test.cpp
+        import_test.cpp
         merge_test.cpp
         merge_property_test.cpp
         merge_rewrite_test.cpp

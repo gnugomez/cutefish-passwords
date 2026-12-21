@@ -10,6 +10,7 @@ add_library(passwords-app STATIC
     service.cpp
     session.cpp
     session_hardware.cpp
+    session_import.cpp
     session_keys.cpp
     session_work.cpp
     system_events.cpp

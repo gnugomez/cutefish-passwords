@@ -86,6 +86,14 @@ std::unique_ptr<cutefish::ui::ConfirmDialog> removeHardwareKeyConfirmation(cutef
 // open with the old ones.
 std::unique_ptr<cutefish::ui::ConfirmDialog> deleteOlderBackupsConfirmation(cutefish::ui::Window* parent,
                                                                              size_t count);
+// After an import from a CSV file, which holds the passwords unprotected:
+// moving it to the trash, or deleting it where there is no trash.
+std::unique_ptr<cutefish::ui::ConfirmDialog> removeExportedFileConfirmation(cutefish::ui::Window* parent,
+                                                                            const std::string& fileName,
+                                                                            bool canTrash);
+// Removing a browser's pairing from the database.
+std::unique_ptr<cutefish::ui::ConfirmDialog> forgetPairingConfirmation(cutefish::ui::Window* parent,
+                                                                       const std::string& name);
 // Another program's connection to the browser is there: taking it over
 // leaves that program unreachable from the browser.
 std::unique_ptr<cutefish::ui::ConfirmDialog> replaceBrowserConnectionConfirmation(cutefish::ui::Window* parent,

@@ -39,6 +39,10 @@ public:
         SaveAttachment,
         // A folder for the backups.
         BackupFolder,
+        // A file to import: a CSV export or another database.
+        ImportFile,
+        // Where a copy of the database goes; `suggestedName` is its name.
+        SaveCopy,
     };
 
     struct Request
@@ -67,6 +71,8 @@ public:
     // Whether the desktop's file manager can be asked to show a folder.
     virtual bool canRevealFolders() { return false; }
     virtual void revealFolder(const std::string&) {}
+    // Shows the file selected in its folder.
+    virtual void revealFile(const std::string&) {}
 };
 
 struct Services

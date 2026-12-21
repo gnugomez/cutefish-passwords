@@ -169,6 +169,13 @@ void Session::credentialsDone(work::KeyResult result)
 
 // Hardware keys -----------------------------------------------------------
 
+std::optional<kdbx::KdfParameters> Session::kdfParameters() const
+{
+    if (!isUnlocked())
+        return std::nullopt;
+    return m_key->transformed.kdf;
+}
+
 std::optional<hardware::KeySlot> Session::hardwareKey() const
 {
     return isUnlocked() ? m_key->hardware : std::nullopt;

@@ -105,6 +105,9 @@ public:
     cutefish::base::Signal<> newEntryRequested;
     cutefish::base::Signal<> lockRequested;
     cutefish::base::Signal<> preferencesRequested;
+    // File > Import Passwords… and Save a Copy…, while browsing.
+    cutefish::base::Signal<> importRequested;
+    cutefish::base::Signal<> saveCopyRequested;
     // Quit from the menu or Control+Q; without a connection the application
     // quits at once.
     cutefish::base::Signal<> quitRequested;

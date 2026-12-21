@@ -51,6 +51,16 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::CategorySecurityClear] = Color::rgb(0x8E8E93);
     mixer[PasswordsColor::CategoryDeleted] = Color::rgb(0xF28C28);
     mixer[PasswordsColor::RecommendationBackground] = ColorId::SecondBackground;
+    // Each at least 3:1 against the white glyph on it.
+    mixer[PasswordsColor::SettingsGeneral] = Color::rgb(0x86868C);
+    mixer[PasswordsColor::SettingsSecurity] = Color::rgb(0x2F7CF6);
+    mixer[PasswordsColor::SettingsFiles] = Color::rgb(0x16958A);
+    mixer[PasswordsColor::SettingsBrowsers] = Color::rgb(0x7B5CEB);
+    mixer[PasswordsColor::SettingsKeyring] = Color::rgb(0xD9730B);
+    mixer[PasswordsColor::SettingsImport] = Color::rgb(0x27984A);
+    mixer[PasswordsColor::StatusOn] = accent::green;
+    mixer[PasswordsColor::StatusWaiting] = accent::orange;
+    mixer[PasswordsColor::StatusOff] = withAlpha(ColorId::Text, dark ? 0.35 : 0.3);
 }
 
 static double luminance(const Color& color)
@@ -88,6 +98,11 @@ double scaleOf(const View* view)
 double snap(double value, double scale)
 {
     return std::round(value * scale) / scale;
+}
+
+double snapUp(double value, double scale)
+{
+    return std::ceil(value * scale - 1e-6) / scale;
 }
 
 void paintColumnEdge(Painter& painter, double x, double height)

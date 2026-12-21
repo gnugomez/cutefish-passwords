@@ -10,6 +10,7 @@ add_library(passwords-shell STATIC
     copying.cpp
     desktopservices.cpp
     editingcontroller.cpp
+    importcontroller.cpp
     keyring.cpp
     keyringprompter.cpp
     keyringsetup.cpp
@@ -19,6 +20,7 @@ add_library(passwords-shell STATIC
     settingscontroller.cpp
     shell.cpp
     texts.cpp
+    trash.cpp
     unlockprompt.cpp
     windowcontroller.cpp
 )

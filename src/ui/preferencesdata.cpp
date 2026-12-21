@@ -4,6 +4,7 @@
 #include "ui/preferencesdata.h"
 
 #include <cstdlib>
+#include <iterator>
 
 namespace passwords::ui {
 
@@ -23,6 +24,23 @@ const std::vector<int>& backupCountChoices()
 {
     static const std::vector<int> choices = {1, 3, 5, 10, 20};
     return choices;
+}
+
+static constexpr const char* kPageIds[] = {"general", "security", "files", "browsers", "keyring", "import"};
+
+std::string settingsSectionId(SettingsSection section)
+{
+    const size_t index = size_t(section);
+    return index < std::size(kPageIds) ? kPageIds[index] : "";
+}
+
+SettingsSection settingsSectionFromId(const std::string& id)
+{
+    for (size_t i = 0; i < std::size(kPageIds); ++i) {
+        if (id == kPageIds[i])
+            return SettingsSection(i);
+    }
+    return SettingsSection::General;
 }
 
 size_t choiceIndex(const std::vector<int>& choices, int seconds)

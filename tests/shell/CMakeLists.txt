@@ -8,7 +8,7 @@ target_compile_options(passwords-shell-sample PRIVATE -Wall -Wextra)
 
 # What the shell works out without a window.
 passwords_add_test(passwords-shell-logic-tests logic
-    SOURCES logic_test.cpp
+    SOURCES logic_test.cpp trash_test.cpp
     LIBRARIES passwords-shell passwords-app-test-support)
 
 # The whole application, headless, over a real session on scratch files.
@@ -21,6 +21,7 @@ passwords_add_test(passwords-shell-scenario-tests scenario
         files_test.cpp
         flows_test.cpp
         hardware_test.cpp
+        import_test.cpp
         lifecycle_test.cpp
     LIBRARIES passwords-shell passwords-shell-sample)
 
