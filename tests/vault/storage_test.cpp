@@ -637,6 +637,84 @@ TEST_F(StorageTest, WritingInPlaceThatDoesNotReadBackIsUndone)
     EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"});
 }
 
+// A write that stops halfway, as on a full disk or a failing mount.
+static bool writeHalf(const std::string& target, std::string_view bytes)
+{
+    std::ofstream stream(target, std::ios::binary | std::ios::trunc);
+    stream << bytes.substr(0, bytes.size() / 2);
+    return false;
+}
+
+TEST_F(StorageTest, WritingInPlaceWhoseRestoreFailsKeepsTheSafetyCopy)
+{
+    const std::string path = file("db.kdbx");
+    const FileIdentity identity = saved(path, "one");
+    const std::string before = contents(path);
+    SaveOptions options;
+    options.writeInPlace = true;
+    options.backupsToKeep = 0;
+    options.writeOver = writeHalf;
+    const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+    EXPECT_EQ(result.error, StorageError::NotRestored);
+    EXPECT_NE(contents(path), before);
+    // The only whole copy stays, under a name the user recognizes, beside
+    // the file, private, and the error names it.
+    ASSERT_FALSE(result.keptCopy.empty());
+    EXPECT_EQ(fs::path(result.keptCopy).parent_path(), fs::path(m_directory));
+    EXPECT_TRUE(fs::path(result.keptCopy).filename().string().starts_with("db.previous-"));
+    EXPECT_TRUE(result.keptCopy.ends_with(".kdbx"));
+    EXPECT_EQ(contents(result.keptCopy), before);
+    EXPECT_EQ(mode(result.keptCopy), 0600u);
+    EXPECT_NE(result.detail.find(result.keptCopy), std::string::npos);
+    EXPECT_EQ(titleOn(result.keptCopy), "one");
+}
+
+TEST_F(StorageTest, WritingInPlaceWhoseRestoreFailsNamesTheBackup)
+{
+    const std::string path = file("db.kdbx");
+    const FileIdentity identity = saved(path, "one");
+    const std::string before = contents(path);
+    SaveOptions options;
+    options.writeInPlace = true;
+    options.writeOver = writeHalf;
+    const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+    EXPECT_EQ(result.error, StorageError::NotRestored);
+    EXPECT_EQ(result.keptCopy, backupPath(path));
+    EXPECT_EQ(contents(result.keptCopy), before);
+}
+
+TEST_F(StorageTest, WritingInPlaceWhoseRestoreWorksLeavesNoCopy)
+{
+    const std::string path = file("db.kdbx");
+    const FileIdentity identity = saved(path, "one");
+    const std::string before = contents(path);
+    SaveOptions options;
+    options.writeInPlace = true;
+    options.backupsToKeep = 0;
+    int calls = 0;
+    options.writeOver = [&](const std::string& target, std::string_view bytes) {
+        if (++calls == 1)
+            return writeHalf(target, bytes);
+        writeRaw(target, std::string(bytes));
+        return true;
+    };
+    const SaveResult result = saveDatabase(path, database("two"), m_key, SaveCondition::matching(identity), options);
+    EXPECT_FALSE(result);
+    EXPECT_NE(result.error, StorageError::NotRestored);
+    EXPECT_TRUE(result.keptCopy.empty());
+    EXPECT_EQ(contents(path), before);
+    EXPECT_EQ(names(), std::vector<std::string>{"db.kdbx"});
+}
+
+TEST_F(StorageTest, ADatabaseLargerThanTheReaderTakesIsNotWritten)
+{
+    const std::string path = file("db.kdbx");
+    const std::string tooLarge(kMaxDatabaseFileSize + 1, 'x');
+    const SaveResult result = saveEncrypted(path, tooLarge, SaveCondition::absent());
+    EXPECT_EQ(result.error, StorageError::TooLarge);
+    EXPECT_FALSE(fs::exists(path));
+}
+
 TEST_F(StorageTest, AFolderThatRefusesNewFilesIsWrittenInPlace)
 {
     if (::geteuid() == 0)

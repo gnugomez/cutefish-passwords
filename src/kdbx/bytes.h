@@ -7,12 +7,20 @@
 
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <string>
 #include <string_view>
 
 // Little-endian integers in and out of byte strings, and the error the
 // parsers throw. Internal to this layer: the public functions catch it.
 namespace passwords::kdbx {
+
+// Scrubs the bytes the string holds, its whole capacity, then empties it.
+void scrub(std::string& bytes);
+
+// Attachment bytes, shared between the entries and history items that
+// hold them: scrubbed when the last holder lets them go.
+std::shared_ptr<const std::string> sharedScrubbed(std::string bytes);
 
 class FormatError : public std::exception
 {

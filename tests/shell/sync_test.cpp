@@ -120,6 +120,16 @@ protected:
         preferences->setSyncSettings(databasePath, settings);
     }
 
+    // Unlocks the sample database already written, of which the remote is a
+    // copy: startUnlocked() would write another database in its place.
+    void unlockSample()
+    {
+        preferences->setDatabasePath(databasePath);
+        start();
+        unlockWith(kPassword);
+        ASSERT_EQ(session->state(), app::State::Unlocked);
+    }
+
     // Lets the sync's save happen as its timer would, until it is over.
     bool finishSync()
     {
@@ -274,7 +284,7 @@ TEST_F(SyncShellTest, SyncNowShowsWhereItIsAndHowItWent)
         vault::addEntry(database, database.root.uuid, app::test::entryTitled("From elsewhere"), now);
     }));
     setCommands();
-    startUnlocked();
+    unlockSample();
     std::unique_ptr<TestDriver> page = syncPage();
     ASSERT_NE(page, nullptr);
 
@@ -303,7 +313,7 @@ TEST_F(SyncShellTest, AFailureShowsTheCommandsOutput)
     fs::copy_file(databasePath, remote);
     setCommands();
     transfer->failDownloads = true;
-    startUnlocked();
+    unlockSample();
     std::unique_ptr<TestDriver> page = syncPage();
     ASSERT_NE(page, nullptr);
     ASSERT_TRUE(clickOn(*page, "preferences:syncNow"));
@@ -334,7 +344,7 @@ TEST_F(SyncShellTest, AutomaticFailuresSayItOncePerStreak)
     fs::copy_file(databasePath, remote);
     setCommands(true);
     transfer->failDownloads = true;
-    startUnlocked();
+    unlockSample();
     app::Syncer& sync = *shell->syncer();
     ASSERT_TRUE(sync.syncNow());
     ASSERT_TRUE(finishSync());
@@ -389,7 +399,7 @@ TEST_F(SyncShellTest, LockingStopsTheSync)
     writeSampleDatabase(databasePath);
     fs::copy_file(databasePath, remote);
     setCommands();
-    startUnlocked();
+    unlockSample();
     transfer->hold = true;
     ASSERT_TRUE(shell->syncer()->syncNow());
     ASSERT_TRUE(TestDriver::waitFor([this] { return transfer->held.load(); }));

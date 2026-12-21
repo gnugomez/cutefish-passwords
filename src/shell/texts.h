@@ -35,6 +35,9 @@ std::string commandProblemText(app::CommandProblem problem);
 // Why a new password or key file was not saved; what opened the database
 // before still does.
 std::string keyChangeFailureText(const app::KeyChangeResult& result);
+// A key change that was not saved and may have reached the file: the key
+// file made for it is kept, at `keyFile`.
+std::string keptKeyFileText(const app::KeyChangeResult& result, const std::string& keyFile);
 // While work waits for a touch of the hardware key.
 std::string touchKeyText();
 // What waits for the hardware key to be plugged in.

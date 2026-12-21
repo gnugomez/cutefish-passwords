@@ -234,3 +234,77 @@ TEST_F(CopiesTest, ACopyArrivingWhileUnlockedIsOffered)
     ASSERT_TRUE(waitUntilIdle());
     EXPECT_FALSE(folderWatches.notify());
 }
+
+namespace {
+
+kdbx::KdfParameters scaled(uint64_t memoryTimes, uint64_t passes)
+{
+    kdbx::KdfParameters parameters = fastKdf();
+    parameters.memoryBytes *= memoryTimes;
+    parameters.iterations = passes;
+    return parameters;
+}
+
+// A copy of a database, written with these parameters.
+void writeCopy(const std::string& path, const kdbx::KdfParameters& parameters)
+{
+    model::Database database;
+    database.root.name = "Root";
+    const kdbx::Result<kdbx::TransformedKey> key = kdbx::deriveKey(passwordKey("password"), parameters);
+    ASSERT_TRUE(key);
+    ASSERT_TRUE(vault::saveDatabase(path, database, *key.value));
+}
+
+work::Keys openKeys()
+{
+    work::Keys keys;
+    keys.composite = std::make_shared<kdbx::CompositeKey>(passwordKey("password"));
+    keys.transformed = *kdbx::deriveKey(*keys.composite, fastKdf()).value;
+    return keys;
+}
+
+} // namespace
+
+TEST(CopyKdf, FarHeavierThanTheOpenDatabaseIsRefused)
+{
+    const kdbx::KdfParameters open = scaled(16, 2);
+    EXPECT_TRUE(work::copyKdfAllowed(open, open));
+    EXPECT_TRUE(work::copyKdfAllowed(scaled(64, 4), open));
+    // More than 4 times the memory.
+    EXPECT_FALSE(work::copyKdfAllowed(scaled(65, 1), open));
+    // More than 8 times the work.
+    EXPECT_FALSE(work::copyKdfAllowed(scaled(16, 17), open));
+    EXPECT_FALSE(work::copyKdfAllowed(scaled(64, 5), open));
+    // Above the ceiling, whatever the open database's.
+    kdbx::KdfParameters huge = scaled(1, 1);
+    huge.memoryBytes = work::kMaxCopyArgon2Memory * 2;
+    EXPECT_FALSE(work::copyKdfAllowed(huge, huge));
+    huge.memoryBytes = work::kMaxCopyArgon2Memory;
+    huge.iterations = 64;
+    EXPECT_FALSE(work::copyKdfAllowed(huge, huge));
+    // AES-KDF rounds, against themselves and against Argon2.
+    kdbx::KdfParameters aes = kdbx::KdfParameters::createDefault();
+    aes.type = kdbx::KdfType::AesKdf;
+    aes.iterations = 1000;
+    kdbx::KdfParameters moreRounds = aes;
+    moreRounds.iterations = 8001;
+    EXPECT_FALSE(work::copyKdfAllowed(moreRounds, aes));
+    moreRounds.iterations = 8000;
+    EXPECT_TRUE(work::copyKdfAllowed(moreRounds, aes));
+    EXPECT_TRUE(work::copyKdfAllowed(moreRounds, open));
+    moreRounds.iterations = work::kMaxCopyAesKdfRounds + 1;
+    EXPECT_FALSE(work::copyKdfAllowed(moreRounds, open));
+}
+
+TEST(CopyKdf, ACopyFarHeavierIsNotDerivedFor)
+{
+    passwords::test::ScratchDir scratch;
+    const std::string path = scratch.file("copy.kdbx");
+    writeCopy(path, scaled(4, 2));
+    const work::CopyRead allowed = work::readCopy(path, {openKeys()}, nullptr);
+    EXPECT_TRUE(allowed.database) << int(allowed.error.value_or(UnlockError::WrongKey));
+    writeCopy(path, scaled(5, 1));
+    const work::CopyRead read = work::readCopy(path, {openKeys()}, nullptr);
+    EXPECT_FALSE(read.database);
+    EXPECT_EQ(read.error, UnlockError::UnsupportedFormat);
+}

@@ -187,6 +187,7 @@ TEST_F(KeyChangeTest, AFailedSaveKeepsThePasswordBefore)
     ASSERT_EQ(::chmod(path.c_str(), 0600), 0);
     ASSERT_TRUE(outcome);
     EXPECT_FALSE(outcome->saved);
+    EXPECT_TRUE(outcome->previousKeyHolds);
     ASSERT_TRUE(outcome->saveFailure);
     EXPECT_NE(outcome->saveFailure->error, vault::StorageError::None);
     EXPECT_EQ(session->saveState(), SaveState::Failed);
@@ -223,7 +224,13 @@ TEST_F(KeyChangeTest, ALockBeforeTheSaveKeepsThePasswordBefore)
         ASSERT_TRUE(runUntil(loop, [&outcome] { return outcome.has_value(); }));
         EXPECT_TRUE(outcome->locked);
         EXPECT_FALSE(outcome->saved);
+        // Told once the last save under the password from before is over,
+        // so a key file made for the change may go.
+        EXPECT_TRUE(outcome->previousKeyHolds);
         EXPECT_EQ(session->state(), State::Locked);
+        if (whileWriting) {
+            EXPECT_EQ(session->saveState(), SaveState::Idle);
+        }
         ASSERT_TRUE(waitUntilIdle());
         EXPECT_TRUE(OtherProgram(path, "password").open());
         EXPECT_FALSE(OtherProgram(path, "new password").open());
@@ -243,5 +250,58 @@ TEST_F(KeyChangeTest, TheNameIsSavedInTheFile)
     const std::optional<model::Database> reopened = OtherProgram(path, "password").open();
     ASSERT_TRUE(reopened);
     EXPECT_EQ(reopened->meta.databaseName, "Household");
-    EXPECT_EQ(reopened->meta.databaseNameChanged, now);
+    // Created in the same second: dated a second after the creation.
+    EXPECT_EQ(reopened->meta.databaseNameChanged, now + 1);
+}
+
+// Locked while the new key file's save writes, and the lock's last save,
+// under the key from before, fails: the file may need the new key file,
+// which the outcome says.
+TEST_F(KeyChangeTest, ALockWhoseLastSaveFailsLeavesTheKeyUncertain)
+{
+    createUnlocked("writing.kdbx");
+    const std::string keyFile = writeKeyFile("new.keyx");
+    std::optional<KeyChangeResult> outcome;
+    bool derived = false;
+    cutefish::base::Subscription credentials =
+        session->credentialsChanged.connect([&](bool changed) { derived = changed; });
+    cutefish::base::Subscription saving = session->saveStateChanged.connect([&](SaveState state) {
+        if (derived && state == SaveState::Saving && session->state() == State::Unlocked) {
+            session->lock();
+            // The save running now may land; the last save cannot.
+            ::chmod(scratch.path().c_str(), 0500);
+            ::chmod(path.c_str(), 0400);
+        }
+    });
+    ASSERT_TRUE(
+        session->changeKey(newKeyFile(keyFile), [&outcome](const KeyChangeResult& result) { outcome = result; }));
+    ASSERT_TRUE(runUntil(loop, [&outcome] { return outcome.has_value(); }));
+    ASSERT_TRUE(waitUntilIdle());
+    ASSERT_EQ(::chmod(scratch.path().c_str(), 0700), 0);
+    ASSERT_EQ(::chmod(path.c_str(), 0600), 0);
+    EXPECT_TRUE(outcome->locked);
+    EXPECT_FALSE(outcome->saved);
+    EXPECT_FALSE(outcome->previousKeyHolds);
+}
+
+// Strengthening takes the parameters a new database gets, with what opens
+// the database now.
+TEST_F(KeyChangeTest, TheKeyDerivationTakesTheNewDatabaseParameters)
+{
+    EXPECT_EQ(session->kdfStrength(), kdbx::KdfStrength::Fine);
+    createUnlocked();
+    // The test's parameters are far below the recommended figures.
+    EXPECT_EQ(session->kdfStrength(), kdbx::KdfStrength::Weak);
+    const std::string seedBefore = session->kdfParameters()->seed;
+    KeyChange stronger;
+    stronger.replacesKdf = true;
+    const std::optional<KeyChangeResult> outcome = change(std::move(stronger));
+    ASSERT_TRUE(outcome);
+    EXPECT_TRUE(outcome->saved);
+    const kdbx::Result<kdbx::KdfParameters> written = kdbx::readKdfParameters(contents(path));
+    ASSERT_TRUE(written);
+    EXPECT_NE(written.value->seed, seedBefore);
+    EXPECT_EQ(written.value->memoryBytes, fastKdf().memoryBytes);
+    EXPECT_TRUE(session->checkPassword("password"));
+    EXPECT_TRUE(OtherProgram(path, "password").open());
 }

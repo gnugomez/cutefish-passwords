@@ -85,7 +85,8 @@ TEST_F(SessionTest, CustomDataIsAnEditWithoutHistory)
     EXPECT_TRUE(entry.history.empty());
 
     EXPECT_TRUE(session->setCustomData("Association_Laptop", std::nullopt));
-    EXPECT_TRUE(session->database().meta.customData.empty());
+    ASSERT_EQ(session->database().meta.customData.size(), 1u);
+    EXPECT_NE(session->database().meta.customData[0].key, "Association_Laptop");
 }
 
 TEST_F(SessionTest, TheBackupGoesToTheBackupDirectory)

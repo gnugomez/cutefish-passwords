@@ -47,7 +47,7 @@ size_t parseInnerHeader(std::string_view payload, InnerHeader& header)
         case Binary:
             if (data.empty())
                 fail(ErrorCode::Corrupted, "attachment without its flags");
-            header.binaries.push_back({std::make_shared<const std::string>(data.substr(1)),
+            header.binaries.push_back({sharedScrubbed(std::string(data.substr(1))),
                                        (uint8_t(data[0]) & ProtectedFlag) != 0});
             break;
         default:

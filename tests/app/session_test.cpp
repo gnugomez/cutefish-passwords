@@ -317,11 +317,12 @@ TEST_F(SessionTest, ImportedEntriesKeepTheSourcesTimes)
     ASSERT_TRUE(session->updateImportedEntry(*uuid, edited, now - 300));
     EXPECT_EQ(session->findEntry(*uuid)->times.lastModification, now);
 
-    // Ordinary edits keep being dated now.
+    // Ordinary edits are dated now, or a second after the last change
+    // when that was in the same second.
     edited = *session->findEntry(*uuid);
     edited.setValue(model::fields::Notes, "mine");
     ASSERT_TRUE(session->updateEntry(*uuid, edited));
-    EXPECT_EQ(session->findEntry(*uuid)->times.lastModification, now);
+    EXPECT_EQ(session->findEntry(*uuid)->times.lastModification, now + 1);
     EXPECT_EQ(session->findEntry(*uuid)->history.size(), 3u);
 }
 

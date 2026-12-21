@@ -361,3 +361,46 @@ TEST(TotpTest, ClearTotpRemovesEveryConvention)
     EXPECT_FALSE(isTotpField("TimeOtp-Secret-Base16"));
     EXPECT_FALSE(isTotpField("OTP"));
 }
+
+TEST(TotpTest, AnOverlongSecretGivesNoCodeAndNoException)
+{
+    // Longer than the library's HMAC accepts; it threw past every caller.
+    const std::string longest(kTotpMaxSecretBytes, 'k');
+    const std::string tooLong(8250, 'k');
+    EXPECT_FALSE(hotpCode(longest, TotpConfig::Algorithm::Sha1, 6, 1).empty());
+    EXPECT_TRUE(hotpCode(tooLong, TotpConfig::Algorithm::Sha1, 6, 1).empty());
+    EXPECT_TRUE(hotpCode(std::string(kTotpMaxSecretBytes + 1, 'k'), TotpConfig::Algorithm::Sha512, 8, 1).empty());
+
+    TotpConfig config;
+    config.secret = tooLong;
+    EXPECT_TRUE(totpCode(config, 1000).empty());
+}
+
+TEST(TotpTest, EveryFormRefusesAnOverlongSecret)
+{
+    const std::string encoded = base32Encode(std::string(kTotpMaxSecretBytes + 1, 'k'));
+    const std::string fits = base32Encode(std::string(kTotpMaxSecretBytes, 'k'));
+    EXPECT_FALSE(parseOtpAuthUri("otpauth://totp/Example?secret=" + encoded));
+    EXPECT_TRUE(parseOtpAuthUri("otpauth://totp/Example?secret=" + fits));
+
+    model::Entry entry;
+    entry.setValue(model::fields::Otp, "otpauth://totp/Example?secret=" + encoded, true);
+    EXPECT_FALSE(totpConfig(entry));
+
+    model::Entry legacy;
+    legacy.setValue(std::string(kTotpSeedField), encoded, true);
+    EXPECT_FALSE(totpConfig(legacy));
+
+    for (const std::string_view field : {kTimeOtpSecretField, kTimeOtpSecretBase32Field}) {
+        model::Entry timeOtp;
+        timeOtp.setValue(std::string(field),
+                         field == kTimeOtpSecretField ? std::string(kTotpMaxSecretBytes + 1, 'k') : encoded, true);
+        EXPECT_FALSE(totpConfig(timeOtp));
+    }
+    model::Entry hex;
+    hex.setValue(std::string(kTimeOtpSecretHexField), std::string(2 * (kTotpMaxSecretBytes + 1), 'a'), true);
+    EXPECT_FALSE(totpConfig(hex));
+    model::Entry base64;
+    base64.setValue(std::string(kTimeOtpSecretBase64Field), std::string(4 * 400, 'A'), true);
+    EXPECT_FALSE(totpConfig(base64));
+}

@@ -50,6 +50,12 @@ DatabaseSecurityPage::DatabaseSecurityPage(SettingsContext& context)
     m_keyNote->setName("preferences:hardwareKeyNote");
     m_keyWarning = add<Footnote>();
     m_keyWarning->setName("preferences:hardwareKeyWarning");
+
+    m_kdfCard = add<Card>();
+    m_kdf = m_kdfCard->addChild<DetailRow>("preferences:strengthenKdf");
+    m_kdf->detail()->setName("preferences:kdfAdvice");
+    m_kdf->setSeparatorVisible(false);
+    m_kdf->button()->onClicked = [this] { m_context.strengthenKdfRequested.emit(); };
     retranslate();
 }
 
@@ -125,6 +131,15 @@ void DatabaseSecurityPage::update()
     m_keyNote->setText(note);
     m_keyWarning->setVisible(keys && hasKey && unlocked);
     m_hardwareKey->requestLayout();
+
+    // One line, only when the key derivation is off the recommended figures.
+    const bool weak = data.kdfAdvice == PreferencesData::KdfAdvice::Weak;
+    m_kdfCard->setVisible(unlocked && data.kdfAdvice != PreferencesData::KdfAdvice::Fine);
+    m_kdf->detail()->setText(weak ? tr("Weak: each guess at the password costs an attacker little.")
+                                  : tr("Heavy: some devices may lack the memory to open the database."));
+    m_kdf->button()->setVisible(weak);
+    m_kdf->button()->setEnabled(unlocked && !data.changingKey);
+    m_kdf->requestLayout();
     relayout();
 }
 
@@ -139,6 +154,8 @@ void DatabaseSecurityPage::retranslate()
     m_hardwareKey->title()->setText(tr("Key in Use"));
     m_keyWarning->setText(tr("Keep a second key with the same secret as a backup: without a key the database can’t "
                              "be opened."));
+    m_kdf->title()->setText(tr("Key Derivation"));
+    m_kdf->button()->setText(tr("Strengthen"));
     update();
 }
 

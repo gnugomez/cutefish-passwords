@@ -53,11 +53,35 @@ public:
 private:
     void scrub()
     {
-        Botan::secure_scrub_memory(m_value.data(), m_value.size());
+        Botan::secure_scrub_memory(m_value.data(), m_value.capacity());
         m_value.clear();
     }
 
     std::string m_value;
+};
+
+// The decrypted XML tree, whose texts hold every field in the clear.
+struct ScrubbedTree
+{
+    explicit ScrubbedTree(XmlNode tree) : node(std::move(tree)) {}
+    ~ScrubbedTree() { scrubTree(node); }
+
+    ScrubbedTree(const ScrubbedTree&) = delete;
+    ScrubbedTree& operator=(const ScrubbedTree&) = delete;
+
+    static void scrubTree(XmlNode& node)
+    {
+        scrub(node.name);
+        scrub(node.text);
+        for (auto& [name, value] : node.attributes) {
+            scrub(name);
+            scrub(value);
+        }
+        for (XmlNode& child : node.children)
+            scrubTree(child);
+    }
+
+    XmlNode node;
 };
 
 } // namespace
@@ -124,9 +148,9 @@ static model::Database decrypt(std::string_view file, const TransformedKey& key)
     const size_t innerLength = parseInnerHeader(payload.value(), inner);
     InnerStream stream(inner.streamId, inner.streamKey);
     Botan::secure_scrub_memory(inner.streamKey.data(), inner.streamKey.size());
-    const XmlNode root = parseXml(std::string_view(payload.value()).substr(innerLength), &stream);
+    ScrubbedTree root(parseXml(std::string_view(payload.value()).substr(innerLength), &stream));
 
-    model::Database database = databaseFromXml(root, inner.binaries);
+    model::Database database = databaseFromXml(root.node, inner.binaries);
     database.cipher = header.cipher;
     database.compression = header.compression;
     database.formatMinorVersion = header.minorVersion;
@@ -169,6 +193,19 @@ Result<Opened> read(std::string_view file, const CompositeKey& key)
     return result;
 }
 
+// Fails as the reader would on the tree: deeper than MaxXmlDepth, or with
+// more than MaxXmlElements, counting `node` at `depth`.
+static void checkReadable(const XmlNode& node, size_t depth, size_t& elements)
+{
+    if (depth > MaxXmlDepth)
+        fail(ErrorCode::Corrupted, "groups nested deeper than a reader takes");
+    if (++elements > MaxXmlElements)
+        fail(ErrorCode::Corrupted, "more elements than a reader takes");
+    for (const XmlNode& child : node.children)
+        checkReadable(child, depth + 1, elements);
+}
+
+// What the reader would refuse is not written.
 static std::string encrypt(const model::Database& database, const TransformedKey& key)
 {
     validateKdf(key.kdf);
@@ -184,17 +221,25 @@ static std::string encrypt(const model::Database& database, const TransformedKey
     header.kdf = key.kdf;
     header.publicCustomData = database.publicCustomData;
     const std::string headerBytes = serializeOuterHeader(header);
+    if (headerBytes.size() > MaxHeaderSize || database.publicCustomData.size() > MaxHeaderFieldSize)
+        fail(ErrorCode::Corrupted, "header larger than a reader takes");
 
     InnerHeader inner;
     inner.streamId = uint32_t(InnerStreamId::ChaCha20);
     inner.streamKey = randomBytes(InnerStreamKeyLength);
-    const XmlNode root = xmlFromDatabase(database, inner.binaries);
+    const ScrubbedTree root(xmlFromDatabase(database, inner.binaries));
+    size_t elements = 0;
+    checkReadable(root.node, 1, elements);
     InnerStream stream(inner.streamId, inner.streamKey);
     ScrubbedString payload(serializeInnerHeader(inner));
     Botan::secure_scrub_memory(inner.streamKey.data(), inner.streamKey.size());
-    payload = payload.value() + serializeDocument(root, &stream);
-    if (database.compression == model::Compression::Gzip)
+    const ScrubbedString document(serializeDocument(root.node, &stream));
+    payload = payload.value() + document.value();
+    if (database.compression == model::Compression::Gzip) {
+        if (payload.value().size() > MaxDecompressedSize)
+            fail(ErrorCode::Corrupted, "content larger than a reader inflates");
         payload = gzip(payload.value());
+    }
 
     const FileKeys keys = deriveFileKeys(header.masterSeed, key.key);
     const std::string ciphertext = encryptPayload(header.cipher, keys.cipherKey, header.encryptionIv, payload.value());

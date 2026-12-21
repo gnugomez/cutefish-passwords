@@ -146,6 +146,11 @@ static bool validPeriod(int period)
     return period >= 1 && period <= kTotpMaxPeriod;
 }
 
+static bool validSecret(const std::optional<std::string>& secret)
+{
+    return secret && !secret->empty() && secret->size() <= kTotpMaxSecretBytes;
+}
+
 std::optional<std::string> base32Decode(std::string_view text)
 {
     std::string bytes;
@@ -260,7 +265,7 @@ std::optional<TotpConfig> parseOtpAuthUri(std::string_view uri)
 
         if (equalsIgnoringCase(key, "secret")) {
             const std::optional<std::string> secret = base32Decode(*value);
-            if (!secret || secret->empty())
+            if (!validSecret(secret))
                 return std::nullopt;
             config.secret = *secret;
             hasSecret = true;
@@ -325,7 +330,7 @@ static std::optional<TotpConfig> legacyConfig(const model::Entry& entry)
         return config;
 
     const std::optional<std::string> secret = base32Decode(seed);
-    if (!secret || secret->empty())
+    if (!validSecret(secret))
         return std::nullopt;
     TotpConfig config;
     config.secret = *secret;
@@ -408,7 +413,7 @@ static std::optional<TotpConfig::Algorithm> parseTimeOtpAlgorithm(std::string_vi
 static std::optional<TotpConfig> timeOtpConfig(const model::Entry& entry)
 {
     const std::optional<std::string> secret = timeOtpSecret(entry);
-    if (!secret || secret->empty())
+    if (!validSecret(secret))
         return std::nullopt;
     TotpConfig config;
     config.secret = *secret;
@@ -488,18 +493,28 @@ void setTotp(model::Entry& entry, const TotpConfig& config)
 
 std::string hotpCode(std::string_view secret, TotpConfig::Algorithm algorithm, int digits, uint64_t counter)
 {
-    if (secret.empty() || digits < 1 || digits > 9)
+    if (secret.empty() || secret.size() > kTotpMaxSecretBytes || digits < 1 || digits > 9)
         return {};
 
-    std::unique_ptr<Botan::MessageAuthenticationCode> mac = Botan::MessageAuthenticationCode::create_or_throw(macName(algorithm));
-    mac->set_key(reinterpret_cast<const uint8_t*>(secret.data()), secret.size());
-    std::array<uint8_t, 8> message{};
-    for (int i = 7; i >= 0; --i) {
-        message[i] = uint8_t(counter & 0xFF);
-        counter >>= 8;
+    // The secret comes from the file, an import or a sync peer: whatever
+    // the library refuses gives no code rather than an exception.
+    Botan::secure_vector<uint8_t> digest;
+    try {
+        std::unique_ptr<Botan::MessageAuthenticationCode> mac =
+            Botan::MessageAuthenticationCode::create_or_throw(macName(algorithm));
+        mac->set_key(reinterpret_cast<const uint8_t*>(secret.data()), secret.size());
+        std::array<uint8_t, 8> message{};
+        for (int i = 7; i >= 0; --i) {
+            message[i] = uint8_t(counter & 0xFF);
+            counter >>= 8;
+        }
+        mac->update(message.data(), message.size());
+        digest = mac->final();
+    } catch (const std::exception&) {
+        return {};
     }
-    mac->update(message.data(), message.size());
-    const Botan::secure_vector<uint8_t> digest = mac->final();
+    if (digest.size() < 20)
+        return {};
 
     // RFC 4226 section 5.3, dynamic truncation.
     const size_t offset = digest.back() & 0x0F;

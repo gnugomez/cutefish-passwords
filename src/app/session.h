@@ -41,7 +41,7 @@ struct SessionEnvironment
     // Null: the session does not lock with the screen or before sleep.
     SystemEvents* systemEvents = nullptr;
     // For a new database and for new credentials; a test passes cheap ones.
-    std::function<kdbx::KdfParameters()> newKdfParameters = &kdbx::KdfParameters::createDefault;
+    std::function<kdbx::KdfParameters()> newKdfParameters = &kdbx::KdfParameters::createCalibrated;
     // How long edits are gathered before a save starts.
     std::chrono::milliseconds saveDelay{500};
     // How long file notifications are gathered before the file is read.
@@ -127,6 +127,9 @@ struct SaveFailure
     // Set when the hardware key, not the file, kept the save from being
     // made: nothing was written, and plugging the key in tries again.
     std::optional<UnlockError> keyFailure;
+    // vault::StorageError::NotRestored: the file may be damaged, and this is
+    // a whole copy of what it held before; empty when none could be kept.
+    std::string keptCopy;
 };
 
 // What waits for the hardware key to be plugged in, or to answer.
@@ -158,8 +161,16 @@ struct KeyChangeResult
     // Not saved: the save failed. The database stays open with what opened
     // it before, which the file still takes.
     std::optional<SaveFailure> saveFailure;
-    // Not saved: the database locked first.
+    // Not saved: the database locked first. A lock that came while the
+    // new key's save was writing is told only once the lock's last save,
+    // under the key from before, has got through or failed.
     bool locked = false;
+    // Not saved, and the file on disk is known to open with what opened
+    // the database before: nothing was written with the new key, or a save
+    // under the key from before got through after it (every save reads back
+    // and decrypts what it wrote). False when that is not known: a key file
+    // made for the change may be what the file needs now.
+    bool previousKeyHolds = false;
 };
 
 struct DatabaseChange
@@ -185,9 +196,13 @@ struct DatabaseChange
 struct CopyMerge
 {
     // Why the copy was not merged: it could not be read, or it does not
-    // open with the database's keys, or its hardware key did not answer;
-    // nullopt once it is merged.
+    // open with the database's keys, or its hardware key did not answer, or
+    // its tree cannot be merged (Corrupted: vault::MergeRefusal); nullopt
+    // once it is merged.
     std::optional<UnlockError> error;
+    // It opens, but it is another database: its root group is not the
+    // database's. Nothing was merged.
+    bool otherDatabase = false;
     // The database took in something of the copy; a save follows.
     bool changed = false;
     // The copy lacks something the database holds after the merge, or
@@ -334,7 +349,12 @@ public:
     // usual save. Until that save gets through, the file opens only with
     // what opened it before, and should it fail, or the session lock first,
     // that stays in force. `done` gets the outcome, and is not called when
-    // the session goes first. False, with nothing done, when not unlocked,
+    // the session goes first. A lock while the change's save writes puts
+    // the key from before back and writes the database under it; `done` is
+    // told once that last save is over (KeyChangeResult::locked).
+    // KeyChange::replacesKdf alone changes only the key derivation's
+    // parameters, with what opens the database now. False, with nothing
+    // done, when not unlocked,
     // while another change of credentials is under way or not saved, or
     // when nothing would be left to open the database with.
     bool changeKey(KeyChange change, std::function<void(const KeyChangeResult&)> done);
@@ -354,6 +374,10 @@ public:
     // What the open database's key was derived with; nullopt when not
     // unlocked.
     std::optional<kdbx::KdfParameters> kdfParameters() const;
+    // How the open database's key derivation compares with the recommended
+    // figures; Fine when not unlocked. Weak takes changeKey() with
+    // KeyChange::replacesKdf to strengthen.
+    kdbx::KdfStrength kdfStrength() const;
 
     // Importing and saving a copy -------------------------------------------
 
@@ -545,9 +569,14 @@ private:
     work::KeyAccess keyAccess(bool mayBlock);
     bool needsNewSeed() const;
     void startPrepare();
+    // Keys from the job that just ended: unverified if a hardware key came
+    // or went while it ran.
+    void distrustAfterDeviceChange(work::Keys& keys) const;
     void prepareDone(work::PreparedKeys prepared);
     void setWaitingForTouch(bool waiting);
     void setKeyWait(KeyWait wait);
+    // At once when a key comes or goes, before the settling delay.
+    void distrustHardwareKeys();
     void devicesChanged();
     void restartIdleTimer();
     // After the machine slept: what came due meanwhile happens now.
@@ -584,6 +613,10 @@ private:
     std::optional<work::Keys> m_prepared;
     // m_key's seed has not been written yet (new credentials).
     bool m_keyFresh = false;
+    // Hardware keys that came or went, and their count when the running
+    // job started: keys it returns are not verified if any did meanwhile.
+    uint64_t m_devicesGeneration = 0;
+    uint64_t m_jobDevicesGeneration = 0;
     // The file as last read or written, merged into m_database; nullopt
     // when it is missing and the next save creates it.
     std::optional<vault::FileIdentity> m_identity;
@@ -622,6 +655,9 @@ private:
     // (0 until its keys are derived), and the time it replaced.
     std::function<void(const KeyChangeResult&)> m_keyChangeDone;
     uint64_t m_keyChangeGeneration = 0;
+    // A lock came while the change's save was writing: the outcome waits
+    // for the lock's last save, under the key from before.
+    bool m_keyChangeAwaitsFinalSave = false;
     model::Time m_masterKeyChangedBefore = 0;
     // Locked while a save ran: the edits that save did not hold, written
     // when it is done.

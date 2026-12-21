@@ -245,8 +245,14 @@ TEST_F(SyncTest, TheFirstSyncUploadsAndRecordsIt)
     EXPECT_EQ(transfer->calls.at(0).at(3), transfer->lastDownload);
     EXPECT_EQ(fs::path(transfer->lastDownload).filename(), "db.kdbx");
     EXPECT_EQ(fs::path(transfer->lastDownload).parent_path().parent_path(), scratch.file("sync"));
-    EXPECT_EQ(transfer->calls.at(1),
-              (std::vector<std::string>{"transfer-tool", "put", path, "remote:Passwords.kdbx"}));
+    // The upload sends a private copy of the file, gone afterwards.
+    const std::vector<std::string>& put = transfer->calls.at(1);
+    ASSERT_EQ(put.size(), 4u);
+    EXPECT_EQ(put.at(3), "remote:Passwords.kdbx");
+    EXPECT_EQ(fs::path(put.at(2)).filename(), "db.kdbx");
+    EXPECT_EQ(fs::path(put.at(2)).parent_path().parent_path(), scratch.file("sync"));
+    EXPECT_FALSE(fs::exists(put.at(2)));
+    EXPECT_EQ(contents(remote), contents(path));
     EXPECT_EQ(transfer->timeouts.at(0), std::chrono::seconds(30));
     EXPECT_FALSE(downloadsLeft());
     EXPECT_EQ(fs::status(scratch.file("sync")).permissions() & fs::perms::all, fs::perms::owner_all);
@@ -724,4 +730,97 @@ TEST_F(HardwareSyncTest, ASaveWaitingForTheKeyIsNotUploadedAsSynced)
     EXPECT_EQ(syncer->lastSync(), before);
     EXPECT_EQ(contents(path), localBefore);
     EXPECT_TRUE(session->hasUnsavedEdits());
+}
+
+TEST_F(SyncTest, AnotherDatabaseIsNeitherMergedNorUploaded)
+{
+    setUp();
+    syncOnce();
+    // Another database, opened with the same password.
+    fs::remove(remote);
+    {
+        model::Database other = vault::createDatabase("Other", now);
+        vault::addEntry(other, other.root.uuid, entryTitled("elsewhere"), now);
+        kdbx::CompositeKey key = passwordKey("password");
+        const kdbx::Result<kdbx::TransformedKey> derived = kdbx::deriveKey(key, fastKdf());
+        ASSERT_TRUE(derived);
+        ASSERT_TRUE(vault::saveDatabase(remote, other, *derived.value, vault::SaveCondition::absent()));
+    }
+    const std::string before = contents(remote);
+    session->addEntry(session->database().root.uuid, entryTitled("local"));
+    saveNow();
+    ASSERT_TRUE(syncer->syncNow());
+    ASSERT_TRUE(finishSync());
+    ASSERT_TRUE(results.back().error);
+    EXPECT_EQ(results.back().error->kind, SyncError::Kind::OtherDatabase);
+    EXPECT_EQ(transfer->count("put"), 1u);
+    EXPECT_EQ(contents(remote), before);
+    EXPECT_EQ(titles(session->database()), (std::vector<std::string>{"first", "local"}));
+}
+
+TEST_F(SyncTest, ACopyWhoseTreeCannotBeMergedIsRefused)
+{
+    setUp();
+    syncOnce();
+    ASSERT_TRUE(OtherProgram(remote, "password").change([](model::Database& database) {
+        model::Entry twin = database.root.entries.at(0);
+        twin.setValue(model::fields::Title, "twin");
+        database.root.entries.push_back(twin);
+    }));
+    session->addEntry(session->database().root.uuid, entryTitled("local"));
+    saveNow();
+    ASSERT_TRUE(syncer->syncNow());
+    ASSERT_TRUE(finishSync());
+    ASSERT_TRUE(results.back().error);
+    EXPECT_EQ(results.back().error->kind, SyncError::Kind::Unreadable);
+    EXPECT_EQ(results.back().error->unlockError, UnlockError::Corrupted);
+    EXPECT_EQ(transfer->count("put"), 1u);
+    EXPECT_EQ(titles(session->database()), (std::vector<std::string>{"first", "local"}));
+}
+
+TEST_F(SyncTest, ASyncDirectoryOfAnotherKindIsRefused)
+{
+    createUnlocked();
+    fs::copy_file(path, remote);
+    SyncSettings settings;
+    settings.downloadCommand = kDownload;
+    settings.uploadCommand = kUpload;
+    preferences->setSyncSettings(path, settings);
+    // A link where the private directory goes: nothing is put through it.
+    fs::create_directory(scratch.file("elsewhere"));
+    fs::create_directory_symlink(scratch.file("elsewhere"), scratch.file("sync"));
+    makeSyncer();
+    ASSERT_TRUE(syncer->syncNow());
+    ASSERT_TRUE(finishSync());
+    ASSERT_TRUE(results.back().error);
+    EXPECT_EQ(results.back().error->kind, SyncError::Kind::NoFolder);
+    EXPECT_TRUE(fs::is_empty(scratch.file("elsewhere")));
+}
+
+TEST_F(SyncTest, AnOpenSyncDirectoryIsMadePrivate)
+{
+    fs::create_directory(scratch.file("sync"));
+    fs::permissions(scratch.file("sync"), fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec
+                                              | fs::perms::others_read | fs::perms::others_exec);
+    setUp();
+    syncOnce();
+    EXPECT_EQ(fs::status(scratch.file("sync")).permissions() & fs::perms::all, fs::perms::owner_all);
+}
+
+TEST_F(SyncTest, ALockLetsTheUploadOfItsCopyFinish)
+{
+    setUp();
+    syncOnce();
+    session->addEntry(session->database().root.uuid, entryTitled("local"));
+    saveNow();
+    transfer->upload = FakeTransfer::Mode::Hang;
+    ASSERT_TRUE(syncer->syncNow());
+    ASSERT_TRUE(runUntil(loop, [&] { return transfer->hanging.load(); }));
+    session->lock();
+    EXPECT_FALSE(syncer->isRunning());
+    // Not cancelled by the lock; stopping for good (quitting) does.
+    EXPECT_FALSE(transfer->sawCancel);
+    syncer->stop();
+    drainPool();
+    EXPECT_TRUE(transfer->sawCancel);
 }

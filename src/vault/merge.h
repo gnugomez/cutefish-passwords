@@ -51,17 +51,40 @@
 //   follows a strictly later settingsChanged, and at an equal one the side
 //   that sets more fields apart from the defaults. Custom data items follow their last
 //   modification (ties: larger value); custom icons are unioned by UUID.
+// - Removed custom data items (removals.h), of the database and of an
+//   entry, are unioned, later time per key: an item goes when a removal is
+//   at or after its last modification, and a removal goes when the item
+//   was set after it. An entry's removals apply to both versions before
+//   they are compared, so a later edit of the entry on the other side does
+//   not bring a removed item back.
 // - Other programs write some database custom data items anew on every save
-//   (the time of the save, random padding). A difference in the database's
+//   (the time of the save, random padding). A new value of the database's
 //   custom data alone is therefore no change: it leaves `changed` false, so
-//   it never causes a save, while the items still converge as above.
+//   it never causes a save, while the items still converge as above. An
+//   item gained or lost, or a removal recorded, is a change.
 // - An object that is an entry on one side and a group on the other keeps
-//   the local kind. When the root groups differ, the one with the smaller
-//   UUID is the root and the other becomes a group in it.
+//   the local kind, except the root, which must be a group on both sides.
+//   When the root groups differ, the one with the smaller UUID is the root
+//   and the other becomes a group in it.
+// - A database in which an entry or group has no UUID, or shares one with
+//   another, is refused: the tree is rebuilt by UUID, and one of the two
+//   would be lost. repairUuids() fixes the local database first.
 namespace passwords::vault {
+
+enum class MergeRefusal {
+    None,
+    // An entry or group of the remote has no UUID, or shares one.
+    RemoteUuids,
+    // The same in the local database.
+    LocalUuids,
+    // The merged root group is an entry on one side.
+    RootKind,
+};
 
 struct MergeReport
 {
+    // Why nothing was merged; the local database is untouched then.
+    MergeRefusal refused = MergeRefusal::None;
     // Entries and groups the local side gained, lost, or holds with other
     // content (an entry's history included) or in another group. Taking
     // another form of an equal state (a richer one) is not an update.
@@ -69,12 +92,20 @@ struct MergeReport
     int updated = 0;
     int moved = 0;
     int deleted = 0;
+    // The database's custom data gained or lost an item or a removal.
+    bool customData = false;
     // Anything of the local database differs, counted above or not, but
-    // for the database's custom data alone. False for a remote that is only
-    // a rewrite of what the local side holds.
+    // for new values of the database's custom data alone. False for a
+    // remote that is only a rewrite of what the local side holds.
     bool changed = false;
 };
 
 MergeReport merge(model::Database& local, const model::Database& remote);
+
+// Gives a new UUID to every entry or group that has none, or whose UUID an
+// object earlier in the tree (depth first, a group before its entries and
+// groups) already has, so that both are kept and merge() accepts the
+// database. Returns how many it changed.
+size_t repairUuids(model::Database& database);
 
 } // namespace passwords::vault

@@ -8,6 +8,7 @@
 #include "shell/trash.h"
 
 #include "app/session.h"
+#include "app/wipe.h"
 #include "ui/dialogs.h"
 #include "ui/importdialog.h"
 #include "ui/passwordswindow.h"
@@ -34,6 +35,31 @@ static constexpr size_t kProblemsShown = 8;
 static constexpr std::string_view kKdbxSignature = "\x03\xD9\xA2\x9A\x67\xFB\x4B\xB5";
 static constexpr std::string_view kDatabaseExtension = ".kdbx";
 
+// What an export holds is in the clear: every password of the source.
+static void wipe(vault::CsvTable& table)
+{
+    for (std::vector<std::string>& row : table.rows) {
+        for (std::string& cell : row)
+            app::wipe(cell);
+    }
+    table = {};
+}
+
+static void wipe(std::vector<vault::ImportItem>& items)
+{
+    for (vault::ImportItem& item : items) {
+        app::wipe(item.title);
+        app::wipe(item.url);
+        app::wipe(item.userName);
+        app::wipe(item.password);
+        app::wipe(item.notes);
+        app::wipe(item.otp);
+        if (item.entry)
+            app::wipe(*item.entry);
+    }
+    items.clear();
+}
+
 std::string ImportController::invalidCodeField()
 {
     return tr("Imported Verification Code");
@@ -55,7 +81,10 @@ ImportController::ImportController(ui::PasswordsWindow& window, Services& servic
     }));
 }
 
-ImportController::~ImportController() = default;
+ImportController::~ImportController()
+{
+    reset();
+}
 
 cutefish::ui::Window* ImportController::parentWindow() const
 {
@@ -64,8 +93,10 @@ cutefish::ui::Window* ImportController::parentWindow() const
 
 void ImportController::reset()
 {
+    if (m_plan)
+        wipe(m_plan->items);
     m_plan.reset();
-    m_table = {};
+    wipe(m_table);
     m_targets.clear();
     m_keyFile.clear();
 }
@@ -116,15 +147,17 @@ void ImportController::openFile(const std::string& path)
         return;
     }
     file.seekg(0);
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     m_csv = true;
     openCsv(text);
+    app::wipe(text);
 }
 
 void ImportController::openCsv(const std::string& text)
 {
-    const vault::CsvResult csv = vault::parseCsv(text);
+    vault::CsvResult csv = vault::parseCsv(text);
     if (csv.error) {
+        wipe(csv.table);
         std::string reason;
         switch (csv.error->kind) {
         case vault::CsvError::Kind::NotUtf8:
@@ -146,7 +179,7 @@ void ImportController::openCsv(const std::string& text)
         m_window.toast().show(tr("The file is empty."), cutefish::ui::Toast::Long);
         return;
     }
-    m_table = csv.table;
+    m_table = std::move(csv.table);
     const std::vector<std::string>& header = m_table.rows.front();
     const std::vector<vault::ImportColumn> columns = vault::detectImportColumns(header);
     if (vault::isKnownImportHeader(columns)) {
@@ -178,7 +211,7 @@ void ImportController::preview(const std::vector<vault::ImportColumn>& columns, 
 {
     if (!m_dialog)
         return;
-    const vault::ImportSource source = vault::itemsFromCsv(m_table, columns, hasHeader);
+    vault::ImportSource source = vault::itemsFromCsv(m_table, columns, hasHeader);
     std::vector<ui::ImportPreviewRow> rows;
     for (size_t i = 0; i < source.items.size() && i < kPreviewRows; ++i) {
         const vault::ImportItem& item = source.items[i];
@@ -193,6 +226,7 @@ void ImportController::preview(const std::vector<vault::ImportColumn>& columns, 
         rows.push_back(std::move(row));
     }
     m_dialog->setPreview(std::move(rows), source.items.size());
+    wipe(source.items);
 }
 
 void ImportController::openDatabase()
@@ -359,10 +393,8 @@ void ImportController::offerRemoval()
         bool removed = false;
         if (canTrash)
             removed = moveToTrash(path, m_trash, std::time_t(m_services.clock()));
-        if (!removed && !canTrash) {
-            std::error_code error;
-            removed = std::filesystem::remove(path, error);
-        }
+        if (!removed && !canTrash)
+            removed = deleteFile(path);
         if (removed)
             m_window.toast().show(canTrash ? std::string(tr("The file is in the trash."))
                                            : std::string(tr("The file is deleted.")));

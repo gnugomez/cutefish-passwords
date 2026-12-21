@@ -28,8 +28,10 @@ struct SyncEnvironment
     std::shared_ptr<CommandRunner> runner;
     Clock clock = systemClock();
     TimerFactory timers = loopTimers();
-    // Private to the user, made if need be: each download goes into a new
-    // folder of its own in it, removed with what is in it afterwards.
+    // Private to the user, made if need be: each download, and each copy of
+    // the database an upload sends, goes into a new folder of its own in
+    // it, removed with what is in it afterwards. A sync refuses a directory
+    // of another user's, or one it cannot make private (NoFolder).
     std::string directory;
     // With automatic sync on: how long after an unlock a sync starts, and
     // how long after the last of a run of saves.
@@ -62,6 +64,9 @@ struct SyncError
         NotSaved,
         // No folder could be made for the download.
         NoFolder,
+        // The downloaded copy opens but is another database: its root group
+        // is not this one's. Nothing was merged or uploaded.
+        OtherDatabase,
     };
 
     Kind kind = Kind::NotSetUp;
@@ -89,7 +94,9 @@ struct SyncResult
 //
 // A sync downloads the other copy into a private folder, merges it into
 // the database (Session::mergeCopy) and waits for the save that follows.
-// It uploads the database file only when this side has something the
+// A copy that is another database (another root group) is refused. It
+// uploads a private copy of the database file, taken once the save is
+// done, and only when this side has something the
 // other copy lacks: the file changed since the last sync that got through
 // (by its SHA-256, kept in the preferences; always on the first sync), the
 // merge found the copy lacking something, or an edit came after the merge.
@@ -98,7 +105,8 @@ struct SyncResult
 // With automatic sync on, a sync starts `afterUnlock` after an unlock, and
 // `afterSave` after the last of a run of saves that no sync made; a sync
 // asked for while one runs makes one more follow it. Locking stops a sync
-// at once: its command is terminated and its download removed.
+// at once: a download is terminated and removed; an upload, which sends
+// its own copy, runs to its end unless stop() is called.
 class Syncer
 {
 public:
@@ -162,6 +170,8 @@ private:
     Preferences& m_preferences;
     SyncEnvironment m_environment;
     std::unique_ptr<Run> m_run;
+    // Of an upload a lock left running.
+    CommandCancel m_uploadCancel;
     SyncPhase m_phase = SyncPhase::Idle;
     cutefish::base::Job m_job;
     bool m_followUp = false;

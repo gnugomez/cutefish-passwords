@@ -52,6 +52,7 @@ Session::Session(SessionEnvironment environment)
         m_environment.authorizer->availabilityChanged = [this] { quickUnlockChanged.emit(); };
     if (m_environment.hardwareKeys && m_environment.hardwareKeys->isSupported() && m_environment.deviceWatches) {
         m_deviceWatch = m_environment.deviceWatches(m_environment.hardwareKeys->deviceDirectories(), [this] {
+            distrustHardwareKeys();
             m_deviceTimer->start(m_environment.deviceSettleDelay);
         });
     }
@@ -179,6 +180,7 @@ void Session::createDone(work::CreateResult result, State before)
         runPending();
         return;
     }
+    distrustAfterDeviceChange(result.opened->keys);
     becomeUnlocked(*result.opened);
 }
 
@@ -201,6 +203,7 @@ void Session::startUnlock(Credentials credentials)
 {
     setState(State::Unlocking);
     m_jobKind = Job::Unlock;
+    m_jobDevicesGeneration = m_devicesGeneration;
     m_job = m_environment.pool->run(
         [path = m_path, credentials = std::move(credentials), access = keyAccess(true),
          backups = backupDirectory()]() mutable {
@@ -236,15 +239,18 @@ void Session::unlockDone(work::UnlockResult result)
 void Session::becomeUnlocked(work::Opened& opened)
 {
     m_database = std::make_unique<model::Database>(std::move(opened.database));
+    // Objects that share a UUID would lose one of them in every merge: each
+    // later one gets a new UUID, saved as an edit.
+    const bool repaired = vault::repairUuids(*m_database) > 0;
     m_key = opened.keys;
     m_previousKey.reset();
     m_prepared.reset();
     m_keyFresh = false;
     m_identity = opened.identity;
-    m_editGeneration = 0;
+    m_editGeneration = repaired ? 1 : 0;
     m_savedGeneration = 0;
     m_keyGeneration = 0;
-    m_saveWanted = false;
+    m_saveWanted = repaired;
     m_reloadWanted = false;
     if (m_unwritten.empty())
         setSaveState(SaveState::Idle);
@@ -304,8 +310,12 @@ void Session::lock()
         m_jobKind = Job::None;
     }
     // A new password not saved yet does not outlive the lock: the last save
-    // writes what opened the database.
+    // writes what opened the database. When the new key's save is writing,
+    // the file may take it first; the outcome is told once the last save,
+    // under the key from before, is over.
     const bool keyChangeDropped = m_keyChangeDone != nullptr;
+    const bool keyChangeWriting =
+        keyChangeUnsaved() && m_jobKind == Job::Save && m_runningKeyGeneration >= m_keyChangeGeneration;
     if (keyChangeUnsaved() && m_previousKey)
         revertKeyChange();
 
@@ -326,9 +336,12 @@ void Session::lock()
     setState(State::Locked);
     if (credentialsDropped)
         credentialsChanged.emit(false);
-    if (keyChangeDropped) {
+    if (keyChangeDropped && keyChangeWriting && m_finalSave) {
+        m_keyChangeAwaitsFinalSave = true;
+    } else if (keyChangeDropped) {
         KeyChangeResult outcome;
         outcome.locked = true;
+        outcome.previousKeyHolds = !keyChangeWriting;
         finishKeyChange(outcome);
     }
 }
@@ -338,6 +351,13 @@ void Session::lockForKeyChange()
     forgetQuickUnlock();
     if (keyChangeUnsaved() && m_previousKey)
         revertKeyChange();
+    // The file has a key from elsewhere: neither the new one nor the one
+    // from before is known to open it.
+    if (m_keyChangeDone) {
+        KeyChangeResult outcome;
+        outcome.locked = true;
+        finishKeyChange(outcome);
+    }
     const bool unsaved = m_editGeneration > m_savedGeneration || m_previousKey;
     if (unsaved && m_jobKind == Job::None) {
         work::SaveRequest request = saveRequest(true);
@@ -484,6 +504,7 @@ void Session::startSave()
 void Session::runSave(work::SaveRequest request, bool final)
 {
     m_jobKind = Job::Save;
+    m_jobDevicesGeneration = m_devicesGeneration;
     m_runningGeneration = m_editGeneration;
     m_runningKeyGeneration = m_keyGeneration;
     m_runningFinal = final;
@@ -531,6 +552,7 @@ void Session::saveDone(work::SaveOutcome outcome)
         if (m_runningKeyGeneration == m_keyGeneration) {
             if (outcome.written) {
                 m_key = std::move(outcome.written);
+                distrustAfterDeviceChange(*m_key);
                 m_prepared.reset();
             }
             m_keyFresh = false;
@@ -557,7 +579,7 @@ void Session::saveDone(work::SaveOutcome outcome)
         // Not a failure yet: the edits wait while the other program writes.
         if (outcome.notReady && retryNotReady(*m_saveTimer))
             break;
-        m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure};
+        m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure, outcome.keptCopy};
         // The file still takes what opened the database: that stays.
         const bool keyChangeFailed = keyChangeUnsaved();
         if (keyChangeFailed && m_previousKey)
@@ -570,6 +592,9 @@ void Session::saveDone(work::SaveOutcome outcome)
         if (keyChangeFailed) {
             KeyChangeResult failed;
             failed.saveFailure = m_saveFailure;
+            // A failed save leaves the file as it was, unless writing over
+            // it could not be undone.
+            failed.previousKeyHolds = m_saveFailure.error != vault::StorageError::NotRestored;
             finishKeyChange(failed);
         }
         break;
@@ -606,6 +631,14 @@ void Session::finalSaveDone(work::SaveOutcome& outcome, bool final)
         return;
     }
 
+    if (final && std::exchange(m_keyChangeAwaitsFinalSave, false)) {
+        KeyChangeResult result;
+        result.locked = true;
+        // Written over the file under the key from before; a copy beside
+        // it, or a failure, says nothing of what the file takes.
+        result.previousKeyHolds = saved && !m_runningCopyOnly;
+        finishKeyChange(result);
+    }
     if (final) {
         if (!outcome.conflictCopy.empty())
             conflictCopySaved.emit(outcome.conflictCopy);
@@ -616,7 +649,7 @@ void Session::finalSaveDone(work::SaveOutcome& outcome, bool final)
         if (saved || !outcome.conflictCopy.empty()) {
             setSaveState(m_unwritten.empty() ? SaveState::Idle : SaveState::Failed);
         } else {
-            m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure};
+            m_saveFailure = SaveFailure{outcome.error, outcome.detail, outcome.keyFailure, outcome.keptCopy};
             setSaveState(SaveState::Failed);
         }
     } else if (saved) {
@@ -739,13 +772,17 @@ void Session::reloadDone(work::ReloadOutcome outcome)
         setKeyWait(KeyWait::Changes);
         break;
     case work::ReloadOutcome::Kind::Loaded: {
-        m_identity = outcome.identity;
         const vault::MergeReport report = vault::merge(*m_database, outcome.database);
+        // Not taken in, the file stays unknown: the next save meets it, and
+        // fails the same way rather than write over it.
+        if (report.refused != vault::MergeRefusal::None)
+            break;
+        m_identity = outcome.identity;
         // What the file lacks of the merged database: only then is it saved.
         const vault::MergeReport back = vault::merge(outcome.database, *m_database);
         if (report.changed)
             databaseChanged.emit(DatabaseChange{DatabaseChange::Source::Reload, {}});
-        if (changesContent(back)) {
+        if (changesContent(back) || back.customData) {
             ++m_editGeneration;
             scheduleSave();
         }

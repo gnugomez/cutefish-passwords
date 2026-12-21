@@ -88,6 +88,11 @@ std::string readBlocks(std::string_view data, const FileKeys& keys)
             break;
         payload.append(block);
     }
+    // Nothing after the last block can change what was read, but bytes
+    // there mean the file is not what was written: as when a shorter file
+    // was written over a longer one and the rest stayed.
+    if (!reader.atEnd())
+        fail(ErrorCode::Corrupted, "bytes after the last block");
     return payload;
 }
 

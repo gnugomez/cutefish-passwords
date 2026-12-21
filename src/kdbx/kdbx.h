@@ -109,26 +109,47 @@ enum class KdfType { Argon2d, Argon2id, AesKdf };
 // file can spend on deriving the key (a phone's autofill extension runs
 // with little memory): for a user interface to warn about.
 inline constexpr uint64_t kRecommendedMaxArgon2Memory = 64ull * 1024 * 1024;
+// Below these a guess costs an attacker little: Argon2 memory, Argon2 work
+// (memory times passes), and AES-KDF rounds, which take no memory at all.
+inline constexpr uint64_t kMinRecommendedArgon2Memory = 8ull * 1024 * 1024;
+inline constexpr uint64_t kMinRecommendedArgon2Work = 256ull * 1024 * 1024;
+inline constexpr uint64_t kMinRecommendedAesKdfRounds = 1'000'000;
 
 struct KdfParameters
 {
     KdfType type = KdfType::Argon2id;
     // 32 bytes for both kinds.
     std::string seed;
-    // Argon2: passes; AES-KDF: rounds. For the default memory, about half a
-    // second on a current desktop processor.
-    uint64_t iterations = 500;
-    // Argon2 only. Small, for those devices, with the passes making up the
-    // cost.
-    uint64_t memoryBytes = 16ull * 1024 * 1024;
+    // Argon2: passes; AES-KDF: rounds. createCalibrated() sets the passes
+    // for about 0.75 seconds on the processor it runs on.
+    uint64_t iterations = 20;
+    // Argon2 only. As much as the devices that open the same file spare
+    // (kRecommendedMaxArgon2Memory), which makes guessing on graphics
+    // processors costly.
+    uint64_t memoryBytes = kRecommendedMaxArgon2Memory;
     uint32_t parallelism = 2;
     uint32_t argon2Version = 0x13;
 
     // New parameters of the defaults above, with a random seed.
     static KdfParameters createDefault();
+    // The defaults with the passes timed once per process on this
+    // processor, at least 8: what a new database, or a stronger key
+    // derivation, takes. The first call derives once (some tens of
+    // milliseconds); later ones only take a new seed.
+    static KdfParameters createCalibrated();
     // The same parameters with a new random seed of the same length.
     KdfParameters withNewSeed() const;
 };
+
+enum class KdfStrength {
+    Fine,
+    // Below the kMinRecommended* figures.
+    Weak,
+    // Argon2 memory above kRecommendedMaxArgon2Memory: some devices that
+    // open the same file may fail to.
+    Heavy,
+};
+KdfStrength kdfStrength(const KdfParameters& parameters);
 
 // What a hardware key is challenged with for a database derived with
 // these parameters: the KDF seed (the Argon2 salt, or the AES-KDF seed),

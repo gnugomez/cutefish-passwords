@@ -6,6 +6,7 @@
 #include "app/wipe.h"
 #include "vault/merge.h"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -21,10 +22,43 @@ Credentials::Credentials(std::optional<std::string> password, std::string keyFil
 {
 }
 
+Credentials& Credentials::operator=(Credentials&& other) noexcept
+{
+    if (this == &other)
+        return *this;
+    if (password)
+        wipe(*password);
+    password = std::move(other.password);
+    if (other.password)
+        wipe(*other.password);
+    other.password.reset();
+    keyFilePath = std::move(other.keyFilePath);
+    hardwareKey = other.hardwareKey;
+    keptKey = std::move(other.keptKey);
+    return *this;
+}
+
 Credentials::~Credentials()
 {
     if (password)
         wipe(*password);
+}
+
+KeyChange& KeyChange::operator=(KeyChange&& other) noexcept
+{
+    if (this == &other)
+        return *this;
+    if (password)
+        wipe(*password);
+    replacesPassword = other.replacesPassword;
+    password = std::move(other.password);
+    if (other.password)
+        wipe(*other.password);
+    other.password.reset();
+    replacesKeyFile = other.replacesKeyFile;
+    keyFilePath = std::move(other.keyFilePath);
+    replacesKdf = other.replacesKdf;
+    return *this;
 }
 
 KeyChange::~KeyChange()
@@ -58,6 +92,24 @@ static bool sameKdf(const kdbx::KdfParameters& a, const kdbx::KdfParameters& b)
         && a.parallelism == b.parallelism && a.argon2Version == b.argon2Version;
 }
 
+bool copyKdfAllowed(const kdbx::KdfParameters& copy, const kdbx::KdfParameters& open)
+{
+    // The open database's parameters passed the reader's limits, which keep
+    // these products far from overflowing.
+    if (copy.type == kdbx::KdfType::AesKdf) {
+        if (copy.iterations > kMaxCopyAesKdfRounds)
+            return false;
+        return open.type != kdbx::KdfType::AesKdf || copy.iterations <= 8 * open.iterations;
+    }
+    if (copy.memoryBytes > kMaxCopyArgon2Memory
+        || copy.iterations > kMaxCopyArgon2Work / std::max<uint64_t>(copy.memoryBytes, 1))
+        return false;
+    if (open.type == kdbx::KdfType::AesKdf)
+        return true;
+    return copy.memoryBytes <= 4 * open.memoryBytes
+        && copy.memoryBytes * copy.iterations <= 8 * open.memoryBytes * open.iterations;
+}
+
 kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, const KeyAccess* access,
                                       KeyFailure* failure)
 {
@@ -66,6 +118,10 @@ kdbx::Result<model::Database> decrypt(std::string_view file, const Keys& keys, c
         return {std::nullopt, parameters.error};
     if (sameKdf(*parameters.value, keys.transformed.kdf) || !keys.composite)
         return kdbx::read(file, keys.transformed);
+    if (!copyKdfAllowed(*parameters.value, keys.transformed.kdf))
+        return {std::nullopt,
+                {kdbx::ErrorCode::UnsupportedKdf, "The copy asks for a key derivation far heavier than the open "
+                                                  "database's; lock and open it to take its settings"}};
     KeyFailure keyFailure;
     kdbx::Result<kdbx::TransformedKey> derived = deriveFor(keys, *parameters.value, access, keyFailure);
     if (keyFailure) {
@@ -252,6 +308,7 @@ UnlockResult unlock(const std::string& path, const Credentials& credentials, con
         opened->keys.transformed = *derived.value;
         opened->keys.composite = composite;
         opened->keys.hardware = used;
+        opened->keys.verified = true;
         wipe(*derived.value);
         kdbx::Result<model::Database> database = kdbx::read(file.bytes, opened->keys.transformed);
         if (!database) {
@@ -383,6 +440,21 @@ static SaveOutcome keyChanged(SaveRequest& request)
     return outcome;
 }
 
+std::string refusalText(vault::MergeRefusal refusal)
+{
+    switch (refusal) {
+    case vault::MergeRefusal::None:
+        break;
+    case vault::MergeRefusal::RemoteUuids:
+        return "an entry or group in it has no UUID or shares one";
+    case vault::MergeRefusal::LocalUuids:
+        return "an entry or group here has no UUID or shares one";
+    case vault::MergeRefusal::RootKind:
+        return "its root group is an entry here, or the other way round";
+    }
+    return {};
+}
+
 bool looksUnfinished(const kdbx::Error& error)
 {
     return error.code == kdbx::ErrorCode::Corrupted || error.code == kdbx::ErrorCode::NotKdbx;
@@ -433,8 +505,11 @@ SaveOutcome save(SaveRequest& request)
                 outcome.written = request.keys;
             return outcome;
         }
-        if (saved.error != vault::StorageError::Changed)
-            return failed(request, saved.error, saved.detail);
+        if (saved.error != vault::StorageError::Changed) {
+            SaveOutcome outcome = failed(request, saved.error, saved.detail);
+            outcome.keptCopy = saved.keptCopy;
+            return outcome;
+        }
 
         vault::FileRead file = vault::readFile(request.path);
         if (file.error == vault::StorageError::NotFound) {
@@ -464,8 +539,11 @@ SaveOutcome save(SaveRequest& request)
             }
             return failed(request, vault::StorageError::Io, "The file on disk cannot be read: " + disk.error.detail);
         }
-        vault::merge(request.snapshot, *disk.value);
+        const vault::MergeReport report = vault::merge(request.snapshot, *disk.value);
         wipe(*disk.value);
+        if (report.refused != vault::MergeRefusal::None)
+            return failed(request, vault::StorageError::Io,
+                          "The file on disk cannot be merged: " + refusalText(report.refused));
         merged = true;
         condition = vault::SaveCondition::matching(file.identity);
     }

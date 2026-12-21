@@ -112,7 +112,8 @@ private:
 // "preferences:keyFile" (its path, or None), "preferences:changeKeyFile",
 // "preferences:keyFileNote", "preferences:hardwareKey" (its name, or
 // None), "preferences:changeHardwareKey", "preferences:hardwareKeyNote",
-// "preferences:hardwareKeyWarning".
+// "preferences:hardwareKeyWarning", "preferences:kdfAdvice" (shown for a
+// weak or heavy key derivation), "preferences:strengthenKdf".
 class DatabaseSecurityPage : public SettingsPage
 {
 public:
@@ -139,6 +140,8 @@ private:
     DetailRow* m_hardwareKey;
     Footnote* m_keyNote;
     Footnote* m_keyWarning;
+    Card* m_kdfCard;
+    DetailRow* m_kdf;
     std::unique_ptr<cutefish::ui::Menu> m_keyFileMenu;
 };
 

@@ -279,6 +279,38 @@ TEST_F(HardwareSessionTest, AStrangeKeyIsNeverWrittenWith)
     EXPECT_EQ(contents(path), before);
 }
 
+// A key that carries the serial number of the one in use, with another
+// secret: its answer to a new seed would lock the file under a secret the
+// backup keys don't hold, so it is asked the current seed first.
+TEST_F(HardwareSessionTest, AKeyWithTheSameSerialAndAnotherSecretIsNeverWrittenWith)
+{
+    keys->plug(softwareKey(kSerial));
+    createWithKey();
+    const std::string before = contents(path);
+    keys->unplug(kSerial);
+    keys->plug(softwareKey(kSerial, false, "a stranger's secret."));
+    // Seen at once, before the settling delay ends.
+    ASSERT_TRUE(deviceWatches.notify());
+    ASSERT_TRUE(session->addEntry(session->database().root.uuid, entryTitled("second")));
+    saveNow();
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ(session->saveState(), SaveState::Failed);
+    EXPECT_EQ(session->saveFailure().keyFailure, UnlockError::HardwareKeyOther);
+    EXPECT_EQ(contents(path), before);
+    EXPECT_TRUE(openWithKey(path, "password"));
+    ASSERT_TRUE(deviceTimer().fire());
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ(contents(path), before);
+
+    // The right key back: the edits are saved under it.
+    keys->unplug(kSerial);
+    keys->plug(softwareKey(kSerial));
+    devicesChanged();
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ(session->saveState(), SaveState::Idle);
+    EXPECT_EQ(titles(*openWithKey(path, "password")), (std::vector<std::string>{"first", "second"}));
+}
+
 TEST_F(HardwareSessionTest, ChangesWithANewSeedWaitForTheKey)
 {
     keys->plug(softwareKey(kSerial));

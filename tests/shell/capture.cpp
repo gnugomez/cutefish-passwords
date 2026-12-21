@@ -480,6 +480,10 @@ int main(int argc, char** argv)
                 data.hardwareKey = "Key 7654321, slot 2";
                 databaseWindow.setData(data);
                 section(ui::SettingsSection::DatabaseSecurity, "database-settings-security-keys");
+                // A key derivation above what some devices spare.
+                data.kdfAdvice = ui::PreferencesData::KdfAdvice::Heavy;
+                databaseWindow.setData(data);
+                section(ui::SettingsSection::DatabaseSecurity, "database-settings-security-heavy");
                 databaseWindow.setData(shown);
             }
             section(ui::SettingsSection::DatabaseSecurity, "database-settings-security");

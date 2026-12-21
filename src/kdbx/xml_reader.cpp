@@ -168,11 +168,11 @@ static std::shared_ptr<const std::string> poolData(const XmlNode& value, const s
     if (!ref) {
         // An attachment stored in the XML itself, as older files do.
         if (value.isProtected())
-            return std::make_shared<const std::string>(value.text);
+            return sharedScrubbed(value.text);
         std::optional<std::string> data = decodeBase64(value.text);
         if (!data)
             fail(ErrorCode::Corrupted, "attachment that is not base64");
-        return std::make_shared<const std::string>(std::move(*data));
+        return sharedScrubbed(std::move(*data));
     }
     const std::optional<int64_t> index = decodeInteger(*ref);
     if (!index || *index < 0 || uint64_t(*index) >= pool.size())

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "vault/editing.h"
+#include "vault/removals.h"
 
 #include "vault/search.h"
 
@@ -508,7 +509,10 @@ TEST(EditingTest, EntryCustomDataMakesNoHistory)
     EXPECT_TRUE(setEntryCustomData(database, uuid, "remembered", std::string("b"), 3000));
     EXPECT_EQ(findEntry(database, uuid).item->customData[0], (model::CustomDataItem{"remembered", "b", 3000}));
     EXPECT_TRUE(setEntryCustomData(database, uuid, "remembered", std::nullopt, 4000));
-    EXPECT_TRUE(findEntry(database, uuid).item->customData.empty());
+    // Only the record of the removal is left, so that merging keeps it.
+    ASSERT_EQ(findEntry(database, uuid).item->customData.size(), 1u);
+    EXPECT_EQ(findEntry(database, uuid).item->customData[0],
+              (model::CustomDataItem{std::string(kRemovedCustomDataKey), "4000 remembered\n", 4000}));
     EXPECT_EQ(findEntry(database, uuid).item->times.lastModification, 4000);
     EXPECT_FALSE(setEntryCustomData(database, uuid, "remembered", std::nullopt, 5000));
     EXPECT_FALSE(setEntryCustomData(database, test::uuidOf(9), "remembered", std::string("a"), 5000));
@@ -523,7 +527,14 @@ TEST(EditingTest, DatabaseCustomData)
     EXPECT_EQ(database.meta.customData[0], (model::CustomDataItem{"key", "value", 2000}));
     EXPECT_FALSE(setDatabaseCustomData(database, "key", std::string("value"), 3000));
     EXPECT_TRUE(setDatabaseCustomData(database, "key", std::nullopt, 3000));
-    EXPECT_TRUE(database.meta.customData.empty());
+    ASSERT_EQ(database.meta.customData.size(), 1u);
+    EXPECT_EQ(database.meta.customData[0],
+              (model::CustomDataItem{std::string(kRemovedCustomDataKey), "3000 key\n", 3000}));
+
+    // Set again, the item is back, after the removal, which goes.
+    EXPECT_TRUE(setDatabaseCustomData(database, "key", std::string("again"), 3000));
+    ASSERT_EQ(database.meta.customData.size(), 1u);
+    EXPECT_EQ(database.meta.customData[0], (model::CustomDataItem{"key", "again", 3001}));
 }
 
 TEST(EditingTest, AChangeOfFormAloneMakesNoHistory)
@@ -558,12 +569,8 @@ TEST(EditingTest, HistoryStaysInTimeOrderWhenClocksDisagree)
     std::vector<model::Time> times;
     for (const model::Entry& item : findEntry(database, uuid).item->history)
         times.push_back(item.times.lastModification);
-    EXPECT_EQ(times, (std::vector<model::Time>{1000, 2000, 3000}));
-
-    // A state the history holds already is not kept twice.
-    setPassword("x", 2500);
-    setPassword("third", 2500);
-    EXPECT_EQ(findEntry(database, uuid).item->history.size(), 5u);
-    setPassword("y", 2500);
-    EXPECT_EQ(findEntry(database, uuid).item->history.size(), 5u);
+    // An edit on a clock behind the last change is dated after it, so it
+    // wins every merge.
+    EXPECT_EQ(times, (std::vector<model::Time>{1000, 3000, 3001}));
+    EXPECT_EQ(findEntry(database, uuid).item->times.lastModification, 3002);
 }

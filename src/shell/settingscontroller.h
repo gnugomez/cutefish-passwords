@@ -110,6 +110,7 @@ private:
     void confirmHardwareKey(std::optional<hardware::KeySlot> key);
     void listKeys();
     void changePassword();
+    void strengthenKdf();
     void keyFileRequested(ui::KeyFileAction action);
     void confirmKeyFile(const std::string& path, bool created);
     // Starts the change, `done` called with its outcome while this lives.

@@ -9,6 +9,7 @@ add_library(passwords-vault STATIC
     generator.cpp
     import.cpp
     merge.cpp
+    removals.cpp
     search.cpp
     security.cpp
     storage.cpp

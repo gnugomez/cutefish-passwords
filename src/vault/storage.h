@@ -58,9 +58,14 @@ enum class StorageError {
     // What was written did not read back as the database meant: the
     // original was left alone.
     Unverifiable,
+    // Written in place, the write failed and so did putting the previous
+    // content back: the file may be damaged. SaveResult::keptCopy is a
+    // whole copy of what it held, when one could be kept.
+    NotRestored,
 };
 
-// The default and largest size readFile() accepts for a database.
+// The default and largest size readFile() accepts for a database; a save
+// refuses to write more (TooLarge), as it could not be read back.
 inline constexpr size_t kMaxDatabaseFileSize = 256u * 1024 * 1024;
 // Key files of the "any file" kind are hashed whole; anything larger is
 // surely a mistake.
@@ -137,6 +142,10 @@ struct SaveOptions
     // Runs after the bytes are written in place, before they are read
     // back: lets a test damage them.
     std::function<void(const std::string& target)> afterWriteInPlace;
+    // Writes bytes over the file in place, the new ones and, on failure,
+    // the previous ones, in place of the real write: lets a test make
+    // either fail.
+    std::function<bool(const std::string& target, std::string_view bytes)> writeOver;
 };
 
 struct SaveResult
@@ -153,6 +162,9 @@ struct SaveResult
     // Written over the file itself, asked for or because replacing it was
     // refused.
     bool wroteInPlace = false;
+    // NotRestored: a whole copy of what the file held before, read back
+    // and found equal; empty when none could be kept.
+    std::string keptCopy;
 };
 
 // Serializes the database with kdbx::write() and puts it on disk:
@@ -181,8 +193,13 @@ struct SaveResult
 // temporary safety copy in the backup directory or beside the file), the
 // new bytes are written over it, truncated, fsync()ed, read back through a
 // new descriptor and decrypted. If anything fails after the first byte is
-// written, the safety copy is written back. A reader may see the file half
-// written meanwhile, and a crash in that window leaves the backup as the
+// written, the previous content is written back and read back. Should that
+// fail too, the save fails as NotRestored and the safety copy is never
+// removed: it is renamed "<stem>.previous-<UTC date and time>.kdbx" beside
+// the file (0600), or kept in the backup directory when the folder refuses
+// it, and its path is SaveResult::keptCopy (the backup's when one was kept
+// and reads back whole). A reader may see the file half written meanwhile,
+// and a crash in that window leaves the backup or the safety copy as the
 // only whole copy.
 //
 // The check and the replacement in step 3: where the file system has

@@ -222,6 +222,10 @@ struct PreferencesData
     std::string keyFilePath;
     // A change of its password or key file is being made.
     bool changingKey = false;
+    // How its key derivation compares with the recommended figures, while
+    // it is unlocked: a weak one may be strengthened.
+    enum class KdfAdvice { Fine, Weak, Heavy };
+    KdfAdvice kdfAdvice = KdfAdvice::Fine;
 
     // How saves put the file on disk: a new file replacing the old one,
     // or writing over it.

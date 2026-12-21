@@ -3,9 +3,28 @@
 
 #include "kdbx/bytes.h"
 
+#include <botan/mem_ops.h>
+
 #include <utility>
 
 namespace passwords::kdbx {
+
+void scrub(std::string& bytes)
+{
+    if (bytes.capacity() > 0)
+        Botan::secure_scrub_memory(bytes.data(), bytes.capacity());
+    bytes.clear();
+}
+
+std::shared_ptr<const std::string> sharedScrubbed(std::string bytes)
+{
+    // Made as a non-const string, so the deleter may write to it.
+    return std::shared_ptr<const std::string>(new std::string(std::move(bytes)), [](const std::string* held) {
+        std::string* owned = const_cast<std::string*>(held);
+        scrub(*owned);
+        delete owned;
+    });
+}
 
 FormatError::FormatError(ErrorCode code, std::string detail)
     : m_code(code)

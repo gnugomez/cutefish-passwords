@@ -5,6 +5,7 @@
 
 #include "vault/digest.h"
 #include "vault/editing.h"
+#include "vault/removals.h"
 
 #include <algorithm>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace passwords::vault {
@@ -78,13 +80,19 @@ using Children = UuidMap<std::vector<Uuid>>;
 
 } // namespace
 
-static void indexGroup(const model::Group& group, const Uuid& parent, size_t position, Index& index)
+// False when an object has no UUID or shares one with another.
+static bool indexGroup(const model::Group& group, const Uuid& parent, size_t position, Index& index)
 {
-    index.try_emplace(group.uuid, Node{nullptr, &group, parent, position});
-    for (size_t i = 0; i < group.entries.size(); ++i)
-        index.try_emplace(group.entries[i].uuid, Node{&group.entries[i], nullptr, group.uuid, i});
+    bool unique = !group.uuid.isNull() && index.try_emplace(group.uuid, Node{nullptr, &group, parent, position}).second;
+    for (size_t i = 0; i < group.entries.size(); ++i) {
+        const Uuid& uuid = group.entries[i].uuid;
+        const bool added =
+            !uuid.isNull() && index.try_emplace(uuid, Node{&group.entries[i], nullptr, group.uuid, i}).second;
+        unique = added && unique;
+    }
     for (size_t i = 0; i < group.groups.size(); ++i)
-        indexGroup(group.groups[i], group.uuid, i, index);
+        unique = indexGroup(group.groups[i], group.uuid, i, index) && unique;
+    return unique;
 }
 
 static const model::Times& timesOf(const Node& node)
@@ -141,7 +149,11 @@ static auto protectionKey(const model::Meta& meta)
 
 static void mergeCustomData(std::vector<model::CustomDataItem>& items, const std::vector<model::CustomDataItem>& others)
 {
+    CustomDataRemovals removals = customDataRemovals(items);
+    addRemovals(removals, customDataRemovals(others));
     for (const model::CustomDataItem& other : others) {
+        if (other.key == kRemovedCustomDataKey)
+            continue;
         const auto found = std::find_if(items.begin(), items.end(), [&](const model::CustomDataItem& item) {
             return item.key == other.key;
         });
@@ -154,6 +166,7 @@ static void mergeCustomData(std::vector<model::CustomDataItem>& items, const std
         if (std::tie(otherTime, other.value) > std::tie(time, found->value))
             *found = other;
     }
+    applyRemovals(items, std::move(removals));
 }
 
 static void mergeCustomIcons(std::vector<model::CustomIcon>& icons, const std::vector<model::CustomIcon>& others)
@@ -229,7 +242,10 @@ static model::Group mergedGroup(const Object& object)
     const model::Group* a = object.local ? object.local->group : nullptr;
     const model::Group* b = object.remote ? object.remote->group : nullptr;
     model::Group merged;
-    if (a && b) {
+    if (!a && !b) {
+        // Unreachable: merge() refuses a root that is not a group, and any
+        // other object keeps the kind of the side it is attached from.
+    } else if (a && b) {
         const Digest digestA = detail::groupStateDigest(*a);
         const Digest digestB = detail::groupStateDigest(*b);
         const detail::Richness richnessA = detail::groupRichness(*a);
@@ -256,10 +272,31 @@ static model::Entry withoutHistory(const model::Entry& entry)
     return copy;
 }
 
+static bool recordsRemovals(const model::Entry& entry)
+{
+    return std::any_of(entry.customData.begin(), entry.customData.end(), [](const model::CustomDataItem& item) {
+        return item.key == kRemovedCustomDataKey;
+    });
+}
+
 static model::Entry mergedEntry(const Object& object, const model::Meta& meta)
 {
     const model::Entry* a = object.local ? object.local->entry : nullptr;
     const model::Entry* b = object.remote ? object.remote->entry : nullptr;
+    // A custom data item removed on one side goes from both before they are
+    // compared, so that an edit of anything else does not bring it back.
+    model::Entry withRemovalsA;
+    model::Entry withRemovalsB;
+    if (a && b && (recordsRemovals(*a) || recordsRemovals(*b))) {
+        CustomDataRemovals removals = customDataRemovals(a->customData);
+        addRemovals(removals, customDataRemovals(b->customData));
+        withRemovalsA = *a;
+        withRemovalsB = *b;
+        applyRemovals(withRemovalsA.customData, removals);
+        applyRemovals(withRemovalsB.customData, std::move(removals));
+        a = &withRemovalsA;
+        b = &withRemovalsB;
+    }
     model::Entry merged;
     if (!a || !b || *a == *b) {
         merged = a ? *a : *b;
@@ -426,7 +463,7 @@ static model::Group build(const Uuid& uuid, UuidMap<Object>& objects, const Chil
 {
     Object& object = objects.at(uuid);
     model::Group group = mergedGroup(object);
-    if (object.local)
+    if (object.local && object.local->group)
         object.updated = detail::groupCanonicalDigest(*object.local->group) != detail::groupCanonicalDigest(group);
 
     const auto found = children.find(uuid);
@@ -446,20 +483,34 @@ static model::Group build(const Uuid& uuid, UuidMap<Object>& objects, const Chil
             continue;
         }
         model::Entry entry = mergedEntry(childObject, meta);
-        if (childObject.local)
+        if (childObject.local && childObject.local->entry)
             childObject.updated = !sameInformation(entry, *childObject.local->entry);
         group.entries.push_back(std::move(entry));
     }
     return group;
 }
 
+static MergeReport refused(MergeRefusal reason)
+{
+    MergeReport report;
+    report.refused = reason;
+    return report;
+}
+
 MergeReport merge(model::Database& local, const model::Database& remote)
 {
     Index localIndex;
     Index remoteIndex;
-    indexGroup(local.root, {}, 0, localIndex);
-    indexGroup(remote.root, {}, 0, remoteIndex);
+    if (!indexGroup(remote.root, {}, 0, remoteIndex))
+        return refused(MergeRefusal::RemoteUuids);
+    if (!indexGroup(local.root, {}, 0, localIndex))
+        return refused(MergeRefusal::LocalUuids);
     const Uuid root = std::min(local.root.uuid, remote.root.uuid);
+    for (const Index* index : {&localIndex, &remoteIndex}) {
+        const auto found = index->find(root);
+        if (found != index->end() && !found->second.group)
+            return refused(MergeRefusal::RootKind);
+    }
     const model::Meta meta = mergeMeta(local.meta, remote.meta);
 
     UuidMap<Object> objects;
@@ -572,16 +623,46 @@ MergeReport merge(model::Database& local, const model::Database& remote)
         }
     }
     // Other programs write items of the database's custom data anew on
-    // every save (the time of the save, random padding): a difference there
-    // alone is no change worth a save, and the items still converge.
+    // every save (the time of the save, random padding): a new value alone
+    // is no change worth a save, and the items still converge. An item that
+    // came or went, or a removal, is one.
     model::Meta withoutCustomData = meta;
     withoutCustomData.customData = local.meta.customData;
-    report.changed = !(local.meta == withoutCustomData) || !(local.deletedObjects == records) || !(local.root == mergedRoot);
+    report.customData = liveCustomDataKeys(local.meta.customData) != liveCustomDataKeys(meta.customData)
+        || customDataRemovals(local.meta.customData) != customDataRemovals(meta.customData);
+    report.changed = report.customData || !(local.meta == withoutCustomData) || !(local.deletedObjects == records)
+        || !(local.root == mergedRoot);
 
     local.meta = meta;
     local.deletedObjects = std::move(records);
     local.root = std::move(mergedRoot);
     return report;
+}
+
+static void repairGroup(model::Group& group, std::unordered_set<Uuid, UuidHash>& seen, size_t& repaired)
+{
+    const auto repair = [&](Uuid& uuid) {
+        while (uuid.isNull() || !seen.insert(uuid).second) {
+            uuid = newUuid();
+            ++repaired;
+        }
+    };
+    repair(group.uuid);
+    for (model::Entry& entry : group.entries) {
+        repair(entry.uuid);
+        for (model::Entry& item : entry.history)
+            item.uuid = entry.uuid;
+    }
+    for (model::Group& child : group.groups)
+        repairGroup(child, seen, repaired);
+}
+
+size_t repairUuids(model::Database& database)
+{
+    std::unordered_set<Uuid, UuidHash> seen;
+    size_t repaired = 0;
+    repairGroup(database.root, seen, repaired);
+    return repaired;
 }
 
 } // namespace passwords::vault

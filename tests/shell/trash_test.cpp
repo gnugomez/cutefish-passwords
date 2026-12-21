@@ -65,3 +65,40 @@ TEST(Trash, LeavesWhatItCantMove)
     EXPECT_TRUE(std::filesystem::exists(file));
     EXPECT_FALSE(std::filesystem::exists(scratch.file("Trash")));
 }
+
+TEST(Trash, ALinkIsNeitherTrashedNorDeleted)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("Passwords.csv");
+    std::ofstream(file) << "Title,Password\n";
+    const std::string link = scratch.file("export.csv");
+    std::filesystem::create_symlink(file, link);
+    const std::string trash = scratch.file("Trash");
+    // Moving the link's name would leave the file it leads to in place.
+    EXPECT_FALSE(shell::moveToTrash(link, trash, 1));
+    EXPECT_FALSE(shell::deleteFile(link));
+    EXPECT_TRUE(std::filesystem::exists(file));
+    EXPECT_TRUE(std::filesystem::is_symlink(link));
+    EXPECT_FALSE(std::filesystem::exists(trash + "/files/export.csv"));
+}
+
+TEST(Trash, AFileWithAnotherHardLinkIsLeft)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("Passwords.csv");
+    std::ofstream(file) << "Title,Password\n";
+    std::filesystem::create_hard_link(file, scratch.file("copy.csv"));
+    EXPECT_FALSE(shell::moveToTrash(file, scratch.file("Trash"), 1));
+    EXPECT_FALSE(shell::deleteFile(file));
+    EXPECT_TRUE(std::filesystem::exists(file));
+}
+
+TEST(Trash, DeletesAPlainFile)
+{
+    ScratchDir scratch;
+    const std::string file = scratch.file("Passwords.csv");
+    std::ofstream(file) << "x";
+    EXPECT_TRUE(shell::deleteFile(file));
+    EXPECT_FALSE(std::filesystem::exists(file));
+    EXPECT_FALSE(shell::deleteFile(file));
+}

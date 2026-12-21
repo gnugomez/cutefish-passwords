@@ -320,6 +320,16 @@ ui::PreferencesData SettingsController::currentData() const
         if (data.hasKeyFile)
             data.keyFilePath = m_services.preferences.keyFilePath(data.databasePath);
         data.changingKey = session.isChangingKey() || m_changingTo.has_value();
+        switch (session.kdfStrength()) {
+        case kdbx::KdfStrength::Fine:
+            break;
+        case kdbx::KdfStrength::Weak:
+            data.kdfAdvice = ui::PreferencesData::KdfAdvice::Weak;
+            break;
+        case kdbx::KdfStrength::Heavy:
+            data.kdfAdvice = ui::PreferencesData::KdfAdvice::Heavy;
+            break;
+        }
     }
     if (const std::optional<hardware::KeySlot> key = session.hardwareKey())
         data.hardwareKey = hardwareKeyName(*key);

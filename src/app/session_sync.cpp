@@ -35,7 +35,20 @@ bool Session::mergeCopy(const std::string& path, std::function<void(const CopyMe
                 (*result)(merge);
                 return;
             }
-            merge.changed = vault::merge(*m_database, *read.database).changed;
+            // Every program keeps the root group's UUID, which is made with
+            // the database; a copy with another is not this database's.
+            if (read.database->root.uuid != m_database->root.uuid) {
+                merge.otherDatabase = true;
+                (*result)(merge);
+                return;
+            }
+            const vault::MergeReport report = vault::merge(*m_database, *read.database);
+            if (report.refused != vault::MergeRefusal::None) {
+                merge.error = UnlockError::Corrupted;
+                (*result)(merge);
+                return;
+            }
+            merge.changed = report.changed;
             merge.copyLacks = vault::merge(*read.database, *m_database).changed;
             if (merge.changed) {
                 databaseChanged.emit(DatabaseChange{DatabaseChange::Source::Merge, {}});

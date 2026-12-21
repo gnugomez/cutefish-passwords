@@ -379,6 +379,53 @@ FileRead readCurrent(const std::string& target)
     return readFile(target, kMaxDatabaseFileSize);
 }
 
+// "<dir>/<stem>.previous-<UTC date and time>[-<n>].kdbx" beside the
+// target, made exclusively.
+std::string previousCopyName(const std::string& directory, const std::string& target, int attempt)
+{
+    std::string stem = nameOf(target);
+    if (const size_t dot = stem.rfind('.'); dot != std::string::npos && dot > 0)
+        stem.resize(dot);
+    const time_t seconds = std::time(nullptr);
+    std::tm utc{};
+    gmtime_r(&seconds, &utc);
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y-%m-%dT%H%M%SZ", &utc);
+    std::string name = stem + ".previous-" + stamp;
+    if (attempt > 0)
+        name += "-" + std::to_string(attempt + 1);
+    return directory + "/" + name + ".kdbx";
+}
+
+bool holds(const std::string& path, std::string_view bytes)
+{
+    const FileRead read = readFile(path, kMaxDatabaseFileSize);
+    return read && read.bytes == bytes;
+}
+
+// Gives the safety copy a name the user recognizes, beside the target when
+// its folder takes one, else in the folder it is in; the path it ends up
+// at, read back whole, or empty.
+std::string keepSafetyCopy(TemporaryFile& safety, const std::string& target, std::string_view bytes)
+{
+    for (const std::string& directory : {directoryOf(target), directoryOf(safety.path())}) {
+        for (int attempt = 0; attempt < kMaxConflictCopyAttempts; ++attempt) {
+            const std::string name = previousCopyName(directory, target, attempt);
+            if (::renameat2(AT_FDCWD, safety.path().c_str(), AT_FDCWD, name.c_str(), RENAME_NOREPLACE) == 0) {
+                safety.release();
+                ::chmod(name.c_str(), 0600);
+                return holds(name, bytes) ? name : std::string();
+            }
+            if (errno != EEXIST)
+                break;
+        }
+    }
+    // Not renamed: it stays under its own name, never removed.
+    const std::string path = safety.path();
+    safety.release();
+    return holds(path, bytes) ? path : std::string();
+}
+
 SaveResult writeInPlace(const std::string& target, std::string_view bytes, const Verify& verify,
                         const SaveCondition& condition, const SaveOptions& options)
 {
@@ -407,20 +454,40 @@ SaveResult writeInPlace(const std::string& target, std::string_view bytes, const
             return failure(StorageError::Io, "Cannot keep a copy of " + target + " before writing over it");
     }
 
+    const auto writeOver = [&options](const std::string& file, std::string_view content) {
+        return options.writeOver ? options.writeOver(file, content) : overwrite(file, content);
+    };
+    // Puts the previous content back. Unless it reads back whole, the copy
+    // kept of it stays on disk, under a name the error gives.
+    const auto putBack = [&](StorageError error, const std::string& what, int systemError) {
+        writeOver(target, before.bytes);
+        if (holds(target, before.bytes))
+            return failure(error, what, systemError);
+        SaveResult result = failure(StorageError::NotRestored, what, systemError);
+        result.keptCopy = safety ? keepSafetyCopy(*safety, target, before.bytes)
+                                 : holds(backup, before.bytes) ? backup : std::string();
+        if (result.keptCopy.empty() && !safety) {
+            safety.emplace(directoryOf(target), nameOf(target));
+            if (safety->isValid() && writeAll(safety->fd(), before.bytes) && ::fsync(safety->fd()) == 0)
+                result.keptCopy = keepSafetyCopy(*safety, target, before.bytes);
+        }
+        result.detail += "; putting back what " + target + " held failed too, ";
+        result.detail += result.keptCopy.empty() ? "and no whole copy of it could be kept"
+                                                 : "and a whole copy of it is kept at " + result.keptCopy;
+        return result;
+    };
+
     if (options.beforeReplace)
         options.beforeReplace();
-    if (!overwrite(target, bytes)) {
+    if (!writeOver(target, bytes)) {
         const int error = errno;
-        overwrite(target, before.bytes);
-        return failure(errorFor(error), "Cannot write over " + target, error);
+        return putBack(errorFor(error), "Cannot write over " + target, error);
     }
     if (options.afterWriteInPlace)
         options.afterWriteInPlace(target);
     const FileRead after = readCurrent(target);
-    if (!after || after.bytes != bytes || (verify && !verify(after.bytes))) {
-        overwrite(target, before.bytes);
-        return failure(StorageError::Unverifiable, "What was written over " + target + " does not read back");
-    }
+    if (!after || after.bytes != bytes || (verify && !verify(after.bytes)))
+        return putBack(StorageError::Unverifiable, "What was written over " + target + " does not read back", 0);
     SaveResult result;
     result.path = target;
     result.identity = after.identity;
@@ -431,6 +498,9 @@ SaveResult writeInPlace(const std::string& target, std::string_view bytes, const
 SaveResult replaceFile(const std::string& path, std::string_view bytes, const Verify& verify,
                        const SaveCondition& condition, const SaveOptions& options)
 {
+    if (bytes.size() > kMaxDatabaseFileSize)
+        return failure(StorageError::TooLarge, "The database is larger than a file this application reads back ("
+                                                   + std::to_string(kMaxDatabaseFileSize / (1024 * 1024)) + " MiB)");
     int linkError = 0;
     const std::string target = resolveLinks(path, linkError);
     if (linkError)
