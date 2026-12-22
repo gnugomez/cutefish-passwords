@@ -172,8 +172,22 @@ TEST_F(EditTest, TheGeneratorFillsTheEditor)
     driver().click("editor:generate");
     ASSERT_TRUE(window().generator().isOpen());
     ui::GeneratorView& generator = window().generator().view();
-    EXPECT_EQ(generator.password().size(), 20u);
+    // Six words, unless the user chose otherwise.
+    EXPECT_EQ(std::count(generator.password().begin(), generator.password().end(), '-'), 5);
+    EXPECT_EQ(generator.strengthLevel(), 2);
     ui::GeneratorViewOptions options = generator.options();
+    options.words = 7;
+    options.wordList = ui::GeneratorViewOptions::WordList::Short;
+    options.separator = "/";
+    options.casing = ui::GeneratorViewOptions::Casing::Upper;
+    options.hackerify = ui::GeneratorViewOptions::Hackerify::EveryWord;
+    options.salt = ui::GeneratorViewOptions::Salt::Start;
+    generator.optionsChanged.emit(options);
+    EXPECT_EQ(std::count(generator.password().begin(), generator.password().end(), '/'), 7);
+    EXPECT_EQ(generator.password().find('/'), 4u);
+    EXPECT_EQ(generator.password().find_first_of("abcdefghijklmnopqrstuvwxyz", 5), std::string::npos);
+    EXPECT_EQ(generator.password().find_first_of("AEIOST", 5), std::string::npos);
+    options.kind = ui::GeneratorViewOptions::Kind::Characters;
     options.length = 32;
     options.symbols = false;
     generator.optionsChanged.emit(options);
@@ -183,6 +197,8 @@ TEST_F(EditTest, TheGeneratorFillsTheEditor)
     const std::string password = generator.password();
     generator.usePasswordRequested.emit(password);
     EXPECT_EQ(window().entryEditor().data().password, password);
+    // For the next start.
+    EXPECT_EQ(ui::generatorOptionsFromPreference(preferences->generatorOptions()), options);
 }
 
 TEST_F(EditTest, DeleteThenRecoverThenDeletePermanently)

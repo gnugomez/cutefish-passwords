@@ -13,9 +13,11 @@
 
 #include "ui/dialog_window.h"
 #include "ui/keys.h"
+#include "ui/label.h"
 #include "ui/menu.h"
 #include "ui/text_field.h"
 
+#include <algorithm>
 #include <memory>
 
 using namespace cutefish::ui;
@@ -33,10 +35,13 @@ void reportFailure(const std::string& message)
 // The generator alone in a window, as the popup holds it.
 struct GeneratorScenario
 {
-    GeneratorScenario()
+    explicit GeneratorScenario(GeneratorViewOptions::Kind kind = GeneratorViewOptions::Kind::Characters)
     {
         auto content = std::make_unique<GeneratorView>();
         view = content.get();
+        GeneratorViewOptions options;
+        options.kind = kind;
+        view->setOptions(options);
         window.setContentView(std::move(content));
         window.resize(view->sizeHint());
         window.show();
@@ -72,7 +77,80 @@ TEST(GeneratorScenario, TogglesClassesButKeepsTheLast)
     EXPECT_TRUE(scenario.view->options().lowerCase);
     scenario.driver.click("generator:lookAlike");
     ASSERT_EQ(scenario.seen.size(), 4u);
-    EXPECT_TRUE(scenario.seen.back().avoidLookAlike);
+    EXPECT_FALSE(scenario.seen.back().avoidLookAlike);
+}
+
+TEST(GeneratorScenario, WordsHaveTheirOwnOptions)
+{
+    GeneratorScenario scenario(GeneratorViewOptions::Kind::Words);
+    EXPECT_FALSE(scenario.driver.shows("generator:length"));
+    scenario.driver.dragSlider("generator:words", 0.5, 1);
+    ASSERT_FALSE(scenario.seen.empty());
+    EXPECT_EQ(scenario.seen.back().words, GeneratorViewOptions::maximumWords);
+    EXPECT_EQ(scenario.driver.text("generator:wordsValue"), std::to_string(GeneratorViewOptions::maximumWords));
+    scenario.driver.click("generator:separator");
+    scenario.driver.typeText("+ ");
+    EXPECT_EQ(scenario.seen.back().separator, "-+ ");
+    const auto choose = [&](const char* name, const char* item) {
+        scenario.driver.click(name);
+        EXPECT_TRUE(scenario.driver.choosePopupItem(item)) << name;
+        scenario.driver.layout();
+    };
+    choose("generator:wordList", "Short Words");
+    EXPECT_EQ(scenario.seen.back().wordList, GeneratorViewOptions::WordList::Short);
+    choose("generator:casing", "Random");
+    EXPECT_EQ(scenario.seen.back().casing, GeneratorViewOptions::Casing::Random);
+    choose("generator:hackerify", "One Word");
+    EXPECT_EQ(scenario.seen.back().hackerify, GeneratorViewOptions::Hackerify::OneWord);
+    choose("generator:salt", "At the End");
+    EXPECT_EQ(scenario.seen.back().salt, GeneratorViewOptions::Salt::End);
+    scenario.driver.click("generator:add:digits");
+    scenario.driver.click("generator:add:symbols");
+    EXPECT_EQ(scenario.seen.back().added, (std::set{CharacterClass::Digits, CharacterClass::Symbols}));
+    scenario.driver.typeKey(key::Space);
+    EXPECT_EQ(scenario.seen.back().added, std::set{CharacterClass::Digits});
+}
+
+TEST(GeneratorScenario, ChangingTheKindChangesTheOptionsShown)
+{
+    GeneratorScenario scenario(GeneratorViewOptions::Kind::Words);
+    int resized = 0;
+    scenario.view->onHeightChanged = [&] { ++resized; };
+    const double words = scenario.view->heightForWidth(GeneratorView::width);
+    scenario.driver.chooseSegment("generator:kind", 1);
+    ASSERT_EQ(scenario.seen.size(), 1u);
+    EXPECT_EQ(scenario.seen.back().kind, GeneratorViewOptions::Kind::Characters);
+    EXPECT_EQ(resized, 1);
+    EXPECT_LT(scenario.view->heightForWidth(GeneratorView::width), words);
+    scenario.window.resize(scenario.view->sizeHint());
+    scenario.driver.layout();
+    EXPECT_FALSE(scenario.driver.shows("generator:words"));
+    EXPECT_TRUE(scenario.driver.shows("generator:excluded"));
+}
+
+TEST(GeneratorScenario, ExcludesTheCharactersTyped)
+{
+    GeneratorScenario scenario;
+    scenario.driver.click("generator:excluded");
+    scenario.driver.typeText("{a");
+    ASSERT_FALSE(scenario.seen.empty());
+    EXPECT_EQ(scenario.seen.back().excluded, "{a");
+    // Neither again nor one no password holds.
+    const size_t told = scenario.seen.size();
+    scenario.driver.typeText("a ");
+    EXPECT_EQ(scenario.seen.size(), told);
+    EXPECT_EQ(scenario.view->options().excluded, "{a");
+}
+
+TEST(GeneratorScenario, ControlCAsksForTheGuardedCopy)
+{
+    GeneratorScenario scenario;
+    scenario.view->setPassword("Kq7#pX2!mW9$", 3, 131.1);
+    std::vector<std::string> copied;
+    auto a = scenario.view->copyRequested.connect([&](std::string password) { copied.push_back(password); });
+    scenario.driver.click("generator:password");
+    scenario.driver.typeKey(key::letter('c'), ControlModifier);
+    EXPECT_EQ(copied, std::vector<std::string>{"Kq7#pX2!mW9$"});
 }
 
 TEST(GeneratorScenario, LengthFollowsTheSlider)
@@ -91,13 +169,40 @@ TEST(GeneratorScenario, ShowsThePasswordAndItsStrength)
     GeneratorScenario scenario;
     scenario.view->setPassword("abcd", 0, 18.8);
     scenario.driver.layout();
-    EXPECT_EQ(scenario.driver.text("generator:password"), "abcd");
+    EXPECT_EQ(scenario.driver.text("passwordText"), "abcd");
     EXPECT_EQ(scenario.driver.text("generator:strengthLabel"), "Weak");
-    EXPECT_EQ(scenario.driver.text("generator:entropy"), "19 bits");
+    EXPECT_EQ(scenario.driver.text("generator:entropy"), "4 characters, 19 bits");
     scenario.view->setPassword("Kq7#pX2!mW9$", 3, 131.1);
     scenario.driver.layout();
     EXPECT_EQ(scenario.driver.text("generator:strengthLabel"), "Strong");
     EXPECT_EQ(scenario.view->strengthLevel(), 3);
+}
+
+TEST(GeneratorScenario, ShowsEveryLineOfALongPassword)
+{
+    GeneratorScenario scenario(GeneratorViewOptions::Kind::Words);
+    GeneratorViewOptions options = scenario.view->options();
+    for (int words = GeneratorViewOptions::minimumWords; words <= GeneratorViewOptions::maximumWords; ++words) {
+        options.words = words;
+        scenario.view->setOptions(options);
+        std::string password = "abcdefghi7\xC3\xA9";
+        for (int i = 1; i < words; ++i)
+            password += "-abcdefghi";
+        // More than the options foresee.
+        password += "-abcdefghijklmnopqrstuvwxyz-abcdefghi";
+        scenario.view->setPassword(password, 3, 120);
+        scenario.window.resize(scenario.view->sizeHint());
+        scenario.driver.layout();
+        const auto* label = dynamic_cast<const Label*>(scenario.driver.find("passwordText"));
+        ASSERT_NE(label, nullptr);
+        std::string shown = label->text();
+        const size_t lines = size_t(std::count(shown.begin(), shown.end(), '\n')) + 1;
+        std::erase(shown, '\n');
+        EXPECT_EQ(shown, password);
+        EXPECT_EQ(label->lineCount(), lines);
+        EXPECT_FALSE(label->isElided());
+        EXPECT_LE(label->geometry().bottom(), label->parent()->geometry().height + 1e-6) << words;
+    }
 }
 
 TEST(GeneratorScenario, ButtonsAsk)

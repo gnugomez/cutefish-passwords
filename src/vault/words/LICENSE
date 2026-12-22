@@ -1,0 +1,10 @@
+The word lists are the EFF's for passphrases, https://www.eff.org/dice
+    long.txt      EFF Large Wordlist
+    short.txt     EFF Short Wordlist 1
+    distinct.txt  EFF Short Wordlist 2.0
+Copyright Electronic Frontier Foundation, licensed under the Creative Commons
+Attribution 4.0 International License,
+https://creativecommons.org/licenses/by/4.0/
+
+Changed from the originals: the dice numbers and the words with a hyphen are
+left out.

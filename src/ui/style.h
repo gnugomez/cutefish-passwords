@@ -135,6 +135,10 @@ enum class PasswordsColor : uint16_t {
     StrengthFair,
     StrengthGood,
     StrengthStrong,
+    // A generated password's characters other than lower case letters.
+    PasswordUpperCase,
+    PasswordDigit,
+    PasswordSymbol,
     // The sidebar's category tiles: the tile, and each category's badge,
     // which also fills its tile while it is selected.
     CategoryTile,

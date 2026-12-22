@@ -126,6 +126,9 @@ endforeach()
 # service for this action, which the user's own password satisfies.
 install(FILES org.cutefish.passwords.unlock.policy DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
 
+# Whose words the passphrases are made of.
+install(FILES src/vault/words/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/${PROJECT_NAME} RENAME words)
+
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

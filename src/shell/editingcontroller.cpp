@@ -13,6 +13,7 @@
 #include "ui/generatorview.h"
 #include "ui/passwordswindow.h"
 #include "vault/generator.h"
+#include "vault/passphrase.h"
 #include "vault/search.h"
 #include "vault/totp.h"
 
@@ -86,6 +87,73 @@ static vault::GeneratorOptions generatorOptions(const ui::GeneratorViewOptions& 
     result.digits = options.digits;
     result.symbols = options.symbols;
     result.excludeAmbiguous = options.avoidLookAlike;
+    result.accented = options.accented;
+    result.excluded = options.excluded;
+    if (options.avoidLookAlike)
+        result.excluded += vault::kSmallMarks;
+    return result;
+}
+
+static vault::PassphraseOptions passphraseOptions(const ui::GeneratorViewOptions& options)
+{
+    vault::PassphraseOptions result;
+    result.words = options.words;
+    result.separator = options.separator;
+    switch (options.wordList) {
+    case ui::GeneratorViewOptions::WordList::Long:
+        result.list = vault::WordList::Long;
+        break;
+    case ui::GeneratorViewOptions::WordList::Short:
+        result.list = vault::WordList::Short;
+        break;
+    case ui::GeneratorViewOptions::WordList::Distinct:
+        result.list = vault::WordList::Distinct;
+        break;
+    }
+    switch (options.casing) {
+    case ui::GeneratorViewOptions::Casing::Title:
+        result.casing = vault::Casing::Title;
+        break;
+    case ui::GeneratorViewOptions::Casing::Lower:
+        result.casing = vault::Casing::Lower;
+        break;
+    case ui::GeneratorViewOptions::Casing::Upper:
+        result.casing = vault::Casing::Upper;
+        break;
+    case ui::GeneratorViewOptions::Casing::Random:
+        result.casing = vault::Casing::Random;
+        break;
+    }
+    switch (options.hackerify) {
+    case ui::GeneratorViewOptions::Hackerify::None:
+        result.hackerify = vault::Hackerify::None;
+        break;
+    case ui::GeneratorViewOptions::Hackerify::OneWord:
+        result.hackerify = vault::Hackerify::OneWord;
+        break;
+    case ui::GeneratorViewOptions::Hackerify::EveryWord:
+        result.hackerify = vault::Hackerify::EveryWord;
+        break;
+    }
+    switch (options.salt) {
+    case ui::GeneratorViewOptions::Salt::None:
+        result.salt = vault::Salt::None;
+        break;
+    case ui::GeneratorViewOptions::Salt::Start:
+        result.salt = vault::Salt::Start;
+        break;
+    case ui::GeneratorViewOptions::Salt::End:
+        result.salt = vault::Salt::End;
+        break;
+    case ui::GeneratorViewOptions::Salt::Sprinkled:
+        result.salt = vault::Salt::Sprinkled;
+        break;
+    }
+    result.addUpper = options.added.contains(ui::CharacterClass::UpperCase);
+    result.addLower = options.added.contains(ui::CharacterClass::LowerCase);
+    result.addDigit = options.added.contains(ui::CharacterClass::Digits);
+    result.addSymbol = options.added.contains(ui::CharacterClass::Symbols);
+    result.addAccented = options.added.contains(ui::CharacterClass::Accented);
     return result;
 }
 
@@ -110,10 +178,12 @@ EditingController::EditingController(ui::PasswordsWindow& window, Services& serv
     }));
 
     ui::GeneratorView& generator = m_window.generator().view();
-    m_options = generator.options();
+    m_options = ui::generatorOptionsFromPreference(m_services.preferences.generatorOptions());
+    generator.setOptions(m_options);
     m_subscriptions.push_back(generator.regenerateRequested.connect([this] { generate(); }));
     m_subscriptions.push_back(generator.optionsChanged.connect([this](ui::GeneratorViewOptions options) {
-        m_options = options;
+        m_options = std::move(options);
+        m_services.preferences.setGeneratorOptions(ui::generatorPreference(m_options));
         generate();
     }));
     m_subscriptions.push_back(generator.copyRequested.connect([this](std::string password) {
@@ -142,10 +212,18 @@ void EditingController::stateChanged(app::State state)
 
 void EditingController::generate()
 {
-    const vault::GeneratorOptions options = generatorOptions(m_options);
-    std::string password = vault::generatePassword(options);
-    const int level = int(vault::estimateStrength(password));
-    m_window.generator().view().setPassword(std::move(password), level, vault::entropyBits(options));
+    std::string password;
+    double bits = 0;
+    if (m_options.kind == ui::GeneratorViewOptions::Kind::Words) {
+        const vault::PassphraseOptions options = passphraseOptions(m_options);
+        password = vault::generatePassphrase(options);
+        bits = vault::entropyBits(options);
+    } else {
+        const vault::GeneratorOptions options = generatorOptions(m_options);
+        password = vault::generatePassword(options);
+        bits = vault::entropyBits(options);
+    }
+    m_window.generator().view().setPassword(std::move(password), int(vault::strengthForBits(bits)), bits);
 }
 
 void EditingController::newEntry()

@@ -10,7 +10,8 @@ on any device, and a sync folder of your choice carries it between them.
 - Categories (All, Favorites, Passkeys, Codes, Security, Recently
   Deleted), the database's groups and tags, search and sorting.
 - One-time codes (RFC 6238) from `otpauth://` URIs and the older field
-  forms; a password generator; a security view of weak and reused
+  forms; a password generator, of random words that are easy to read and
+  type or of random characters; a security view of weak and reused
   passwords, worked out from the database alone, offline.
 - Unlock with a password, a key file, a hardware key's HMAC-SHA1
   challenge-response, or a combination. The locked window asks for the

@@ -126,11 +126,14 @@ TEST(PreferencesTest, EachSettingsWindowRemembersItsSection)
         Preferences preferences(file);
         EXPECT_EQ(preferences.settingsSection(), "");
         EXPECT_EQ(preferences.databaseSettingsSection(), "");
+        EXPECT_EQ(preferences.generatorOptions(), "");
+        preferences.setGeneratorOptions("kind:words words:5");
         preferences.setSettingsSection("files");
         preferences.setDatabaseSettingsSection("database-security");
     }
     Preferences preferences(file);
     EXPECT_EQ(preferences.settingsSection(), "files");
+    EXPECT_EQ(preferences.generatorOptions(), "kind:words words:5");
     EXPECT_EQ(preferences.databaseSettingsSection(), "database-security");
 }
 

@@ -15,6 +15,12 @@ static constexpr std::string_view kUpper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static constexpr std::string_view kLower = "abcdefghijklmnopqrstuvwxyz";
 static constexpr std::string_view kDigits = "0123456789";
 static constexpr std::string_view kSymbols = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+// In Latin-1, without the multiplication and division signs.
+static constexpr std::string_view kAccented =
+    "\xC0\xC1\xC2\xC3\xC4\xC5\xC6\xC7\xC8\xC9\xCA\xCB\xCC\xCD\xCE\xCF"
+    "\xD0\xD1\xD2\xD3\xD4\xD5\xD6\xD8\xD9\xDA\xDB\xDC\xDD\xDE\xDF"
+    "\xE0\xE1\xE2\xE3\xE4\xE5\xE6\xE7\xE8\xE9\xEA\xEB\xEC\xED\xEE\xEF"
+    "\xF0\xF1\xF2\xF3\xF4\xF5\xF6\xF8\xF9\xFA\xFB\xFC\xFD\xFE\xFF";
 static constexpr std::string_view kAmbiguous = "0Oo1Il|";
 
 // Whole-password draws before placing one character of each class by hand;
@@ -64,6 +70,7 @@ static std::vector<std::string> classPools(const GeneratorOptions& options)
     add(options.lower, kLower);
     add(options.digits, kDigits);
     add(options.symbols, kSymbols);
+    add(options.accented, kAccented);
     return pools;
 }
 
@@ -78,6 +85,21 @@ std::string passwordAlphabet(const GeneratorOptions& options)
     for (const std::string& pool : classPools(options))
         alphabet += pool;
     return alphabet;
+}
+
+std::string utf8FromLatin1(std::string_view text)
+{
+    std::string result;
+    for (const char c : text) {
+        const auto value = static_cast<unsigned char>(c);
+        if (value < 0x80) {
+            result.push_back(c);
+        } else {
+            result.push_back(char(0xC0 | value >> 6));
+            result.push_back(char(0x80 | (value & 0x3F)));
+        }
+    }
+    return result;
 }
 
 static bool coversEveryPool(std::string_view password, const std::vector<std::string>& pools)
@@ -111,14 +133,14 @@ std::string generatePassword(const GeneratorOptions& options, const RandomBytes&
         for (char& c : password)
             c = pick(alphabet);
         if (!mustCover || coversEveryPool(password, pools))
-            return password;
+            return utf8FromLatin1(password);
     }
 
     for (size_t i = 0; i < password.size(); ++i)
         password[i] = i < pools.size() ? pick(pools[i]) : pick(alphabet);
     for (size_t i = password.size() - 1; i > 0; --i)
         std::swap(password[i], password[uniformBelow(uint32_t(i + 1), random)]);
-    return password;
+    return utf8FromLatin1(password);
 }
 
 std::string generatePassword(const GeneratorOptions& options)

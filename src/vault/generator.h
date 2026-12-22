@@ -20,6 +20,8 @@ struct GeneratorOptions
     bool digits = true;
     // ASCII punctuation: !"#$%&'()*+,-./:;<=>?@[\]^_`{|}~
     bool symbols = true;
+    // The accented letters of Latin-1, À to ÿ.
+    bool accented = false;
     // Leaves out 0 O o 1 I l and |.
     bool excludeAmbiguous = false;
     // ASCII characters never to use.
@@ -38,14 +40,17 @@ RandomBytes systemRandom();
 // Uniform in [0, bound) without modulo bias; `bound` must not be 0.
 uint32_t uniformBelow(uint32_t bound, const RandomBytes& random);
 
-// Every character the options allow, in class order.
+// Every character the options allow, in class order, a byte each in Latin-1.
 std::string passwordAlphabet(const GeneratorOptions& options);
 
-// Uniform over the strings of the allowed alphabet that hold at least one
+// In UTF-8. Uniform over the strings of the allowed alphabet that hold at least one
 // character of every enabled class with characters left, when the length
 // allows it. Empty when no character is allowed or the length is 0 or less.
 std::string generatePassword(const GeneratorOptions& options);
 std::string generatePassword(const GeneratorOptions& options, const RandomBytes& random);
+
+// Latin-1 text in UTF-8.
+std::string utf8FromLatin1(std::string_view text);
 
 // log2(alphabet size) × length, for what the options generate.
 double entropyBits(const GeneratorOptions& options);
