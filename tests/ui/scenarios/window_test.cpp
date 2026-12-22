@@ -6,15 +6,23 @@
 #include "support/sampledatabase.h"
 #include "ui/entrydetail.h"
 #include "ui/entrylist.h"
+#include "ui/generatorview.h"
 #include "ui/unlockview.h"
 #include "ui/welcomeview.h"
 
+#include "ui/header_button.h"
 #include "ui/keys.h"
+#include "ui/test_driver.h"
 
 using namespace cutefish::ui;
 using namespace passwords;
 using namespace passwords::ui;
 using namespace passwords::ui::testing;
+
+static void reportFailure(const std::string& message)
+{
+    ADD_FAILURE() << message;
+}
 
 TEST(WindowScenario, OpensOnTheWelcome)
 {
@@ -25,7 +33,8 @@ TEST(WindowScenario, OpensOnTheWelcome)
     EXPECT_FALSE(scenario.driver.shows("browser"));
     EXPECT_FALSE(scenario.driver.shows("header:search"));
     EXPECT_FALSE(scenario.driver.shows("header:add"));
-    EXPECT_TRUE(scenario.driver.shows("header:menu"));
+    EXPECT_FALSE(scenario.driver.shows("header:generator"));
+    EXPECT_FALSE(scenario.driver.shows("header:lock"));
 }
 
 TEST(WindowScenario, WelcomeButtonsAsk)
@@ -179,21 +188,41 @@ TEST(WindowScenario, HeaderButtons)
     showDatabase(scenario.window, database);
     int newEntry = 0;
     int lock = 0;
-    int preferences = 0;
     auto a = scenario.window.newEntryRequested.connect([&] { ++newEntry; });
     auto b = scenario.window.lockRequested.connect([&] { ++lock; });
-    auto c = scenario.window.preferencesRequested.connect([&] { ++preferences; });
     scenario.driver.click("header:add");
     EXPECT_EQ(newEntry, 1);
-    scenario.driver.click("header:menu");
-    scenario.driver.choosePopupItem("Lock");
+    scenario.driver.click("header:lock");
     EXPECT_EQ(lock, 1);
-    scenario.driver.click("header:menu");
-    scenario.driver.choosePopupItem("New Password");
-    EXPECT_EQ(newEntry, 2);
-    scenario.driver.click("header:menu");
-    scenario.driver.choosePopupItem("Settings…");
-    EXPECT_EQ(preferences, 1);
+}
+
+// The header's button stays pressed while the generator is open, which offers
+// Use Password only to an entry being edited.
+TEST(WindowScenario, HeaderGenerator)
+{
+    Scenario scenario;
+    const model::Database database = sampleDatabase();
+    showDatabase(scenario.window, database, fullEntryUuid());
+    GeneratorPopup& generator = scenario.window.generator();
+    const auto* button = scenario.driver.find<HeaderButton>("header:generator");
+    scenario.driver.click("header:generator");
+    ASSERT_TRUE(generator.isOpen());
+    EXPECT_TRUE(button->isChecked());
+    EXPECT_FALSE(TestDriver(*generator.window(), reportFailure).shows("generator:use"));
+    generator.close();
+    EXPECT_FALSE(button->isChecked());
+
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("File", "Password Generator"));
+    ASSERT_TRUE(generator.isOpen());
+    EXPECT_TRUE(button->isChecked());
+    generator.close();
+
+    editEntry(scenario.window, database, fullEntryUuid());
+    scenario.driver.layout();
+    scenario.driver.click("header:generator");
+    ASSERT_TRUE(generator.isOpen());
+    EXPECT_TRUE(TestDriver(*generator.window(), reportFailure).shows("generator:use"));
+    generator.close();
 }
 
 // The database's settings are offered next to Settings, only while it is
@@ -205,23 +234,19 @@ TEST(WindowScenario, DatabaseSettingsOnlyWhileUnlocked)
     auto a = scenario.window.databaseSettingsRequested.connect([&] { ++asked; });
     scenario.window.showContent(PasswordsWindow::Content::Unlock);
     scenario.driver.layout();
-    scenario.driver.click("header:menu");
-    scenario.driver.choosePopupItem("Database Settings…");
-    scenario.driver.typeKey(key::Escape);
+    TestDriver refused(scenario.window.window(), [](const std::string&) {});
+    EXPECT_FALSE(refused.chooseMenuItem("Passwords", "Database Settings…"));
     scenario.driver.typeKey(',', ControlModifier | ShiftModifier);
     EXPECT_EQ(asked, 0);
 
     showDatabase(scenario.window, sampleDatabase());
     scenario.driver.layout();
-    scenario.driver.click("header:menu");
-    EXPECT_TRUE(scenario.driver.choosePopupItem("Database Settings…"));
+    EXPECT_TRUE(scenario.driver.chooseMenuItem("Passwords", "Database Settings…"));
     EXPECT_EQ(asked, 1);
     scenario.driver.typeKey(',', ControlModifier | ShiftModifier);
     EXPECT_EQ(asked, 2);
     scenario.driver.typeKey('<', ControlModifier | ShiftModifier);
     EXPECT_EQ(asked, 3);
-    EXPECT_TRUE(scenario.driver.chooseMenuItem("Passwords", "Database Settings…"));
-    EXPECT_EQ(asked, 4);
 }
 
 TEST(WindowScenario, MainMenu)

@@ -55,15 +55,16 @@ TEST(Layout, HeaderToolsShareTheButtonsLine)
         EXPECT_NEAR(fixture.centreY("header:search"), centre, half) << scale;
         EXPECT_NEAR(fixture.centreY("header:add"), centre, half) << scale;
         EXPECT_NEAR(fixture.centreY("header:sort"), centre, half) << scale;
-        EXPECT_NEAR(fixture.centreY("header:menu"), centre, half) << scale;
+        EXPECT_NEAR(fixture.centreY("header:generator"), centre, half) << scale;
+        EXPECT_NEAR(fixture.centreY("header:lock"), centre, half) << scale;
 
-        // The menu's plate is as far from the end as from the top; the
-        // search field keeps a plate's gap before it.
-        const RectF menu = fixture.frame("header:menu");
+        // Lock's plate is as far from the end as from the top; the search
+        // field keeps a plate's gap before it.
+        const RectF lock = fixture.frame("header:lock");
         const RectF search = fixture.frame("header:search");
-        EXPECT_NEAR(metrics::windowWidth - menu.right(), menu.y, 1 / scale + 1e-6) << scale;
-        EXPECT_GE(menu.x - search.right(), metrics::plateGap - 1e-6) << scale;
-        for (const char* name : {"header:search", "header:sort", "header:menu", "header:listTitle"})
+        EXPECT_NEAR(metrics::windowWidth - lock.right(), lock.y, 1 / scale + 1e-6) << scale;
+        EXPECT_GE(lock.x - search.right(), metrics::plateGap - 1e-6) << scale;
+        for (const char* name : {"header:search", "header:sort", "header:generator", "header:lock", "header:listTitle"})
             fixture.expectSnapped(name);
     }
 }
@@ -109,8 +110,9 @@ TEST(Layout, HeaderFitsTheMinimumWidth)
             Fixture fixture(scale, {metrics::windowMinimumWidth, metrics::windowMinimumHeight});
             fixture.window.browserView().setSidebarWidth(sidebar);
             fixture.browse();
-            expectApart(fixture, {"header:listTitle", "header:sort"});
-            expectApart(fixture, {"header:add", "header:edit", "header:search", "header:menu"});
+            expectApart(fixture, {"header:listTitle", "header:generator", "header:sort"});
+            EXPECT_GE(fixture.frame("header:listTitle").width, 80) << scale;
+            expectApart(fixture, {"header:add", "header:edit", "header:search", "header:lock"});
             EXPECT_GT(fixture.frame("header:search").width, 0) << scale;
 
             EntryDetailData deleted = *fixture.window.entryDetail().entry();
@@ -118,13 +120,13 @@ TEST(Layout, HeaderFitsTheMinimumWidth)
             fixture.window.entryDetail().setEntry(deleted);
             fixture.driver.layout();
             ASSERT_TRUE(fixture.driver.shows("header:recover"));
-            expectApart(fixture, {"header:add", "header:recover", "header:search", "header:menu"});
+            expectApart(fixture, {"header:add", "header:recover", "header:search", "header:lock"});
 
             editEntry(fixture.window, fixture.database, fullEntryUuid());
             fixture.driver.layout();
-            expectApart(fixture, {"header:add", "header:cancel", "header:save", "header:search", "header:menu"});
+            expectApart(fixture, {"header:add", "header:cancel", "header:save", "header:search", "header:lock"});
             EXPECT_GT(fixture.frame("header:search").width, 0) << scale;
-            for (const char* name : {"header:cancel", "header:save", "header:search", "header:menu"})
+            for (const char* name : {"header:cancel", "header:save", "header:search", "header:lock"})
                 fixture.expectSnapped(name);
         }
     }
@@ -146,7 +148,7 @@ TEST(Layout, ListHeadingAndSearchHaveTheirColumns)
         EXPECT_GT(count.y, title.y);
         EXPECT_LE(count.bottom(), metrics::headerHeight + 1e-6);
         EXPECT_NEAR(add.right(), list.right() - metrics::listMargin, 1 / scale) << scale;
-        EXPECT_LE(title.right(), fixture.frame("header:sort").x + 1e-6);
+        EXPECT_LE(title.right(), fixture.frame("header:generator").x + 1e-6);
 
         const RectF search = fixture.frame("header:search");
         EXPECT_GE(search.x, detail.x);
