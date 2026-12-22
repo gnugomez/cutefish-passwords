@@ -10,9 +10,10 @@ on any device, and a sync folder of your choice carries it between them.
 - Categories (All, Favorites, Passkeys, Codes, Security, Recently
   Deleted), the database's groups and tags, search and sorting.
 - One-time codes (RFC 6238) from `otpauth://` URIs and the older field
-  forms; a password generator, of random words that are easy to read and
-  type or of random characters; a security view of weak and reused
-  passwords, worked out from the database alone, offline.
+  forms; a security view of weak and reused passwords, worked out from
+  the database alone, offline.
+- A [password generator](#generator), of random words that are easy to
+  read and type or of random characters.
 - Unlock with a password, a key file, a hardware key's HMAC-SHA1
   challenge-response, or a combination. The locked window asks for the
   password; the key file and hardware key are under More Options, and
@@ -43,10 +44,14 @@ on any device, and a sync folder of your choice carries it between them.
 
 One database is open at a time.
 
+<img src="screenshots/security.png" alt="The security view, in the dark theme" width="920">
+
 ## Dependencies
 
-cutefish-toolkit, Botan 3, Expat, zlib and, for hardware keys, libusb;
-the public suffix list at run time; GoogleTest for the tests.
+[cutefish-toolkit](https://github.com/cutefishos/cutefish-toolkit), which
+has to be built and installed first; Botan 3, Expat, zlib and, for
+hardware keys, libusb; the public suffix list at run time; GoogleTest for
+the tests. On Arch Linux, all but the toolkit:
 
 ```sh
 sudo pacman -S --needed cmake ninja botan expat zlib libusb publicsuffix-list gtest
@@ -66,7 +71,8 @@ sudo cmake --install build
 This installs `cutefish-passwords`, the browser host
 `<libexecdir>/cutefish-passwords-browser-host`, the desktop file, the
 D-Bus activation file for `org.cutefish.Passwords`, the polkit action
-`org.cutefish.passwords.unlock` and the translations.
+`org.cutefish.passwords.unlock`, the icons, the translations and the word
+lists' license.
 
 ## Tests
 
@@ -94,6 +100,30 @@ Only one instance runs; starting it again raises its window.
 Closing the window quits, after the last save, unless Browser Integration
 or the Keyring is on; then it keeps running without a window to answer
 them.
+
+The window's header has the generator, sorting and New Password over the
+list, and Edit, the search field and Lock over the entry. Settings,
+Database Settings and importing are in the menu bar.
+
+### Generator
+
+<img src="screenshots/generator-words.png" alt="The generator's options for words" width="360"> <img src="screenshots/generator-characters.png" alt="The generator's options for characters" width="360">
+
+Open it from the header, from File > Password Generator, or beside the
+password while editing an entry, where Use Password fills it in. Its
+options are remembered. The password is shown with its capitals, digits
+and symbols in colours of their own, for when it has to be typed.
+
+- Words: three to ten random words from a list of long, short or distinct
+  ones, with the separator and casing of your choice. Also Add puts a
+  character of each chosen kind inside a word, Hackerify swaps letters for
+  digits in one word or in every word, and Add Salt adds four random
+  characters.
+- Characters: the length, the kinds of characters, and any to leave out;
+  look-alikes such as `0` and `O` are avoided unless you allow them.
+
+The strength shown counts only what is drawn at random: swapped letters,
+which are easy to guess, add nothing to it.
 
 ### Browsers
 
@@ -256,4 +286,5 @@ application does not show are kept.
 
 ## License
 
-BSD-3-Clause; see [LICENSE](LICENSE).
+BSD-3-Clause; see [LICENSE](LICENSE). The generator's word lists are under
+CC BY 4.0; see [their license](src/vault/words/LICENSE).
