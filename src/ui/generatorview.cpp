@@ -3,7 +3,9 @@
 
 #include "ui/generatorview.h"
 
+#include "ui/classpicker.h"
 #include "ui/formrows.h"
+#include "ui/passwordtext.h"
 #include "ui/style.h"
 #include "ui/widgets.h"
 
@@ -11,15 +13,21 @@
 #include "ui/color_provider.h"
 #include "ui/dialog_window.h"
 #include "ui/drop_down_popup.h"
+#include "ui/keys.h"
 #include "ui/label.h"
 #include "ui/painter.h"
+#include "ui/row_combo_box.h"
+#include "ui/segmented_control.h"
 #include "ui/slider.h"
 #include "ui/switch.h"
-#include "ui/text_area.h"
+#include "ui/text_field.h"
 #include "ui/theme.h"
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <type_traits>
+#include <utility>
 
 using namespace cutefish::ui;
 using cutefish::i18n::format;
@@ -33,9 +41,13 @@ static constexpr double kBoxPadding = 10;
 static constexpr double kBarHeight = StrengthBar::kHeight;
 static constexpr double kBarGap = 10;
 static constexpr double kStrengthGap = 6;
-static constexpr double kRowsGap = 8;
+static constexpr double kKindGap = 12;
+static constexpr double kRowsGap = 4;
 static constexpr double kButtonsGap = 12;
 static constexpr double kControlRowHeight = 52;
+static constexpr double kFieldHeight = 30;
+static constexpr double kSeparatorWidth = 110;
+static constexpr double kExcludedWidth = 150;
 static constexpr int kLevels = StrengthBar::kLevels;
 
 static double smallFontSize()
@@ -43,25 +55,41 @@ static double smallFontSize()
     return std::max(1.0, Theme::current().fontSize() - 1);
 }
 
-// "Length", the slider, and the length it is at.
-class GeneratorView::LengthRow : public CardRow
+// A row's short field, in the fixed-width font.
+class RowField : public TextField
 {
 public:
-    LengthRow()
+    explicit RowField(double width)
+        : m_width(width)
+    {
+        setFontFamily(monospaceFamily());
+        setTextMargins(10, 10);
+    }
+    SizeF sizeHint() const override { return {m_width, kFieldHeight}; }
+
+private:
+    double m_width;
+};
+
+// A name, a slider, and the number it is at.
+class GeneratorView::SliderRow : public CardRow
+{
+public:
+    SliderRow(const char* name, int minimum, int maximum)
     {
         setLayoutHints(fillingWidth());
         label = addChild<Label>();
         label->setElide(Label::Elide::Right);
         slider = addChild<Slider>();
-        slider->setName("generator:length");
-        slider->setRange(GeneratorViewOptions::minimumLength, GeneratorViewOptions::maximumLength);
+        slider->setName(name);
+        slider->setRange(minimum, maximum);
         slider->setStepSize(1);
         value = addChild<Label>();
-        value->setName("generator:lengthValue");
+        value->setName(std::string(name) + "Value");
         value->setFontFeatures({{"tnum", 1}});
         value->setTextAlignment(Label::TextAlignment::Right);
-        // As wide as the longest length, so the slider does not move.
-        widest = addChild<Label>(std::to_string(GeneratorViewOptions::maximumLength));
+        // As wide as the largest number, so the slider does not move.
+        widest = addChild<Label>(std::to_string(maximum));
         widest->setFontFeatures({{"tnum", 1}});
         widest->setVisible(false);
     }
@@ -70,6 +98,13 @@ public:
     Slider* slider;
     Label* value;
     Label* widest;
+
+    void setValue(int number)
+    {
+        slider->setValue(number);
+        value->setText(std::to_string(number));
+        requestLayout();
+    }
 
     SizeF sizeHint() const override { return {0, kControlRowHeight}; }
 
@@ -98,13 +133,8 @@ protected:
 GeneratorView::GeneratorView()
 {
     setName("generator");
-    m_text = addChild<TextArea>();
+    m_text = addChild<PasswordText>();
     m_text->setName("generator:password");
-    m_text->setReadOnly(true);
-    m_text->setFrameVisible(false);
-    m_text->setPadding({0, 0, 0, 0});
-    m_text->setWrapMode(TextArea::WrapMode::WrapAnywhere);
-    m_text->setFont(monospaceFamily(), metrics::points(11), 400);
     m_regenerate = addChild<GlyphButton>("refresh");
     m_regenerate->setName("generator:regenerate");
     m_regenerate->onClicked = [this] { regenerateRequested.emit(); };
@@ -120,46 +150,78 @@ GeneratorView::GeneratorView()
     m_entropyLabel->setFontSize(smallFontSize());
     m_entropyLabel->setTextAlignment(Label::TextAlignment::Right);
 
-    m_length = addChild<LengthRow>();
-    m_length->slider->onMoved = [this](double value) {
-        change(withLength(m_options, int(std::lround(value))));
+    m_kind = addChild<SegmentedControl>(std::vector<std::string>(2));
+    m_kind->setName("generator:kind");
+    m_kind->onCurrentChanged = [this](int index) {
+        GeneratorViewOptions next = m_options;
+        next.kind = index == 0 ? GeneratorViewOptions::Kind::Words : GeneratorViewOptions::Kind::Characters;
+        change(next);
     };
-    const auto addSwitch = [this](SettingRow*& row, Switch*& toggle, const char* name) {
+
+    m_words = addChild<SliderRow>("generator:words", GeneratorViewOptions::minimumWords,
+                                  GeneratorViewOptions::maximumWords);
+    m_words->slider->onMoved = [this](double value) { change(withWords(m_options, int(std::lround(value)))); };
+    const auto addRow = [this](SettingRow*& row, auto*& control, const char* name, auto&&... args) {
         row = addChild<SettingRow>(std::string());
-        toggle = row->setControl<Switch>();
-        toggle->setName(name);
+        control = row->setControl<std::remove_reference_t<decltype(*control)>>(args...);
+        control->setName(name);
     };
-    addSwitch(m_upperRow, m_upper, "generator:upper");
-    addSwitch(m_lowerRow, m_lower, "generator:lower");
-    addSwitch(m_digitsRow, m_digits, "generator:digits");
-    addSwitch(m_symbolsRow, m_symbols, "generator:symbols");
-    addSwitch(m_lookAlikeRow, m_lookAlike, "generator:lookAlike");
-    m_lookAlikeRow->setSeparatorVisible(false);
-    const auto classSwitch = [this](Switch* toggle, CharacterClass characterClass) {
-        toggle->onToggled = [this, toggle, characterClass](bool on) {
-            const GeneratorViewOptions next = withClass(m_options, characterClass, on);
-            // The last class stays on.
-            if (hasClass(next, characterClass) != on)
-                toggle->setChecked(true);
+    const auto addField = [this](SettingRow*& row, TextField*& field, const char* name, double width,
+                                 std::string GeneratorViewOptions::*option) {
+        row = addChild<SettingRow>(std::string());
+        field = row->setControl<RowField>(width);
+        field->setName(name);
+        field->onTextEdited = [this, field, option] {
+            GeneratorViewOptions next = m_options;
+            next.*option = field->text();
             change(next);
         };
     };
-    classSwitch(m_upper, CharacterClass::UpperCase);
-    classSwitch(m_lower, CharacterClass::LowerCase);
-    classSwitch(m_digits, CharacterClass::Digits);
-    classSwitch(m_symbols, CharacterClass::Symbols);
+    // The items stand in the order of the option's values.
+    const auto choose = [this](RowComboBox* box, auto GeneratorViewOptions::*option) {
+        box->onActivated = [this, option](int index) {
+            GeneratorViewOptions next = m_options;
+            next.*option = std::remove_reference_t<decltype(next.*option)>(index);
+            change(next);
+        };
+    };
+    addRow(m_wordListRow, m_wordList, "generator:wordList");
+    choose(m_wordList, &GeneratorViewOptions::wordList);
+    addField(m_separatorRow, m_separator, "generator:separator", kSeparatorWidth, &GeneratorViewOptions::separator);
+    m_separator->setValidator(isSeparator);
+    addRow(m_casingRow, m_casing, "generator:casing");
+    choose(m_casing, &GeneratorViewOptions::casing);
+    addRow(m_addedRow, m_added, "generator:add", "generator:add:");
+    m_added->onToggled = [this](CharacterClass characterClass, bool on) {
+        change(withAdded(m_options, characterClass, on));
+    };
+    addRow(m_hackerifyRow, m_hackerify, "generator:hackerify");
+    choose(m_hackerify, &GeneratorViewOptions::hackerify);
+    addRow(m_saltRow, m_salt, "generator:salt");
+    choose(m_salt, &GeneratorViewOptions::salt);
+    m_saltRow->setSeparatorVisible(false);
+
+    m_length = addChild<SliderRow>("generator:length", GeneratorViewOptions::minimumLength,
+                                   GeneratorViewOptions::maximumLength);
+    m_length->slider->onMoved = [this](double value) { change(withLength(m_options, int(std::lround(value)))); };
+    addRow(m_classesRow, m_classes, "generator:classes", "generator:");
+    // The last class stays on.
+    m_classes->onToggled = [this](CharacterClass characterClass, bool on) {
+        change(withClass(m_options, characterClass, on));
+    };
+    addRow(m_lookAlikeRow, m_lookAlike, "generator:lookAlike");
     m_lookAlike->onToggled = [this](bool on) {
         GeneratorViewOptions next = m_options;
         next.avoidLookAlike = on;
         change(next);
     };
+    addField(m_excludedRow, m_excluded, "generator:excluded", kExcludedWidth, &GeneratorViewOptions::excluded);
+    m_excluded->setValidator([](const std::string& text) { return excludableCharacters(text) == text; });
+    m_excludedRow->setSeparatorVisible(false);
 
     m_copy = addChild<DialogButton>();
     m_copy->setName("generator:copy");
-    m_copy->onClicked = [this] {
-        if (!m_password.empty())
-            copyRequested.emit(m_password);
-    };
+    m_copy->onClicked = [this] { requestCopy(); };
     m_use = addChild<DialogButton>(std::string(), true);
     m_use->setName("generator:use");
     m_use->onClicked = [this] {
@@ -172,6 +234,20 @@ GeneratorView::GeneratorView()
 }
 
 GeneratorView::~GeneratorView() = default;
+
+void GeneratorView::requestCopy()
+{
+    if (!m_password.empty())
+        copyRequested.emit(m_password);
+}
+
+bool GeneratorView::keyPress(const KeyEvent& event)
+{
+    if (event.modifiers != ControlModifier || event.key != key::letter('c'))
+        return false;
+    requestCopy();
+    return true;
+}
 
 void GeneratorView::setOptions(const GeneratorViewOptions& options)
 {
@@ -193,8 +269,9 @@ void GeneratorView::setPassword(std::string password, int strengthLevel, double 
     m_password = std::move(password);
     m_level = std::clamp(strengthLevel, 0, kLevels - 1);
     m_entropy = entropyBits;
-    m_text->setText(m_password);
-    retranslate();
+    m_text->setPassword(m_password, m_options);
+    showStrength();
+    tellHeight();
 }
 
 void GeneratorView::setUseVisible(bool visible)
@@ -205,43 +282,101 @@ void GeneratorView::setUseVisible(bool visible)
 
 void GeneratorView::updateControls()
 {
-    m_upper->setChecked(m_options.upperCase);
-    m_lower->setChecked(m_options.lowerCase);
-    m_digits->setChecked(m_options.digits);
-    m_symbols->setChecked(m_options.symbols);
+    for (const CharacterClass characterClass : kCharacterClasses) {
+        m_classes->setOn(characterClass, hasClass(m_options, characterClass));
+        m_added->setOn(characterClass, m_options.added.contains(characterClass));
+    }
     m_lookAlike->setChecked(m_options.avoidLookAlike);
-    m_length->slider->setValue(m_options.length);
-    m_length->value->setText(std::to_string(m_options.length));
-    m_length->requestLayout();
+    if (m_excluded->text() != m_options.excluded)
+        m_excluded->setText(m_options.excluded);
+    if (m_separator->text() != m_options.separator)
+        m_separator->setText(m_options.separator);
+    m_wordList->setCurrentIndex(int(m_options.wordList));
+    m_casing->setCurrentIndex(int(m_options.casing));
+    m_hackerify->setCurrentIndex(int(m_options.hackerify));
+    m_salt->setCurrentIndex(int(m_options.salt));
+    m_length->setValue(m_options.length);
+    m_words->setValue(m_options.words);
+
+    const bool words = m_options.kind == GeneratorViewOptions::Kind::Words;
+    m_kind->setCurrentIndex(words ? 0 : 1);
+    for (View* row : std::initializer_list<View*>{m_words, m_wordListRow, m_separatorRow, m_casingRow, m_addedRow,
+                                                  m_hackerifyRow, m_saltRow})
+        row->setVisible(words);
+    for (View* row : std::initializer_list<View*>{m_length, m_classesRow, m_lookAlikeRow, m_excludedRow})
+        row->setVisible(!words);
+    m_text->setPassword(m_password, m_options);
+    requestLayout();
+    tellHeight();
 }
 
-void GeneratorView::retranslate()
+void GeneratorView::tellHeight()
+{
+    const double height = heightForWidth(width);
+    if (std::exchange(m_height, height) != height && onHeightChanged)
+        onHeightChanged();
+}
+
+void GeneratorView::showStrength()
 {
     const bool empty = m_password.empty();
     m_strength->setLevel(m_level, empty);
     m_strengthLabel->setText(empty ? std::string() : strengthLevelText(m_level));
     m_entropyLabel->setText(empty ? std::string()
-                                  : format(tr("{bits} bits"), {{"bits", std::to_string(int(std::lround(m_entropy)))}}));
-    m_regenerate->setToolTip(tr("New Password"));
-    m_length->label->setText(tr("Length"));
-    m_upperRow->label()->setText(tr("Upper Case (A–Z)"));
-    m_lowerRow->label()->setText(tr("Lower Case (a–z)"));
-    m_digitsRow->label()->setText(tr("Digits (0–9)"));
-    m_symbolsRow->label()->setText(tr("Symbols (!#$…)"));
-    m_lookAlikeRow->label()->setText(tr("Avoid Look-Alike Characters"));
-    m_copy->setText(tr("Copy"));
-    m_use->setText(tr("Use Password"));
+                                  : format(tr("{count} characters, {bits} bits"),
+                                           {{"count", std::to_string(charactersOf(m_password).size())},
+                                            {"bits", std::to_string(int(std::lround(m_entropy)))}}));
     m_copy->setEnabled(!empty);
     m_use->setEnabled(!empty);
+    requestLayout();
+}
+
+void GeneratorView::retranslate()
+{
+    showStrength();
+    m_regenerate->setToolTip(tr("New Password"));
+    m_kind->setItems({tr("Words"), tr("Characters")});
+    m_words->label->setText(tr("Words"));
+    m_wordListRow->label()->setText(tr("Word List"));
+    m_wordList->setItems(std::vector<std::string>{tr("Long Words"), tr("Short Words"), tr("Distinct Words")});
+    m_separatorRow->label()->setText(tr("Separator"));
+    m_separator->setPlaceholder(tr("None"));
+    m_casingRow->label()->setText(tr("Casing"));
+    m_casing->setItems(
+        std::vector<std::string>{tr("Title Case"), tr("Lower Case"), tr("Upper Case"), tr("Random")});
+    m_addedRow->label()->setText(tr("Also Add"));
+    m_added->retranslate();
+    m_hackerifyRow->label()->setText(tr("Hackerify"));
+    m_hackerify->setItems(std::vector<std::string>{tr("No"), tr("One Word"), tr("Every Word")});
+    m_saltRow->label()->setText(tr("Add Salt"));
+    m_salt->setItems(std::vector<std::string>{tr("No"), tr("At the Start"), tr("At the End"), tr("Sprinkled")});
+    m_length->label->setText(tr("Length"));
+    m_classesRow->label()->setText(tr("Characters"));
+    m_classes->retranslate();
+    m_lookAlikeRow->label()->setText(tr("Avoid Look-Alike Characters"));
+    m_excludedRow->label()->setText(tr("Excluded Characters"));
+    m_excluded->setPlaceholder(tr("None"));
+    m_copy->setText(tr("Copy"));
+    m_use->setText(tr("Use Password"));
     requestLayout();
 }
 
 double GeneratorView::passwordHeight(double width) const
 {
     const double inner = std::max(1.0, width - 2 * kPadding - 2 * kBoxPadding - metrics::glyphButton - kBoxPadding);
-    const double line = std::ceil(m_text->heightForWidth(inner));
-    const double one = std::ceil(metrics::points(11) * 1.4);
-    return std::max(line, one) + 2 * kBoxPadding;
+    return m_text->heightForWidth(inner) + 2 * kBoxPadding;
+}
+
+std::vector<View*> GeneratorView::shownRows() const
+{
+    if (m_options.kind == GeneratorViewOptions::Kind::Words)
+        return {m_words, m_wordListRow, m_separatorRow, m_casingRow, m_addedRow, m_hackerifyRow, m_saltRow};
+    return {m_length, m_classesRow, m_lookAlikeRow, m_excludedRow};
+}
+
+double GeneratorView::rowHeight(const View* row) const
+{
+    return row == m_words || row == m_length ? kControlRowHeight : metrics::rowHeight;
 }
 
 SizeF GeneratorView::sizeHint() const
@@ -252,10 +387,13 @@ SizeF GeneratorView::sizeHint() const
 double GeneratorView::heightForWidth(double width) const
 {
     const double strengthLine = std::ceil(std::max(m_strengthLabel->sizeHint().height, m_entropyLabel->sizeHint().height));
-    const double rows = kControlRowHeight + 5 * metrics::rowHeight;
+    double rows = 0;
+    for (const View* row : shownRows())
+        rows += rowHeight(row);
+    const double kind = std::ceil(m_kind->sizeHint().height);
     const double buttons = std::ceil(m_use->sizeHint().height);
-    return kPadding + passwordHeight(width) + kBarGap + kBarHeight + kStrengthGap + strengthLine + kRowsGap + rows
-           + kButtonsGap + buttons + kPadding;
+    return kPadding + passwordHeight(width) + kBarGap + kBarHeight + kStrengthGap + strengthLine + kKindGap + kind
+           + kRowsGap + rows + kButtonsGap + buttons + kPadding;
 }
 
 void GeneratorView::layout()
@@ -281,13 +419,14 @@ void GeneratorView::layout()
     m_strengthLabel->setGeometry({kPadding, y, inner / 2, labelHeight});
     m_entropyLabel->setColor(ColorId::DisabledText);
     m_entropyLabel->setGeometry({kPadding + inner / 2, y, inner / 2, labelHeight});
-    y = snap(y + labelHeight + kRowsGap, scale);
+    y = snap(y + labelHeight + kKindGap, scale);
 
-    m_length->setGeometry({0, y, width, kControlRowHeight});
-    y += kControlRowHeight;
-    for (SettingRow* row : {m_upperRow, m_lowerRow, m_digitsRow, m_symbolsRow, m_lookAlikeRow}) {
-        row->setGeometry({0, y, width, metrics::rowHeight});
-        y += metrics::rowHeight;
+    const double kind = std::ceil(m_kind->sizeHint().height);
+    m_kind->setGeometry({kPadding, y, inner, kind});
+    y += kind + kRowsGap;
+    for (View* row : shownRows()) {
+        row->setGeometry({0, y, width, rowHeight(row)});
+        y += rowHeight(row);
     }
     y += kButtonsGap;
 
@@ -309,6 +448,7 @@ GeneratorPopup::GeneratorPopup()
 {
     m_view = m_popup->setContent<GeneratorView>();
     m_used = m_view->usePasswordRequested.connect([this](const std::string&) { close(); });
+    m_view->onHeightChanged = [this] { m_popup->updateSize(); };
     m_popup->onClosed = [this] {
         if (onClosed)
             onClosed();

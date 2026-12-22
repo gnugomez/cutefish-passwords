@@ -118,6 +118,11 @@ public:
     std::string sortOrder() const;
     void setSortOrder(const std::string& order);
 
+    // The password generator's options, as the user interface spells them;
+    // empty for its defaults. Never a password.
+    std::string generatorOptions() const;
+    void setGeneratorOptions(const std::string& options);
+
     // The entry list in single-line rows; off until the user turns it on.
     bool compactList() const;
     void setCompactList(bool compact);

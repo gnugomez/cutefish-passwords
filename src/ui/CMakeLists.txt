@@ -30,6 +30,7 @@ add_library(passwords-ui STATIC
     browserspage.cpp
     browserview.cpp
     changepassworddialog.cpp
+    classpicker.cpp
     currentpassworddialog.cpp
     databasegeneralpage.cpp
     databasesecuritypage.cpp
@@ -49,6 +50,7 @@ add_library(passwords-ui STATIC
     newdatabasedialog.cpp
     pairingspage.cpp
     passwordswindow.cpp
+    passwordtext.cpp
     settingsrows.cpp
     settingswindow.cpp
     sidebar.cpp

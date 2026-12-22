@@ -82,6 +82,20 @@ TEST(GeneratorTest, Exclusions)
     EXPECT_EQ(passwordAlphabet(options).size(), 26u + 26u + 10u + 32u - 7u - 6u);
 }
 
+TEST(GeneratorTest, AccentedLettersAreUtf8)
+{
+    GeneratorOptions options;
+    options.upper = options.lower = options.digits = options.symbols = false;
+    options.accented = true;
+    EXPECT_EQ(passwordAlphabet(options).size(), 62u);
+    const std::string password = generatePassword(options, seeded(8));
+    ASSERT_EQ(password.size(), 40u);
+    for (size_t i = 0; i < password.size(); i += 2) {
+        EXPECT_EQ(password[i], '\xC3');
+        EXPECT_EQ(static_cast<unsigned char>(password[i + 1]) & 0xC0, 0x80);
+    }
+}
+
 TEST(GeneratorTest, LengthBounds)
 {
     const RandomBytes random = seeded(5);

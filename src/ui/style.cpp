@@ -40,6 +40,10 @@ void addPasswordsColors(ColorMixer& mixer, const Theme& theme)
     mixer[PasswordsColor::StrengthFair] = accent::orange;
     mixer[PasswordsColor::StrengthGood] = withAlpha(accent::green, 0.75);
     mixer[PasswordsColor::StrengthStrong] = accent::green;
+    // Darker or lighter than the accents, to read as text.
+    mixer[PasswordsColor::PasswordUpperCase] = dark ? Color::rgb(0xCFA6FF) : Color::rgb(0x7A35B8);
+    mixer[PasswordsColor::PasswordDigit] = dark ? Color::rgb(0x74B9FF) : Color::rgb(0x0A5CC2);
+    mixer[PasswordsColor::PasswordSymbol] = dark ? Color::rgb(0xFFA466) : Color::rgb(0xB04A00);
     // Opaque in light mode, so that what shows through the window does not
     // thin the text on it.
     mixer[PasswordsColor::CategoryTile] = dark ? withAlpha(ColorId::Text, 0.1) : ColorRecipe(ColorId::SecondBackground);

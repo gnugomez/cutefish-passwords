@@ -112,10 +112,27 @@ void captureViews(const std::string& directory, double scale, bool dark, const m
         editEntry(capture.window, database, fullEntryUuid());
         capture.driver.click("editor:generate");
         GeneratorView& generator = capture.window.generator().view();
+        GeneratorViewOptions options;
+        generator.setOptions(options);
+        generator.setPassword("Harbour-Velvet-Tundra-Pickle-Lantern-Orbit", 2, 77.5);
+        if (Window* popup = capture.window.generator().window())
+            capture.saveWindow(*popup, "generator-words");
+        options.words = 7;
+        options.wordList = GeneratorViewOptions::WordList::Distinct;
+        options.separator = ".";
+        options.added = {CharacterClass::Digits, CharacterClass::Symbols, CharacterClass::Accented};
+        options.hackerify = GeneratorViewOptions::Hackerify::OneWord;
+        options.salt = GeneratorViewOptions::Salt::End;
+        generator.setOptions(options);
+        generator.setPassword("Harb7our.Velvet.Tun%dra.P1ckl3.Lantérn.Orbit.Mosaic.k7Wp", 3, 109.7);
+        if (Window* popup = capture.window.generator().window())
+            capture.saveWindow(*popup, "generator-words-more");
+        options.kind = GeneratorViewOptions::Kind::Characters;
+        options.length = 24;
+        generator.setOptions(options);
         generator.setPassword("hT4#qL9!vZ2@mR7$wE5&kP3*", 3, 151.6);
         if (Window* popup = capture.window.generator().window())
             capture.saveWindow(*popup, "generator");
-        GeneratorViewOptions options = generator.options();
         options.symbols = false;
         options.upperCase = false;
         options.digits = false;

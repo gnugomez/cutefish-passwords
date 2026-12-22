@@ -11,38 +11,46 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace cutefish::ui {
 class DialogButton;
 class DropDownPopup;
 class Label;
-class Slider;
+class RowComboBox;
+class SegmentedControl;
 class Switch;
-class TextArea;
+class TextField;
 class Window;
 }
 
 namespace passwords::ui {
 
+class ClassPicker;
 class GlyphButton;
+class PasswordText;
 class SettingRow;
 class StrengthBar;
 
-// The password generator's content: the password, wrapped and selectable,
-// how strong it is, its length and character classes, and Copy and Use
-// Password. It makes no password itself: it tells what the user set and
-// the caller answers with setPassword(). The last character class that is
-// on stays on.
+// The password generator's content: the password, how strong it is, whether
+// it is made of words or of characters, the options of that kind, and Copy
+// and Use Password. It makes no password itself: it tells what the user set
+// and the caller answers with setPassword(). The last character class that
+// is on stays on.
 //
 // Names: "generator:password", "generator:regenerate", "generator:strength",
-// "generator:strengthLabel", "generator:entropy", "generator:length" (the
-// slider), "generator:lengthValue", "generator:upper", "generator:lower",
-// "generator:digits", "generator:symbols", "generator:lookAlike" (switches),
-// "generator:copy", "generator:use".
+// "generator:strengthLabel", "generator:entropy", "generator:kind" (Words
+// and Characters), "generator:copy", "generator:use". For words:
+// "generator:words" (the slider), "generator:wordsValue",
+// "generator:wordList", "generator:separator" (a field), "generator:casing",
+// "generator:add:<class>", "generator:hackerify", "generator:salt". For
+// characters: "generator:length" (the slider), "generator:lengthValue",
+// "generator:<class>", "generator:lookAlike", "generator:excluded" (a
+// field). The classes are ClassPicker's.
 class GeneratorView : public cutefish::ui::View
 {
 public:
-    static constexpr double width = 320;
+    static constexpr double width = 360;
 
     GeneratorView();
     ~GeneratorView() override;
@@ -68,38 +76,58 @@ public:
     cutefish::base::Signal<> regenerateRequested;
     cutefish::base::Signal<std::string> usePasswordRequested;
     cutefish::base::Signal<std::string> copyRequested;
+    // After heightForWidth() changed.
+    std::function<void()> onHeightChanged;
 
 protected:
     void layout() override;
     void paint(cutefish::ui::Painter& painter) override;
+    // Ctrl+C asks as Copy does.
+    bool keyPress(const cutefish::ui::KeyEvent& event) override;
 
 private:
-    class LengthRow;
+    class SliderRow;
 
     void change(const GeneratorViewOptions& options);
     void updateControls();
+    void showStrength();
+    void tellHeight();
     double passwordHeight(double width) const;
+    void requestCopy();
+    std::vector<cutefish::ui::View*> shownRows() const;
+    double rowHeight(const cutefish::ui::View* row) const;
 
     GeneratorViewOptions m_options;
     std::string m_password;
     int m_level = 0;
     double m_entropy = 0;
-    cutefish::ui::TextArea* m_text;
+    double m_height = 0;
+    PasswordText* m_text;
     GlyphButton* m_regenerate;
     StrengthBar* m_strength;
     cutefish::ui::Label* m_strengthLabel;
     cutefish::ui::Label* m_entropyLabel;
-    LengthRow* m_length;
-    SettingRow* m_upperRow;
-    SettingRow* m_lowerRow;
-    SettingRow* m_digitsRow;
-    SettingRow* m_symbolsRow;
+    cutefish::ui::SegmentedControl* m_kind;
+    SliderRow* m_words;
+    SettingRow* m_wordListRow;
+    SettingRow* m_separatorRow;
+    SettingRow* m_casingRow;
+    SettingRow* m_addedRow;
+    SettingRow* m_hackerifyRow;
+    SettingRow* m_saltRow;
+    cutefish::ui::RowComboBox* m_wordList;
+    cutefish::ui::TextField* m_separator;
+    cutefish::ui::RowComboBox* m_casing;
+    ClassPicker* m_added;
+    cutefish::ui::RowComboBox* m_hackerify;
+    cutefish::ui::RowComboBox* m_salt;
+    SliderRow* m_length;
+    SettingRow* m_classesRow;
     SettingRow* m_lookAlikeRow;
-    cutefish::ui::Switch* m_upper;
-    cutefish::ui::Switch* m_lower;
-    cutefish::ui::Switch* m_digits;
-    cutefish::ui::Switch* m_symbols;
+    SettingRow* m_excludedRow;
+    ClassPicker* m_classes;
     cutefish::ui::Switch* m_lookAlike;
+    cutefish::ui::TextField* m_excluded;
     cutefish::ui::DialogButton* m_copy;
     cutefish::ui::DialogButton* m_use;
 };

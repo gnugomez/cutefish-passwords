@@ -467,6 +467,9 @@ TEST(Layout, GeneratorPopup)
         fixture.browse();
         editEntry(fixture.window, fixture.database, fullEntryUuid());
         fixture.driver.layout();
+        GeneratorViewOptions options;
+        options.kind = GeneratorViewOptions::Kind::Characters;
+        fixture.window.generator().view().setOptions(options);
         fixture.window.openGenerator();
         Window* popup = fixture.window.generator().window();
         ASSERT_NE(popup, nullptr);
@@ -480,8 +483,7 @@ TEST(Layout, GeneratorPopup)
         EXPECT_LE(use.bottom(), popup->size().height);
         // Inside its box, which starts where the buttons do.
         EXPECT_GT(password.x, copy.x);
-        for (const char* name : {"generator:upper", "generator:lower", "generator:digits", "generator:symbols",
-                                 "generator:lookAlike"}) {
+        for (const char* name : {"generator:classes", "generator:lookAlike"}) {
             EXPECT_NEAR(other.frame(name).right(), use.right(), 1 / scale) << name;
             other.expectSnapped(name);
         }
@@ -489,6 +491,22 @@ TEST(Layout, GeneratorPopup)
         EXPECT_LE(password.right(), other.frame("generator:regenerate").x + 1e-6);
         other.expectSnapped("generator:use");
         other.expectSnapped("generator:password");
+        const RectF excluded = other.frame("generator:excluded");
+        EXPECT_NEAR(excluded.right(), use.right(), 1 / scale);
+        EXPECT_LE(excluded.bottom(), use.y);
+        // The open popup takes the size of the other options.
+        const double height = popup->size().height;
+        options.kind = GeneratorViewOptions::Kind::Words;
+        fixture.window.generator().view().setOptions(options);
+        other.driver.layout();
+        EXPECT_GT(popup->size().height, height);
+        for (const char* name : {"generator:separator", "generator:add"}) {
+            EXPECT_NEAR(other.frame(name).right(), other.frame("generator:use").right(), 1 / scale) << name;
+            other.expectSnapped(name);
+        }
+        for (const char* name : {"generator:wordList", "generator:casing", "generator:hackerify", "generator:salt"})
+            other.expectSnapped(name);
+        EXPECT_LE(other.frame("generator:use").bottom(), popup->size().height);
         TestInput::presentFrame(*popup);
         fixture.window.generator().close();
     }

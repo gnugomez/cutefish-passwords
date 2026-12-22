@@ -12,6 +12,7 @@ passwords_add_test(passwords-vault-tests logic
         merge_property_test.cpp
         merge_rewrite_test.cpp
         merge_safety_test.cpp
+        passphrase_test.cpp
         search_test.cpp
         security_test.cpp
         storage_test.cpp
