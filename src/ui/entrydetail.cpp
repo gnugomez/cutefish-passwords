@@ -295,7 +295,7 @@ EntryDetail::EntryDetail()
     m_empty = addChild<EmptyState>();
     m_empty->setName("detail:empty");
     m_empty->setTopInset(metrics::headerHeight);
-    m_empty->setGlyph("key", kEmptyGlyph);
+    m_empty->setGlyph("all-items", kEmptyGlyph);
     m_empty->setTextWidth(kEmptyTextWidth);
     m_empty->glyph()->setName("detail:emptyIcon");
     m_empty->title()->setName("detail:emptyTitle");
