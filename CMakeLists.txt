@@ -114,8 +114,8 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.cutefish.Passwords.service DESTINA
 
 cutefish_add_translations(${PROJECT_NAME} SOURCES src DESKTOP_FILES cutefish-passwords.desktop)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-passwords.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-# The application's icon is a picture: one file for each size the icon
-# theme has a directory for.
+# The application's icon, one picture for each size the icon theme has a
+# directory for, drawn from appicon/cutefish-passwords.svg.
 foreach(size 16 24 32 48 64 128 256 512)
     install(FILES appicon/${size}.png
             DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
