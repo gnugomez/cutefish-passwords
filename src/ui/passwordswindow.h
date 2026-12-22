@@ -30,13 +30,14 @@ class UnlockView;
 class WelcomeView;
 
 // The application's one window. Its header holds, over the entry list, the
-// list's heading (the sidebar selection's name and count), Sort By and New
-// Password; at its end Edit for the entry shown (Recover for one in Deleted,
-// Cancel and Save while editing), the search field and the main menu's
-// button. Under it the window shows one content at a time. Names:
-// "header:listTitle", "header:listCount", "header:sort", "header:add",
-// "header:edit", "header:recover", "header:cancel", "header:save",
-// "header:search", "header:menu".
+// list's heading (the sidebar selection's name and count), Password
+// Generator, Sort By and New Password; at its end Edit for the entry shown
+// (Recover for one in Deleted, Cancel and Save while editing), the search
+// field and Lock. The header is empty until the database is unlocked. Under
+// it the window shows one content at a time. Names:
+// "header:listTitle", "header:listCount", "header:generator", "header:sort",
+// "header:add", "header:edit", "header:recover", "header:cancel",
+// "header:save", "header:search", "header:lock".
 class PasswordsWindow
 {
 public:
@@ -71,11 +72,11 @@ public:
     EntryDetail& entryDetail() const;
     EntryEditor& entryEditor() const;
     // The password generator, which opens itself under the editor's
-    // generate button; the caller answers its signals. A password it is
-    // told to use goes into the editor.
+    // generate button or the header's; the caller answers its signals. A
+    // password it is told to use goes into the editor.
     GeneratorPopup& generator() const { return *m_generator; }
     // Under the editor's generate button while editing, else under the
-    // header's menu button without Use Password.
+    // header's without Use Password.
     void openGenerator();
     cutefish::ui::Toast& toast() const { return *m_toast; }
 
@@ -124,7 +125,8 @@ private:
 
     void bindShortcuts();
     void buildMainMenu();
-    void openHeaderMenu();
+    // Under the header's button, with Use Password while editing.
+    void openHeaderGenerator();
     void fillSortMenu(cutefish::ui::Menu& menu);
     void chooseSortOrder(SortOrder order);
     void openAbout();
@@ -144,7 +146,6 @@ private:
     cutefish::base::Subscription m_generateRequested;
     cutefish::base::Subscription m_sortRequested;
     std::unique_ptr<cutefish::ui::Menu> m_mainMenu;
-    std::unique_ptr<cutefish::ui::Menu> m_headerMenu;
     std::unique_ptr<cutefish::ui::Menu> m_sortMenu;
     SortOrder m_sortOrder;
     std::string m_searchPlaceholder;

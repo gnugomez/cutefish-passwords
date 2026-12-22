@@ -40,10 +40,10 @@ using cutefish::i18n::tr;
 namespace passwords::ui {
 
 // The header's tools over the window buttons' line: the list's heading,
-// Sort By and New Password over the entry list; over the entry, Edit (Recover
-// for an entry in Deleted, Cancel and Save while editing), the search field
-// and the main menu's button at the end. It lies in a WindowHeader, under its
-// buttons.
+// Password Generator, and Sort By and New Password over the entry list; over
+// the entry, Edit (Recover for an entry in Deleted, Cancel and Save while
+// editing), the search field and Lock at the end. It lies in a WindowHeader,
+// under its buttons.
 class PasswordsWindow::HeaderBar : public View
 {
 public:
@@ -59,6 +59,9 @@ public:
         listCount->setName("header:listCount");
         listCount->setFontSize(metrics::subtitleSize - 1);
         listCount->setElide(Label::Elide::Right);
+        generatorPlate = addChild<HeaderButtonGroup>();
+        generator = generatorPlate->addButton("generate");
+        generator->setName("header:generator");
         listPlate = addChild<HeaderButtonGroup>();
         sort = listPlate->addButton("sort");
         sort->setName("header:sort");
@@ -73,16 +76,18 @@ public:
         search->setName("header:search");
         // Settings' search field: its glyphs 8 from the ends and 4 from the text.
         search->setIconMetrics(8, 4, 4);
-        menuPlate = addChild<HeaderButtonGroup>();
-        menu = menuPlate->addButton("main-menu");
-        menu->setName("header:menu");
+        lockPlate = addChild<HeaderButtonGroup>();
+        lock = lockPlate->addButton("lock");
+        lock->setName("header:lock");
     }
 
     void setBrowsing(bool browsing)
     {
         m_browsing = browsing;
         search->setVisible(browsing);
+        generatorPlate->setVisible(browsing);
         listPlate->setVisible(browsing);
+        lockPlate->setVisible(browsing);
         listTitle->setVisible(browsing);
         listCount->setVisible(browsing);
         updateEditing();
@@ -105,6 +110,8 @@ public:
 
     Label* listTitle;
     Label* listCount;
+    HeaderButtonGroup* generatorPlate;
+    HeaderButton* generator;
     HeaderButtonGroup* listPlate;
     HeaderButton* sort;
     HeaderButton* add;
@@ -112,8 +119,8 @@ public:
     HeaderTextButton* cancel;
     HeaderTextButton* save;
     SearchField* search;
-    HeaderButtonGroup* menuPlate;
-    HeaderButton* menu;
+    HeaderButtonGroup* lockPlate;
+    HeaderButton* lock;
 
     // Up and Down in the search field, which move the list's selection.
     std::function<void(int rows)> onStep;
@@ -143,6 +150,9 @@ protected:
 
     void layout() override
     {
+        if (!m_browsing)
+            return;
+
         const auto* header = static_cast<const WindowHeader*>(parent());
         const double scale = scaleOf(this);
         const double width = geometry().width;
@@ -151,20 +161,22 @@ protected:
         const double plate = HeaderButtonGroup::kSegment;
         const double plateTop = snap(centre - plate / 2, scale);
         double right = width - plateTop;
-        const SizeF menuSize = menuPlate->sizeHint();
-        right -= menuSize.width;
-        menuPlate->setGeometry({snap(right, scale), plateTop, menuSize.width, plate});
-        if (!m_browsing)
-            return;
+        const SizeF lockSize = lockPlate->sizeHint();
+        right -= lockSize.width;
+        lockPlate->setGeometry({snap(right, scale), plateTop, lockSize.width, plate});
 
         const double listLeft = m_browser->sidebarEdge();
         const double listRight = m_browser->listEdge();
         const SizeF listSize = listPlate->sizeHint();
         const double plateX = snap(listRight - metrics::listMargin - listSize.width, scale);
         listPlate->setGeometry({plateX, plateTop, listSize.width, plate});
+        const SizeF generatorSize = generatorPlate->sizeHint();
+        // Rounded away from the neighbour, so the gap is never under plateGap.
+        const double generatorX = std::floor((plateX - metrics::plateGap - generatorSize.width) * scale) / scale;
+        generatorPlate->setGeometry({generatorX, plateTop, generatorSize.width, plate});
         // The heading lines up with the rows' text.
         const double textX = snap(listLeft + metrics::listMargin + metrics::listRowPadding, scale);
-        const double textWidth = std::max(0.0, plateX - metrics::plateGap - textX);
+        const double textWidth = std::max(0.0, generatorX - metrics::plateGap - textX);
         const double titleHeight = std::ceil(listTitle->sizeHint().height);
         const double countHeight = listCount->text().empty() ? 0 : std::ceil(listCount->sizeHint().height);
         const double top = snap((metrics::headerHeight - titleHeight - countHeight) / 2, scale);
@@ -265,6 +277,7 @@ PasswordsWindow::PasswordsWindow(Options options)
         if (browserView().isEditing())
             entryEditor().setPassword(password);
     });
+    m_generator->onClosed = [this] { m_root->bar->generator->setChecked(false); };
     m_generateRequested = entryEditor().generateRequested.connect([this] { openGenerator(); });
     m_sortRequested = entryList().sortRequested.connect([this](SortOrder order) { chooseSortOrder(order); });
 
@@ -290,7 +303,8 @@ PasswordsWindow::PasswordsWindow(Options options)
     bar->onLeaveSearch = [this] { entryList().setFocus(FocusReason::Keyboard); };
     bar->add->onClicked = [this] { newEntryRequested.emit(); };
     bar->sort->onClicked = [this] { openSortMenu(); };
-    bar->menu->onClicked = [this] { openHeaderMenu(); };
+    bar->generator->onClicked = [this] { openHeaderGenerator(); };
+    bar->lock->onClicked = [this] { lockRequested.emit(); };
     bar->edit->onClicked = [this] { entryDetail().requestEdit(); };
     bar->cancel->onClicked = [this] { entryEditor().requestCancel(); };
     bar->save->onClicked = [this] { entryEditor().save(); };
@@ -342,10 +356,19 @@ void PasswordsWindow::openGenerator()
 {
     if (m_content != Content::Browser)
         return;
-    const bool editing = browserView().isEditing();
-    m_generator->view().setUseVisible(editing);
-    View* anchor = editing ? static_cast<View*>(entryEditor().generateButton()) : m_root->bar->menuPlate;
-    m_generator->popupFor(anchor);
+    if (!browserView().isEditing()) {
+        openHeaderGenerator();
+        return;
+    }
+    m_generator->view().setUseVisible(true);
+    m_generator->popupFor(entryEditor().generateButton());
+}
+
+void PasswordsWindow::openHeaderGenerator()
+{
+    m_generator->view().setUseVisible(browserView().isEditing());
+    m_generator->popupFor(m_root->bar->generatorPlate);
+    m_root->bar->generator->setChecked(true);
 }
 
 void PasswordsWindow::showContent(Content content)
@@ -561,14 +584,16 @@ void PasswordsWindow::buildMainMenu()
     Menu* file = m_mainMenu->addSubmenu(tr("File"));
     const size_t newEntry = file->addItem(tr("New Password"), [this] { newEntryRequested.emit(); });
     file->setItemKeyEquivalent(newEntry, "n", ctrl);
+    const size_t generator = file->addItem(tr("Password Generator"), [this] { openGenerator(); });
     file->addSeparator();
     const size_t importItem = file->addItem(tr("Import Passwords…"), [this] { importRequested.emit(); });
     const size_t saveCopy = file->addItem(tr("Save a Copy…"), [this] { saveCopyRequested.emit(); });
     file->addSeparator();
     const size_t lock = file->addItem(tr("Lock"), [this] { lockRequested.emit(); });
     file->setItemKeyEquivalent(lock, "l", ctrl);
-    file->onAboutToShow = [file, newEntry, importItem, saveCopy, lock, browsing] {
+    file->onAboutToShow = [file, newEntry, generator, importItem, saveCopy, lock, browsing] {
         file->setItemEnabled(newEntry, browsing());
+        file->setItemEnabled(generator, browsing());
         file->setItemEnabled(importItem, browsing());
         file->setItemEnabled(saveCopy, browsing());
         file->setItemEnabled(lock, browsing());
@@ -617,32 +642,6 @@ void PasswordsWindow::buildMainMenu()
     m_window.setMainMenu(m_mainMenu.get());
 }
 
-void PasswordsWindow::openHeaderMenu()
-{
-    m_headerMenu = std::make_unique<Menu>();
-    const bool browsing = m_content == Content::Browser;
-    const size_t newEntry = m_headerMenu->addItem(tr("New Password"), [this] { newEntryRequested.emit(); });
-    m_headerMenu->setItemKeyEquivalent(newEntry, "n", ControlModifier);
-    m_headerMenu->setItemEnabled(newEntry, browsing);
-    const size_t lock = m_headerMenu->addItem(tr("Lock"), [this] { lockRequested.emit(); });
-    m_headerMenu->setItemKeyEquivalent(lock, "l", ControlModifier);
-    m_headerMenu->setItemEnabled(lock, browsing);
-    const size_t generator = m_headerMenu->addItem(tr("Password Generator"), [this] { openGenerator(); });
-    m_headerMenu->setItemEnabled(generator, browsing);
-    m_headerMenu->addSeparator();
-    const size_t preferences = m_headerMenu->addItem(tr("Settings…"), [this] { preferencesRequested.emit(); });
-    m_headerMenu->setItemKeyEquivalent(preferences, ",", ControlModifier);
-    const size_t databaseSettings =
-        m_headerMenu->addItem(tr("Database Settings…"), [this] { databaseSettingsRequested.emit(); });
-    m_headerMenu->setItemKeyEquivalent(databaseSettings, ",", ControlModifier | ShiftModifier);
-    m_headerMenu->setItemEnabled(databaseSettings, browsing);
-    m_headerMenu->addItem(tr("About Passwords"), [this] { openAbout(); });
-    HeaderButton* button = m_root->bar->menu;
-    button->setChecked(true);
-    m_headerMenu->onClosed = [button] { button->setChecked(false); };
-    m_headerMenu->popupFor(m_root->bar->menuPlate);
-}
-
 void PasswordsWindow::openAbout()
 {
     if (!m_about) {
@@ -661,7 +660,8 @@ void PasswordsWindow::retranslate()
     m_root->bar->search->setPlaceholder(m_searchPlaceholder.empty() ? std::string(tr("Search")) : m_searchPlaceholder);
     m_root->bar->add->setToolTip(tr("New Password"));
     m_root->bar->sort->setToolTip(tr("Sort By"));
-    m_root->bar->menu->setToolTip(tr("Menu"));
+    m_root->bar->generator->setToolTip(tr("Password Generator"));
+    m_root->bar->lock->setToolTip(tr("Lock"));
     m_root->bar->cancel->setText(tr("Cancel"));
     m_root->bar->save->setText(tr("Save"));
     m_root->bar->updateEditing();
