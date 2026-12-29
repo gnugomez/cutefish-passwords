@@ -25,6 +25,13 @@ using namespace std::chrono_literals;
 
 namespace {
 
+#ifdef PASSWORDS_TEST_SECRET_CLIENT
+constexpr const char* kClient = PASSWORDS_TEST_SECRET_CLIENT;
+#else
+// Every test here is skipped without the client.
+constexpr const char* kClient = "";
+#endif
+
 struct ClientRun
 {
     bool finished = false;
@@ -201,7 +208,7 @@ TEST_F(ClientTest, LookupWhileLockedAsksOnceAndAnswersAfterTheUnlock)
     runFor(loop, 100ms);
     EXPECT_EQ(prompter.asked, 1);
     EXPECT_FALSE(first.finished || second.finished);
-    char* resolved = ::realpath(PASSWORDS_TEST_SECRET_CLIENT, nullptr);
+    char* resolved = ::realpath(kClient, nullptr);
     ASSERT_TRUE(resolved);
     EXPECT_EQ(prompter.callers.front().executable, resolved);
     std::free(resolved);
@@ -265,7 +272,7 @@ TEST_F(ClientTest, EachProgramThroughTheClientHasItsOwnAccess)
     askBeforeAccess();
     const std::string mail = program("mail-reader");
     const std::string chat = program("chat-client");
-    char* resolved = ::realpath(PASSWORDS_TEST_SECRET_CLIENT, nullptr);
+    char* resolved = ::realpath(kClient, nullptr);
     ASSERT_TRUE(resolved);
     const std::string helper = resolved;
     std::free(resolved);
