@@ -1,3 +1,5 @@
+<img src="appicon/256.png" alt="Passwords icon" width="128">
+
 # Passwords
 
 A simple password manager for Cutefish Desktop, that keeps your passwords in an
