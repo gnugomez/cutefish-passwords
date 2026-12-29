@@ -1,0 +1,30 @@
+# Advisories of the libraries in Debian 13 that don't affect Passwords, each
+# with the reason. The Advisories workflow fails for any other.
+
+# botan3
+CVE-2026-48057   X.509 certificates are not used
+CVE-2026-104267  scrypt is not used
+CVE-2026-118765  AutoSeeded_RNG is not used, random numbers come from the system's generator
+CVE-2026-118766  OCSP is not used
+CVE-2026-118767  the Python binding is not used
+CVE-2026-118768  the command line tool is not used
+CVE-2026-118769  the C API is not used
+
+# expat
+CVE-2025-66382   only makes a crafted file slow to open
+CVE-2026-113351  XML_ParserReset is not used
+CVE-2026-115506  needs a document type, which is refused
+CVE-2026-117610  external entities are not parsed
+CVE-2026-118370  needs a tag of several gigabytes
+CVE-2026-124317  no handler for unknown encodings is registered
+CVE-2026-128241  the xmlwf tool is not used
+CVE-2026-134703  only in XML_UNICODE builds, which Debian's is not
+CVE-2026-137951  only in XML_UNICODE builds, which Debian's is not
+CVE-2026-137992  needs a document type, which is refused
+CVE-2026-139881  only makes a crafted file slow to open
+CVE-2026-141595  needs a document type, which is refused
+CVE-2026-141596  the parser is stopped for good, never suspended
+
+# libusb-1.0
+CVE-2026-23679   configuration descriptors are not read
+CVE-2026-47104   interface association descriptors are not read
