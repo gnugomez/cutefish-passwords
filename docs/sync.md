@@ -27,6 +27,48 @@ The first time, when there's no other copy yet, use "Upload This Database".
 After that click Sync, or turn on "Sync Automatically" to do it after unlocking
 and a few seconds after each change.
 
-The commands run without a shell, so use quotes for words with spaces. They
-only see the encrypted file, and they're stored on this computer, not in the
-database.
+The commands run without a shell, so use quotes for words with spaces, and full
+paths instead of `~`. They can't ask you anything either, so make sure they
+work without a password first. They only see the encrypted file, and they're
+stored on this computer, not in the database.
+
+## Some ways to set it up
+
+### A folder that's already synced
+
+If you use Syncthing, Nextcloud or something similar, keep the database in one
+of its folders. You don't need any command.
+
+> [!NOTE]
+> Make sure that the folder keeps the files on your computer. If it's a remote
+> drive that's only mounted, like with `rclone mount`, you can only open your
+> passwords when you have internet. In that case it's better to keep the
+> database in a normal folder and use the commands below.
+
+### A cloud drive, with rclone
+
+[rclone](https://rclone.org) works with most of them, like Google Drive,
+Dropbox, OneDrive or anything with WebDAV. Run `rclone config` once to add
+yours, here it's called `drive`, and then use:
+
+- **Download**: `rclone copyto drive:Passwords.kdbx {file}`
+- **Upload**: `rclone copyto {file} drive:Passwords.kdbx`
+
+It has to be `copyto` and not `copy`, since `copy` takes the destination as a
+folder.
+
+### Your own server, with SSH
+
+You need a key that works without typing its passphrase each time, for example
+one that's in your SSH agent:
+
+- **Download**: `scp -B user@server:Passwords.kdbx {file}`
+- **Upload**: `scp -B {file} user@server:Passwords.kdbx`
+
+### A network folder or a USB drive
+
+The database stays on your computer, so you can still open it when the other
+place isn't connected:
+
+- **Download**: `cp /mnt/nas/Passwords.kdbx {file}`
+- **Upload**: `cp {file} /mnt/nas/Passwords.kdbx`
