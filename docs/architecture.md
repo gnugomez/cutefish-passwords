@@ -1,7 +1,7 @@
 # Architecture
 
-How Passwords is built, and why. To learn how to use it see
-[Using Passwords](usage.md), and for what it protects you from see
+How Passwords is built, and why. To learn how to use it see [Using
+Passwords](usage.md), and for what it protects you from see
 [Security](../SECURITY.md).
 
 There's a single KDBX 4 file, and three ways to get to it that share one
@@ -307,7 +307,11 @@ user. The question can be turned off in Settings.
 
 ## Not built yet
 
-- An SSH agent that serves the keys stored in the database, and maybe a GPG agent.
+- An SSH agent that serves the keys stored in the database, and maybe a GPG
+  agent.
+- One place to see and revoke what was always allowed, for sites and for apps,
+  with a record of when. The window only lists the apps of each item, and the
+  sites remembered in an entry can't be seen or removed yet.
 - Having more than one database open.
 - Adding attachments and looking at the history of an entry. Both are kept in
   the file, but the window can only save the attachments.

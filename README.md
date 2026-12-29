@@ -81,6 +81,9 @@ These things aren't supported yet, and contributions are welcome:
 
 - [ ] An SSH agent, so `ssh` and `git` can use the keys you keep in the
       database while it's unlocked
+- [ ] A better way to manage permissions: see in one place every site and app
+      that you always allow, when you allowed it, and revoke it. For now you can
+      only remove apps, item by item
 - [ ] Add attachments to an item, for now you can only save the ones it has
 - [ ] See the previous versions of an item and go back to one of them, they're
       already kept in the file
