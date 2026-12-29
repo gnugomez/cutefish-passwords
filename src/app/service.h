@@ -18,9 +18,9 @@ namespace passwords::app {
 class Service
 {
 public:
-    static constexpr const char* kName = "org.cutefish.Passwords";
-    static constexpr const char* kPath = "/org/cutefish/Passwords";
-    static constexpr const char* kInterface = "org.cutefish.Passwords";
+    static constexpr const char* kName = "codes.jordi.Passwords";
+    static constexpr const char* kPath = "/codes/jordi/Passwords";
+    static constexpr const char* kInterface = "codes.jordi.Passwords";
 
     // Under another bus name than kName, for a second, separate instance
     // such as a test run's; the path and interface stay.

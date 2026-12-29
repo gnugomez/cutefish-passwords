@@ -39,6 +39,7 @@
 // check.
 namespace passwords::secrets {
 
+// Databases hold this name, so it stays when the application's changes.
 inline constexpr const char* AccessKey = "org.cutefish.Passwords.KeyringAccess";
 
 // What a program may do with an item without asking.

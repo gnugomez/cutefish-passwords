@@ -146,7 +146,7 @@ TEST_F(BusAuthorizerTest, ItAsksForThisProcessAndLetsTheAgentAsk)
 
     EXPECT_EQ(ask(*authorizer), Authorization::Authorized);
     EXPECT_EQ(checks, 1);
-    EXPECT_EQ(action, "org.cutefish.passwords.unlock");
+    EXPECT_EQ(action, "codes.jordi.passwords.unlock");
     EXPECT_EQ(flags, 1u);
     EXPECT_FALSE(cancellation.empty());
     const auto& [kind, details] = subject;
@@ -240,7 +240,7 @@ TEST_F(BusAuthorizerTest, ThePolicyCheckLetsNobodyBeAsked)
     EXPECT_EQ(check(), AuthorizationPolicy::AsksNobody);
     // No interaction allowed, so no dialog, and the same subject.
     EXPECT_EQ(flags, 0u);
-    EXPECT_EQ(action, "org.cutefish.passwords.unlock");
+    EXPECT_EQ(action, "codes.jordi.passwords.unlock");
     EXPECT_EQ(std::get<0>(subject), "unix-process");
     EXPECT_EQ(subjectPid, ::getpid());
     EXPECT_TRUE(cancellation.empty());

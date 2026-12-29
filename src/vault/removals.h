@@ -20,6 +20,7 @@
 // newer, and a value set after it beats the removal.
 namespace passwords::vault {
 
+// Databases hold this name, so it stays when the application's changes.
 inline constexpr std::string_view kRemovedCustomDataKey = "org.cutefish.Passwords.RemovedCustomData";
 
 // How long a removal is remembered: a copy that has not been merged for

@@ -13,7 +13,7 @@
 namespace passwords::browser {
 
 // The application's name on the session bus, which activates it.
-inline constexpr const char* kApplicationService = "org.cutefish.Passwords";
+inline constexpr const char* kApplicationService = "codes.jordi.Passwords";
 
 struct HostOptions
 {

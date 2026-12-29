@@ -66,7 +66,7 @@ public:
 };
 
 // The action the application asks for, as its policy file defines it.
-inline constexpr const char* kUnlockAction = "org.cutefish.passwords.unlock";
+inline constexpr const char* kUnlockAction = "codes.jordi.passwords.unlock";
 
 // Over the system bus's authorization service (org.freedesktop.PolicyKit1),
 // for this process, identified by a process descriptor and its start time.

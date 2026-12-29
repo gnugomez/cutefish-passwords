@@ -109,8 +109,8 @@ install(TARGETS cutefish-passwords-browser-host cutefish-passwords-file-dialog
 
 # A second launch, the browser host and the keyring's activation start the
 # application through the bus by this name.
-configure_file(org.cutefish.Passwords.service.in ${CMAKE_CURRENT_BINARY_DIR}/org.cutefish.Passwords.service @ONLY)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.cutefish.Passwords.service DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
+configure_file(codes.jordi.Passwords.service.in ${CMAKE_CURRENT_BINARY_DIR}/codes.jordi.Passwords.service @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/codes.jordi.Passwords.service DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
 
 cutefish_add_translations(${PROJECT_NAME} SOURCES src DESKTOP_FILES cutefish-passwords.desktop)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-passwords.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
@@ -124,7 +124,7 @@ endforeach()
 
 # Unlocking with the login password asks the system's authorization
 # service for this action, which the user's own password satisfies.
-install(FILES org.cutefish.passwords.unlock.policy DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
+install(FILES codes.jordi.passwords.unlock.policy DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/actions)
 
 # Whose words the passphrases are made of.
 install(FILES src/vault/words/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/${PROJECT_NAME} RENAME words)

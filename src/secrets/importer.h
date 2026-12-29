@@ -38,6 +38,7 @@ class Store;
 
 // Entry custom data naming the source collection an imported entry came
 // from (its object path), no history item made.
+// Databases hold this name, so it stays when the application's changes.
 inline constexpr const char* ImportSourceKey = "org.cutefish.Passwords.SecretServiceSource";
 
 struct ImportOptions
