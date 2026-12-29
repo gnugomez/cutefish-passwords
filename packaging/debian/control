@@ -1,0 +1,42 @@
+Source: cutefish-passwords
+Section: utils
+Priority: optional
+Maintainer: Jordi Gomez <gnugomez@gmail.com>
+Build-Depends: cmake,
+               debhelper-compat (= 13),
+               ninja-build,
+               pkgconf,
+               cutefish-toolkit,
+               libbotan-3-dev,
+               libexpat1-dev,
+               libsystemd-dev,
+               libusb-1.0-0-dev,
+               zlib1g-dev,
+               dbus <!nocheck>,
+               fonts-dejavu-core <!nocheck>,
+               fonts-dejavu-mono <!nocheck>,
+               fonts-inter <!nocheck>,
+               fonts-noto-cjk <!nocheck>,
+               fonts-noto-color-emoji <!nocheck>,
+               fonts-noto-core <!nocheck>,
+               fonts-noto-mono <!nocheck>,
+               libegl-mesa0 <!nocheck>,
+               libgl1-mesa-dri <!nocheck>,
+               libgtest-dev <!nocheck>,
+               libsecret-tools <!nocheck>,
+               publicsuffix <!nocheck>,
+               python3 <!nocheck>
+Standards-Version: 4.7.2
+Homepage: https://github.com/gnugomez/cutefish-passwords
+Rules-Requires-Root: no
+
+Package: cutefish-passwords
+Architecture: amd64 arm64
+Depends: publicsuffix,
+         ${misc:Depends},
+         ${shlibs:Depends}
+Recommends: polkitd
+Description: password manager for the Cutefish desktop
+ Keeps passwords, one-time codes and passkeys in a KDBX 4 file. Fills in
+ logins in the browser, and can be the keyring that other applications keep
+ their secrets in.
