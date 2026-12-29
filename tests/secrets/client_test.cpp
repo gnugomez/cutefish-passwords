@@ -260,7 +260,8 @@ TEST_F(ClientTest, SearchWithUnlockWhileLocked)
 TEST_F(ClientTest, LockFromTheClient)
 {
     ASSERT_EQ(run({"store", "--label=One", "group", "g"}, "1").exitCode, 0);
-    ClientRun locked = run({"lock", "--collection=/org/freedesktop/secrets/collection/login"});
+    // Versions of the client disagree on how to name a collection.
+    ClientRun locked = run({"lock"});
     EXPECT_EQ(locked.exitCode, 0) << locked.error;
     EXPECT_FALSE(store.isUnlocked());
 }
