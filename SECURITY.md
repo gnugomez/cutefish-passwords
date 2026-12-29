@@ -7,7 +7,7 @@ If you find a vulnerability please don't open a public issue. Use
 fixed before everyone knows about it. Never attach a real database or a real
 password, a new database that shows the problem is enough.
 
-There are no releases yet, so fixes go to `main`.
+Fixes go into a new release, older ones don't get them.
 
 ## What it protects
 

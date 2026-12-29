@@ -1,0 +1,73 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: nightly
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      found: ${{ steps.compare.outputs.found }}
+    steps:
+      - name: Look for commits since the last nightly
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/nightly" \
+            --jq '.[] | select(.ref == "refs/tags/nightly") | .object.sha')"
+          echo "Last nightly: ${last:-none}, now: $GITHUB_SHA"
+          if [ "$last" = "$GITHUB_SHA" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.found == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: ${{ github.sha }}
+      nightly: true
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+
+      # The tag moves last, so that a nightly that fails halfway is tried again.
+      - name: Replace the nightly release
+        run: |
+          for architecture in amd64 arm64; do
+            mv ./*_"$architecture".deb "cutefish-passwords_nightly_$architecture.deb"
+          done
+          sha256sum *.deb > SHA256SUMS
+          notes="Built from $GITHUB_SHA. It has the latest changes, and may have the latest bugs too."
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release upload nightly *.deb SHA256SUMS --clobber
+            gh release edit nightly --notes "$notes"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          else
+            gh release create nightly *.deb SHA256SUMS --title Nightly --notes "$notes" \
+              --prerelease --target "$GITHUB_SHA"
+          fi

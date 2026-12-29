@@ -48,7 +48,24 @@ app you prefer.
 
 ## Installation
 
-### Requirements
+### Debian 13
+
+Passwords needs the
+[Cutefish APT repository](https://github.com/cutefishos/packaging#apt-repository),
+which you already have if you installed Cutefish from it. Download the package
+for your computer from the
+[latest release](https://github.com/gnugomez/cutefish-passwords/releases/latest)
+and install it:
+
+```sh
+sudo apt install ./cutefish-passwords_*.deb
+```
+
+There's also a [nightly](https://github.com/gnugomez/cutefish-passwords/releases/tag/nightly)
+with the latest changes. In both cases you need to download new versions
+yourself, `apt` won't find them.
+
+### From source
 
 Since Passwords is built with
 [cutefish-toolkit](https://github.com/cutefishos/cutefish-toolkit), you need to
@@ -69,9 +86,7 @@ On Arch Linux:
 sudo pacman -S --needed cmake ninja pkgconf botan expat zlib libusb publicsuffix-list gtest
 ```
 
-### Build it
-
-There's no package yet, so you need to build it yourself:
+Then build it:
 
 ```sh
 cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
@@ -108,6 +123,10 @@ ctest --test-dir build-tests --output-on-failure
 
 Always run them through `ctest`, so that they never touch your home directory
 or your session. It needs unprivileged user namespaces.
+
+## Releases
+
+Releases are made from the commits, see [how](docs/releases.md).
 
 ## License
 
