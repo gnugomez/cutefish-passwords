@@ -686,7 +686,8 @@ TEST(Layout, DatabaseSettingsWindow)
             data.sync.lastSynced = 1'700'000'000;
             data.sync.error = "The download command failed with exit status 3. Nothing was uploaded.";
             data.sync.output = "transfer-tool: a line long enough to wrap at least once across the card, as a "
-                               "tool's error might be: remote:Passwords.kdbx not found\nsecond line";
+                               "tool's error might be, whichever font it is drawn with: remote:A Folder With a "
+                               "Long Name/Another One/Passwords.kdbx not found\nsecond line";
             data.sync.canSync = true;
             data.sync.canUpload = true;
             settings.setData(data);
