@@ -1,0 +1,35 @@
+name: Advisories
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/advisories*', '.github/workflows/advisories.yml']
+  pull_request:
+    paths: ['.github/advisories*', '.github/workflows/advisories.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the libraries
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends ca-certificates python3 \
+            libbotan-3-dev libexpat1-dev zlib1g-dev libusb-1.0-0-dev
+
+      - name: Look for advisories nobody has reviewed
+        run: |
+          dpkg-query -W -f '${source:Package} ${source:Version}\n' \
+            libbotan-3-dev libexpat1-dev zlib1g-dev libusb-1.0-0-dev > versions.txt
+          cat versions.txt
+          python3 .github/advisories.py Debian:13 .github/advisories-reviewed.txt < versions.txt
