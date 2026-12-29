@@ -2,56 +2,11 @@
 
 ## 0.1.0 (2026-12-29)
 
+First release of Passwords, a password manager for the Cutefish desktop.
 
-### Features
-
-* add the project skeleton, the database model and the kdbx interface ([b84b0f9](https://github.com/gnugomez/cutefish-passwords/commit/b84b0f959ab5d7d6453d9dc543be3aea747732a7))
-* answer browsers on demand, locked, in system-style prompts ([7600bdc](https://github.com/gnugomez/cutefish-passwords/commit/7600bdcdd1e823c1ec0f4caa19c190b9761f8c67))
-* **app:** add the session, storage, clipboard guard and service ([46dc9bc](https://github.com/gnugomez/cutefish-passwords/commit/46dc9bc35381d3015f2fc6d11cf14ec7660c764e))
-* **browser:** keep a locked database open to the extension ([abff286](https://github.com/gnugomez/cutefish-passwords/commit/abff2860aacb9ddca0d61103ed79965bdb7f54e6))
-* **browser:** serve logins and passkeys to the browser extension ([a64f215](https://github.com/gnugomez/cutefish-passwords/commit/a64f2158153113674fc322b1e8020c367f8e0343))
-* connect the browser bridge and show passkeys ([b456046](https://github.com/gnugomez/cutefish-passwords/commit/b45604664a31eacda87150127a0b7929ef1d4364))
-* connect the views to the session and add the application ([2dd2e25](https://github.com/gnugomez/cutefish-passwords/commit/2dd2e255878f7571f34aadc268b9c2f1094a58f5))
-* generate passphrases, with options that are remembered ([643cb65](https://github.com/gnugomez/cutefish-passwords/commit/643cb65c7bb8b1b7daa1c47f3fc8bee98cde98c0))
-* give the application icon a smaller key on a plate of its own ([0f9f99b](https://github.com/gnugomez/cutefish-passwords/commit/0f9f99b52a97af05102c7dc24f10c1c71bdc857f))
-* give the application its own icon ([413be1a](https://github.com/gnugomez/cutefish-passwords/commit/413be1a69608c813584c76631a5e4684eacb7e02))
-* **kdbx:** read and write KDBX 4 files ([36f4f1e](https://github.com/gnugomez/cutefish-passwords/commit/36f4f1ef941329630bb85d611b64e2bbe1d0ad52))
-* **model:** compare databases by value ([94a56d6](https://github.com/gnugomez/cutefish-passwords/commit/94a56d6e75e1c4c06b418c1688addc8a530e1ec8))
-* protect databases with a hardware key, handle synced folders ([482a6a2](https://github.com/gnugomez/cutefish-passwords/commit/482a6a2171e6bfdbdaf118140bf480eeda526564))
-* rebuild Settings as a window with pages, add importing ([19bf726](https://github.com/gnugomez/cutefish-passwords/commit/19bf72622e71b3f4a7346a1a2269bab3732bc9d3))
-* **secrets:** add a Secret Service provider and an importer ([7497f16](https://github.com/gnugomez/cutefish-passwords/commit/7497f16930b0397c995b6b88a0d6dd07ab72bdbf))
-* **secrets:** ask before an app uses a secret it did not store ([f7c379f](https://github.com/gnugomez/cutefish-passwords/commit/f7c379f0a6d9bc9ab1dd5a316a369de230cc8f24))
-* serve the desktop's keyring from the database ([d6559e2](https://github.com/gnugomez/cutefish-passwords/commit/d6559e2018d29454c00611b2a40845fcda94d24f))
-* split Settings from Database Settings, add password change ([281c6f4](https://github.com/gnugomez/cutefish-passwords/commit/281c6f4d4fa076c688ac10da9693917ec800923d))
-* sync the database with a remote copy by commands ([6d9fe4c](https://github.com/gnugomez/cutefish-passwords/commit/6d9fe4c54516b393e339a502e5d6158fa8ba395c))
-* **ui:** add category tiles, security recommendations and sorting ([a5acbe9](https://github.com/gnugomez/cutefish-passwords/commit/a5acbe9542fb267a87bea62e784627355ed93c41))
-* **ui:** add the editor, the generator, settings and quick access ([d3f9d13](https://github.com/gnugomez/cutefish-passwords/commit/d3f9d1374229333c3c37656418e6f71263feef01))
-* **ui:** add the window, the browser columns and the unlock view ([464aa29](https://github.com/gnugomez/cutefish-passwords/commit/464aa291bf00c3120626d1db5e153621313e3e9a))
-* **ui:** compact list as a table, resizable list, top-level groups ([c1c79b5](https://github.com/gnugomez/cutefish-passwords/commit/c1c79b584cc32e3ef78a72ab5d16889cd82a01bd))
-* **ui:** draw the category badges solid and retune their colours ([8fd6407](https://github.com/gnugomez/cutefish-passwords/commit/8fd64078c0846097840986e1d4f21cae3ec606f0))
-* **ui:** move Edit into the window's top bar ([5c03c98](https://github.com/gnugomez/cutefish-passwords/commit/5c03c98475bcf8b20bf1fc9318f1f13e28850b66))
-* **ui:** replace the header's menu with Password Generator and Lock ([5d98a94](https://github.com/gnugomez/cutefish-passwords/commit/5d98a940a2f29194bdb54ffaa906f19124bd16a7))
-* **ui:** show the sidebar's All key while no entry is selected ([43f112e](https://github.com/gnugomez/cutefish-passwords/commit/43f112e0ec4f73fa7ac6f1ac6ce07187deac5659))
-* **ui:** simpler locked window, compact list, empty detail pane ([a3184fe](https://github.com/gnugomez/cutefish-passwords/commit/a3184fe5509a59c318d0568cfe66e851e373cb02))
-* unlock again with the system's authentication ([04f5a43](https://github.com/gnugomez/cutefish-passwords/commit/04f5a432a41a36873a76d149245e96c9dd75ba4f))
-* **vault:** add one-time codes, generator, search, editing and merge ([46bba0f](https://github.com/gnugomez/cutefish-passwords/commit/46bba0fd89d620645abf9580d594a2270e2920e9))
-
-
-### Bug Fixes
-
-* **browser:** always offer the directory one browser family shares ([d37bc3d](https://github.com/gnugomez/cutefish-passwords/commit/d37bc3de7ec9d3cab3e372c1ec56a69c00bb7b66))
-* **browser:** close the browser bridge findings of a security review ([3d591a1](https://github.com/gnugomez/cutefish-passwords/commit/3d591a1a1a16da88eda3ed9d0c91856c2b95d1e6))
-* close the database and storage findings of a security review ([33c3791](https://github.com/gnugomez/cutefish-passwords/commit/33c37913677e0c98f2a44e2c84c624c7e549e26b))
-* close the gaps an independent review found ([39bb18b](https://github.com/gnugomez/cutefish-passwords/commit/39bb18bf4fa4d9816764bafd55122de4a29a640a))
-* drop the soft shadow from the application icon ([7978b74](https://github.com/gnugomez/cutefish-passwords/commit/7978b740aabc24ed16473601144a56b9ed3ddf27))
-* follow-ups to the security review's fixes ([29aa747](https://github.com/gnugomez/cutefish-passwords/commit/29aa747008530fcc11968ea2bc7c3711880181af))
-* harden quick unlock, sleep, secret fields and the build ([2661265](https://github.com/gnugomez/cutefish-passwords/commit/2661265b93e0f5d65b4f24340b0d2795effcd650))
-* name the user to the authorization service ([2993371](https://github.com/gnugomez/cutefish-passwords/commit/299337199b2ad984fe01b84d30e24cb78df0c58b))
-* refuse tracing of the application; file dialogs in a helper ([471cb0f](https://github.com/gnugomez/cutefish-passwords/commit/471cb0f25a13cff36a693e0c944b23b96271e8f1))
-* **secrets:** close the keyring findings of a security review ([e8b84d2](https://github.com/gnugomez/cutefish-passwords/commit/e8b84d23e802d45489f53ca339f0922bd3ddae00))
-* **shell:** let Sync follow a command while it is typed ([c7eba0d](https://github.com/gnugomez/cutefish-passwords/commit/c7eba0d1453f670091414740cae312a50904544d))
-* tolerate another program rewriting the file without editing it ([f7c3e68](https://github.com/gnugomez/cutefish-passwords/commit/f7c3e685c2affa54948f676e5d396e7d62e92ba5))
-* **ui:** give the category badges their colours back ([f2a2c23](https://github.com/gnugomez/cutefish-passwords/commit/f2a2c232c2712b3df14e15bc41532a6c88877a94))
-* **ui:** label the system-password unlock button plain Unlock ([08aa0c4](https://github.com/gnugomez/cutefish-passwords/commit/08aa0c47bf4008983a2c1ffa00e8edbf2d1ff36c))
-* **ui:** start the header's entry buttons at the entry pane's edge ([e6adf6d](https://github.com/gnugomez/cutefish-passwords/commit/e6adf6dc9555316d6ceacbc602b38e51ac387644))
-* **vault:** keep a broken group cycle broken on the next merge ([1427098](https://github.com/gnugomez/cutefish-passwords/commit/142709859c550d84af266972c32f11ef789e2e6e))
+* Keeps your passwords, one-time codes and passkeys in a KDBX 4 file
+* Fills in your logins and passkeys in the browser
+* Can be the keyring where other apps keep their secrets, and asks before giving them away
+* Unlocks with a password, a key file or a hardware key, and with your login password after that
+* Syncs the file with a remote copy, using your own commands
+* Imports what you already have in another keyring
