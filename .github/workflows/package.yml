@@ -51,8 +51,13 @@ jobs:
       - name: Build and test the package
         env:
           NIGHTLY: ${{ inputs.nightly && '--nightly' || '' }}
-        # As in a session: an ordinary user, with a runtime directory.
+        # As in a session: an ordinary user, with a runtime directory. The runner's
+        # AppArmor would keep that user from the namespaces the tests run in.
         run: |
+          restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$restrict" ]; then
+            echo 0 > "$restrict"
+          fi
           useradd --create-home builder
           install -d -m 755 /run/user
           chown -R builder: .
