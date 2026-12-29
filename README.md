@@ -11,7 +11,6 @@ encrypted file you own.
 
 - [📖 &nbsp;Using Passwords](docs/usage.md)
 - [🏗️ &nbsp;Architecture](docs/architecture.md)
-- [🛟 &nbsp;Security](SECURITY.md)
 
 <img src="screenshots/passwords.png" alt="Passwords" width="920">
 
