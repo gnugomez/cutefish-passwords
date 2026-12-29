@@ -52,6 +52,24 @@ apply here. This file adds what is particular to Passwords.
   goes to the guard (or nowhere) and it never feeds the primary
   selection.
 
+## Documentation
+
+- Keep the documentation up to date in the same commit as the change that
+  makes it wrong or incomplete:
+  - what a user sees or sets: [README.md](README.md) and
+    [docs/usage.md](docs/usage.md), with the pages it links to
+  - layers, the session, saving, the browser protocol or the keyring:
+    [docs/architecture.md](docs/architecture.md), its charts included
+  - what is protected, or from whom: [SECURITY.md](SECURITY.md)
+- When something from the roadmap is done, take it out of the README's
+  Roadmap and of "Not built yet" in the architecture document.
+- Screenshots come from the capture tests, with made-up entries, never from a
+  real database. Take them again when the view they show changes:
+  `cmake -B <build> -DBUILD_TESTING=ON -DPASSWORDS_CAPTURE_DIRECTORY=<dir>`,
+  build it, then `ctest --test-dir <build> -L capture`.
+- Write plainly and without fillers. Charts are small Mermaid ones, and the
+  architecture document has no emojis.
+
 ## Names
 
 Never name a third-party application, product or vendor in code,
