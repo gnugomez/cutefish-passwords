@@ -14,4 +14,4 @@ echo "70f0426c43a1dc2333ee7795869c1b5b4e9a9a26f4bc2bc8772286af982aa02a  $key" | 
 echo "deb [signed-by=$key] https://download.cutefish.org/debian trixie-nightly main" \
     > /etc/apt/sources.list.d/cutefish.list
 apt-get update -q
-apt-get build-dep -y -q --no-install-recommends "$(dirname "${BASH_SOURCE[0]}")"
+apt-get build-dep -y -q --no-install-recommends "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

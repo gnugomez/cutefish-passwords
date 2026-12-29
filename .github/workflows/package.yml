@@ -19,6 +19,7 @@ jobs:
   package:
     name: ${{ matrix.architecture }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - architecture: amd64
