@@ -7,10 +7,12 @@
 A simple password manager for Cutefish Desktop, that keeps your passwords in an
 encrypted file you own.
 
-</div>
+**[Download](#installation)** ·
+[User guide](docs/usage.md) ·
+[Architecture](docs/architecture.md) ·
+[Changelog](CHANGELOG.md)
 
-- [📖 &nbsp;Using Passwords](docs/usage.md)
-- [🏗️ &nbsp;Architecture](docs/architecture.md)
+</div>
 
 <img src="screenshots/passwords.png" alt="Passwords" width="920">
 
